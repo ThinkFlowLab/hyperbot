@@ -304,6 +304,28 @@ class NativeMenu(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await resumed.search("sandbox python", 1, None))
         self.assertIsNotNone(resumed.index)
 
+    async def test_late_desktop_discovery_exposes_granted_companions_even_on_resume(self):
+        from unittest.mock import AsyncMock
+
+        req = self.request("Compile the work queue.")
+        names = ["computer_use", "computer_request_takeover", "computer_export_file"]
+        for name in names:
+            req.tools.append(req.tools[0].model_copy(update={
+                "name": name, "discovery": "deferred" if name == "computer_use" else "auto"}))
+        window = SimpleNamespace(set=AsyncMock(), get_by_prefix=AsyncMock(return_value={
+            "prefix:computer_use": req.runId}))
+        rail = self.rail(req, (window, "prefix:", False))
+        core = await self.visible(req, rail)
+        self.assertTrue(set(names).isdisjoint(core))
+        await rail.search("select:computer_use", 1, None)
+        self.assertEqual(await self.visible(req, rail), core + names)
+        restored = self.rail(req, (window, "prefix:", True))
+        self.assertEqual(await self.visible(req, restored), core + names)
+        req.runHooks = SimpleNamespace(deniedTools=["computer_export_file"])
+        req.tools[-2].discovery = "deferred"
+        restricted = self.rail(req, (window, "prefix:", True))
+        self.assertEqual(await self.visible(req, restricted), core + ["computer_use"])
+
     async def test_modes_denials_and_reserved_search_take_precedence(self):
         req = self.request("Use Python and spawn_agent with list_agents")
         req.runHooks = SimpleNamespace(deniedTools=["spawn_agent"])

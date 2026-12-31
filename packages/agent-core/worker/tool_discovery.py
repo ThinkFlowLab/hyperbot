@@ -145,7 +145,7 @@ def discovery_presentation(request, capacity):
         families = optional_tools(request)
         if not families:
             return {}
-        return {"optional": [t for t in request.tools if t.name in families],
+        return {"families": families, "optional": [t for t in request.tools if t.name in families],
                 "preload": preloaded_names(request, families)}
     # Leave the published rail and checkpoint fingerprint intact. Pagination
     # only matters after a partial result. Load its schema by name on demand.
@@ -201,7 +201,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
     priority = 130
 
     def __init__(self, run_id, tools, checkpoint=None, host=None, catalog=None, eager_names=(), denied_names=(),
-                 compact=False, pager=None, direct_only=(), optional=(), preload=()):
+                 compact=False, pager=None, direct_only=(), optional=(), preload=(), families=None):
         super().__init__()
         definitions = [ToolInfo.model_validate(tool) for tool in tools]
         definitions.extend(ToolInfo(name=t.name, description=t.description, parameters=t.parameters) for t in optional)
@@ -224,6 +224,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
         self.run_id = run_id
         self.checkpoint = checkpoint
         self.discovered: dict[str, None] = dict.fromkeys(name for name in preload if name in self.deferred_names)
+        self.families = families or {}
         self.app_reads = {f"read_{m[1]}_tool": name for name in self.discovered if (m := APP_ACTION.fullmatch(name))}
         self.discovery_lock = Lock()
         self.search_turns: set[str] = set()
@@ -276,6 +277,17 @@ class HostToolDiscoveryRail(DeepAgentRail):
             definitions = await self.host.call("toolSchemas", names=batch)
             self.schemas.update((tool["name"], tool["parameters"]) for tool in definitions if tool["name"] in batch)
 
+    def remember(self, name):
+        # A late discovery needs the same automatic companions after a restart.
+        # Only the actual hit is checkpointed. Explicitly deferred tools are
+        # never companions, even when they share the same workflow.
+        self.discovered[name] = None
+        family = "desktop" if name in ("computer_use", "computer_shell") else self.families.get(name)
+        if family:
+            for companion, group in self.families.items():
+                if group == family and companion in self.deferred_names:
+                    self.discovered[companion] = None
+
     def keyword_search(self, query, limit):
         if self.index is None:
             self.index = BM25ToolIndex.build(list(self.searchable.values()))
@@ -312,7 +324,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
                         entry = json.dumps({"run_id": self.run_id, "parameters": self.schemas[item.name]},
                                            ensure_ascii=False, separators=(",", ":"))
                     await window.set(prefix + item.name, entry)
-                self.discovered[item.name] = None
+                self.remember(item.name)
         definitions = []
         for item in results:
             parameters = self.schemas.get(item.name, item.parameters)
@@ -352,13 +364,13 @@ class HostToolDiscoveryRail(DeepAgentRail):
                     if name not in self.deferred_names:
                         continue
                     if entry == self.run_id:
-                        self.discovered[name] = None
+                        self.remember(name)
                     elif name in self.catalog_names and isinstance(entry, str) and entry.startswith("{"):
                         record = json.loads(entry)
                         if record.get("run_id") == self.run_id and isinstance(record.get("parameters"), dict):
                             # Preserve the model's prior declaration. The host still authorizes each call.
                             self.schemas[name] = record["parameters"]
-                            self.discovered[name] = None
+                            self.remember(name)
                 self.checkpoint = window, prefix, False
         await self.load_schemas(self.discovered)
         if ctx.inputs.tools:
