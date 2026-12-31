@@ -391,6 +391,9 @@ importers:
       pdfkit:
         specifier: 0.21.0
         version: 0.21.0
+      woff2-encoder:
+        specifier: 2.0.0
+        version: 2.0.0
     devDependencies:
       '@types/pdfkit':
         specifier: 0.17.7
@@ -1654,6 +1657,10 @@ packages:
   util-deprecate@1.0.2:
     resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
 
+  woff2-encoder@2.0.0:
+    resolution: {integrity: sha512-wH1rcskczCP5+BJABM88aM3hoEX1VUW6U+Ksx/7bmXvctWGqF+O/YQdC6vWQ7lJS7ny21a0MkAqcZyOP2O8CAg==}
+    engines: {node: '>= 18.x'}
+
   write-excel-file@4.1.23:
     resolution: {integrity: sha512-VYEiR67txclobqW09uqQq7vL2JQfxgjCXnStnSWcTBHeslYjEoRpATpDCXQEoOy7Vd8e2aAr4ssMtfvCnaWawg==}
     engines: {node: '>=18'}
@@ -2617,6 +2624,8 @@ snapshots:
       fflate: 0.8.4
 
   util-deprecate@1.0.2: {}
+
+  woff2-encoder@2.0.0: {}
 
   write-excel-file@4.1.23(bare-buffer@3.7.4):
     dependencies:
