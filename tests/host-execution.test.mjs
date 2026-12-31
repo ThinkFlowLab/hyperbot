@@ -104,7 +104,7 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
       role === "user" && typeof content === "string" && content.startsWith("{"))?.content
       ?? body.messages.findLast(({ role }) => role === "user").content;
     const input = user.startsWith("{") ? JSON.parse(user).current_request : user;
-    if (body.messages.some(m => m.role === "user" && m.content?.includes("Find an unavailable action."))) {
+    if (input === "Find an unavailable action." || body.messages.some(m => m.role === "user" && m.content === "Find an unavailable action.")) {
       const fixture = { id: randomUUID(), model: "fixture" };
       discoveryTurns++;
       if (!body.tools?.length) {
