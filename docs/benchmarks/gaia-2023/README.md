@@ -201,6 +201,32 @@ Zero means no unmatched offers were observed. The agent may have used a
 sandbox, a different offset or only the relevant excerpt. A blank indicates
 missing telemetry or an unclassified location.
 
+For uploaded files, `input_documents` counts distinct file and member pairs
+with direct text pages. `input_gaps` counts pairs whose pages do not cover
+the extract from offset zero to a terminal page. Pages may overlap or arrive
+out of order. `input_truncated` counts pairs with an extraction limit flag,
+including those read to the end of the extract. These counts exclude literal
+searches, generated files and sandbox work. Zero documents means no qualifying
+pages were observed. Blanks indicate unavailable or inconsistent counts.
+
+## Check how a run reached its answer
+
+For successful runs, `research_path` distinguishes a single agent request
+without tools (`direct`), several requests without tools
+(`multiple_calls_no_tools`), a page request (`page_requested`), search
+without a page request (`search_without_page`) and `other_tools`. A request
+may fail. A self-contained question can be answered directly. Compare the
+same tasks across runs before drawing conclusions about early answers.
+
+A malformed tool batch can stop execution before the first tool receipt.
+The Worker can discard one such batch and request a fresh model call within
+the existing budget, provided no reply was shown and the run is still active.
+`tool_arguments_invalid`, `tool_arguments_shape`, `tool_call_id` and
+`tool_batch_limit` count rejected main-agent batches, including recovered
+ones. The summary reports `invalid_tool_batches` and `cases_with_batch_data`.
+Blank counts indicate missing or inconsistent telemetry. These diagnostics
+do not affect scoring.
+
 ## Inspect sandbox results
 
 A completed tool call can return a failed script. For each task,

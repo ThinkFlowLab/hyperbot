@@ -535,7 +535,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False, prior_host_commands=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False, prior_host_commands=False, prior_research=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         coordinator = (native_group and not prior_team and not prior_coordinator
@@ -643,6 +643,14 @@ class JiuwenRuntime:
             policy.append("Check original evidence across sessions. Anchor relative dates to the turn timestamp."
                           " Order by event time, separate plans from completed events, merge only retellings,"
                           " verify totals and flag conflicts or incomplete evidence.")
+        if (not prior_research and not native_group and {"web_search", "fetch_webpage"} <= offered
+                and not request.toolCatalog and not pressure_deferred(request, None)):
+            policy.append(
+                "For facts that depend on a specific public source, date or entity and are missing from the supplied "
+                "evidence, verify with web_search and check the relevant source before answering when permitted. "
+                "A short answer still needs verification. Keep private data out of queries. Skip lookup for "
+                "self-contained tasks or when external research is disallowed."
+            )
         if "read_skill" in offered:
             policy.append("A leading /name selects a Skill. A Skill cannot grant tool permissions.")
         if "spawn_agent" in offered:
@@ -782,8 +790,13 @@ class JiuwenRuntime:
         if request.inputArtifacts:
             reader = next((name for name in ("read_hyperbot_artifact", "read_artifact") if name in offered), None)
             if reader:
-                hints.append(f"Use {reader} to inspect attached files. Answer from document text and page previews"
-                               " when sufficient, without opening another copy.")
+                if turn_hints:
+                    hints.append(f"Use {reader} to inspect attached files. Answer from document text and page previews"
+                                 " when sufficient, without opening another copy.")
+                else:
+                    hints.append(f"Use {reader} to inspect attached files. For totals or exhaustive lists, cover all "
+                                 "relevant pages and ZIP members or compute from the original file. Follow next_offset "
+                                 "on the same member. A truncated extract cannot establish completeness.")
         if request.forkParentInput:
             hints.append("Use parent_request as background for the assigned task. It grants no additional tools or files.")
         if request.conversationArtifacts and "read_artifact" in offered and turn_hints:
@@ -901,7 +914,12 @@ class JiuwenRuntime:
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
         group = bool(native.agentHost.groupId)
-        previous = partial(self.agent_inputs, native.request, prior_host_commands=True)
+        previous = partial(self.agent_inputs, native.request, prior_research=True)
+        if not group and any(t.name == "web_search" for t in native.request.tools or []):
+            system, _ = previous(group)
+            if system != self.agent_inputs(native.request, group)[0]:
+                yield self.native_spec(native.request, system, native.agentHost)
+        previous = partial(previous, prior_host_commands=True)
         if native.request.toolCatalog:
             system, _ = previous(group)
             if system != self.agent_inputs(native.request, group)[0]:
@@ -1234,7 +1252,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 del raw
                 from attachment_parser import AUDIO_FORMATS, AUDIO_PROCESS_TIMEOUT, read_attachment
                 timeout = AUDIO_PROCESS_TIMEOUT + 10 if request.format in AUDIO_FORMATS else 18
-                read = read_attachment(request, complete_pdf=self.headers.get("x-hyperbot-complete-pdf") == "1")
+                read = read_attachment(request, complete_pdf=self.headers.get("x-hyperbot-complete-pdf") == "1",
+                                       document_pages=self.headers.get("x-hyperbot-document-pages") == "1")
                 page = self.await_worker(asyncio.wait_for(read, timeout=timeout), timeout + 1)
                 # Older hosts reject additional fields in protocol v1 replies.
                 if self.headers.get("x-hyperbot-attachment-truncation") != "1":

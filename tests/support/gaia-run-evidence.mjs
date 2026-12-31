@@ -175,10 +175,13 @@ export function unknownAgentReasons(db, runId) {
   `).all(runId).map(agentCallReason);
 }
 
+const batchErrors = ["tool_arguments_invalid", "tool_arguments_shape", "tool_call_id", "tool_batch_limit"];
+
 function agentCallReason(call) {
   if (!call) return "no_call";
   if (call.denied) return "denied";
   if (!call.status) return "unreported";
+  if (batchErrors.includes(call.reason)) return call.reason;
   if (call.reason === "output_truncated") return "output_truncated";
   if (call.status === "known") return call.reason === "empty_response" ? "empty_response" : "measured";
   if (call.reason === "model returned no usage") return "missing_usage";
@@ -202,13 +205,29 @@ export function collectWindowEvidence(db, runId) {
   `).get(runId, runId, runId);
 }
 
+// A failed batch has no tool receipt. Count the model admissions instead,
+// including runs where a later, independently admitted call succeeded.
+export function collectBatchErrors(db, runId) {
+  const counts = Object.fromEntries(batchErrors.map(reason => [reason, 0]));
+  const calls = db.prepare(`
+    SELECT json_extract(usage, '$.reason') AS reason FROM agent_model_calls
+    WHERE run_id = ? AND purpose = 'agent' AND denied = 0
+  `).all(runId);
+  for (const { reason } of calls) if (batchErrors.includes(reason)) counts[reason]++;
+  return counts;
+}
+
 export function collectToolEvidence(db, result) {
   const receipts = db.prepare(`
     SELECT name, status, content,
       CASE WHEN name IN ('read_artifact', 'fetch_webpage') AND status = 'complete' THEN parameters END AS parameters
     FROM tool_calls WHERE run_id = ? ORDER BY rowid
   `).all(result.runId);
+  const inputs = result.attachment ? new Set(db.prepare(
+    "SELECT artifact_id FROM run_artifact_inputs WHERE run_id = ?"
+  ).all(result.runId).map(row => row.artifact_id)) : null;
   return {
+    ...(inputs?.size && { inputCoverage: inputCoverage(inputs, receipts) }),
     tools: receipts.map(({ name, status }) => ({ name, status })),
     evidence: evidenceOutcomes(result, receipts),
   };
@@ -221,7 +240,38 @@ function attachmentLocation(parameters) {
   const { artifact_id, member, offset = 0 } = input;
   if (member !== undefined && (typeof member !== "string" || !member)) return;
   if (!Number.isSafeInteger(offset) || offset < 0) return;
-  return { key: position => JSON.stringify([artifact_id, member, position]), offset, find: input.find !== undefined };
+  return { artifact_id, key: position => JSON.stringify([artifact_id, member, position]), offset, find: input.find !== undefined };
+}
+
+// Group only direct reads of uploaded files. Tool-generated artifacts, find
+// hits and sandbox work cannot establish contiguous document coverage.
+function inputCoverage(inputs, receipts) {
+  const documents = new Map();
+  for (const receipt of receipts) {
+    if (receipt.name !== "read_artifact" || receipt.status !== "complete") continue;
+    const location = attachmentLocation(receipt.parameters);
+    if (!location || !inputs.has(location.artifact_id) || location.find) continue;
+    let page;
+    try { page = JSON.parse(receipt.content); } catch { continue; }
+    if (typeof page?.text !== "string" || page.status || !Object.hasOwn(page, "next_offset")) continue;
+    const key = location.key(0);
+    const pages = documents.get(key) ?? [];
+    const end = location.offset + Array.from(page.text).length;
+    if (page.next_offset !== null && page.next_offset !== end) return null;
+    pages.push({ start: location.offset, end, last: page.next_offset === null, clipped: page.truncated === true });
+    documents.set(key, pages);
+  }
+  let gaps = 0, truncated = 0;
+  for (const pages of documents.values()) {
+    let through = 0;
+    for (const page of pages.sort((a, b) => a.start - b.start)) {
+      if (page.start > through) break;
+      through = Math.max(through, page.end);
+    }
+    if (!pages.some(page => page.last && page.start <= through)) gaps++;
+    if (pages.some(page => page.clipped)) truncated++;
+  }
+  return { documents: documents.size, gaps, truncated };
 }
 
 // Match the requested URL before redirects, as in the web plugin. The set

@@ -500,6 +500,7 @@ export class WorkerRuntime implements AgentCoreRuntime {
     if (path === "read-attachment") {
       headers.set("x-hyperbot-attachment-truncation", "1");
       headers.set("x-hyperbot-complete-pdf", "1");
+      headers.set("x-hyperbot-document-pages", "1");
     }
     const isStep = path === "execute" || path === "resume" || path === "execution-receipt";
     if (isStep) {

@@ -7,7 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { awaitOfficialRun, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, failedRunEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectBatchErrors, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, failedRunEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "./support/gaia-run-evidence.mjs";
 
 test("the official no-computer profile keeps web and isolated analysis tools without host shell or Bot creation", { timeout: 40_000 }, async t => {
   const directory = await testDirectory(t, "gaia-profile-");
@@ -22,6 +22,8 @@ test("the official no-computer profile keeps web and isolated analysis tools wit
   const run = await client.sendMessage(chat.id, "Calculate six times seven.", randomUUID());
   assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "42");
   const request = model.requests.find(body => body.stream);
+  assert.equal(model.requests.filter(body => body.stream).length, 1);
+  assert.match(JSON.stringify(request.messages), /A short answer still needs verification.*Keep private data.*self-contained tasks/);
   const tools = new Map(request.tools.map(({ function: fn }) => [fn.name, fn.description]));
   // A new application default must not silently change a tracked evaluation.
   assert.deepEqual(new Set(tools.keys()), new Set([
@@ -515,4 +517,63 @@ test("empty model turns preserve native recovery, measured usage and missing usa
     assert.equal(usage.measuredCalls, calls === 6 ? 0 : 2);
     assert.equal(usage.unknownCalls, calls === 6 ? 2 : 0);
   }
+});
+
+test("invalid mixed batches run no tool, retry once with fresh admission and retain only safe reasons", { timeout: 45_000 }, async t => {
+  const directory = await testDirectory(t, "gaia-batch-");
+  const { profile, hostEnv } = await officialProfile(directory, officialNoComputer, false);
+  let remaining;
+  const model = await startFakeModel(t, (body, response) => {
+    const message = body.stream && remaining-- > 0 ? { role: "assistant", content: null, tool_calls: [
+      { type: "function", id: randomUUID(), function: { name: "read_artifact", arguments: JSON.stringify({ artifact_id: randomUUID() }) } },
+      { type: "function", id: randomUUID(), function: { name: "sandbox_python", arguments: '{"code":"private-sentinel"' } },
+    ] } : { role: "assistant", content: "done" };
+    modelReply(response, body, message, { id: randomUUID(), model: "fixture",
+      usage: { prompt_tokens: 50, completion_tokens: 20, total_tokens: 70 } });
+  });
+  const database = join(directory, "state.sqlite");
+  const { client } = await launchStack(t, { database, profile, model: { name: "fixture", url: model.url },
+    env: { server: { DEEPSEEK_API_KEY: "fixture", ...hostEnv } } });
+  const db = new DatabaseSync(database, { readOnly: true });
+  t.after(() => db.close());
+  for (const failures of [1, 2]) {
+    remaining = failures;
+    const start = model.requests.length;
+    const bot = await client.createBot("Analyst", "Check files.", { enabledTools: ["sandbox_python"] });
+    const chat = await client.createConversation(bot.id);
+    const run = await client.sendMessage(chat.id, "Check the file.", randomUUID());
+    const final = await client.waitForRun(run.id, undefined, t.signal);
+    assert.equal(final.state, failures === 1 ? "succeeded" : "failed");
+    const streams = model.requests.slice(start).filter(body => body.stream);
+    assert.equal(streams.length, 2);
+    assert.match(JSON.stringify(streams[1].messages), /None of that batch ran/);
+    assert.doesNotMatch(JSON.stringify(streams[1].messages), /private-sentinel/);
+    assert.equal(collectWindowEvidence(db, run.id).agentRequests, 2);
+    assert.deepEqual(collectToolEvidence(db, { runId: run.id }).tools, []);
+    assert.equal(collectBatchErrors(db, run.id).tool_arguments_invalid, failures);
+    assert.equal(lastAgentCall(db, run.id), failures === 1 ? "measured" : "tool_arguments_invalid");
+  }
+});
+
+test("input coverage joins overlapping Unicode pages by uploaded member and excludes search and generated files", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE run_artifact_inputs(run_id, artifact_id);
+    INSERT INTO run_artifact_inputs VALUES ('run', 'private'), ('other', 'generated');
+    CREATE TABLE tool_calls(run_id, name, status, parameters, content)`);
+  const add = db.prepare("INSERT INTO tool_calls VALUES ('run', 'read_artifact', 'complete', ?, ?)");
+  const page = (member, offset, text, next_offset, extra = {}, truncated = false) =>
+    add.run(JSON.stringify({ artifact_id: "private", member, offset, ...extra }), JSON.stringify({ text, next_offset, truncated }));
+  page("a", 1, "private", null);
+  page("a", 0, "🐬p", 2);
+  page("b", 1, "private", null);
+  page("c", 0, "private", 7);
+  page("d", 0, "private", null, {}, true);
+  page("e", 0, "private", 7, { find: "private" });
+  page("f", 0, "private", 7, { artifact_id: "generated" });
+  const result = () => collectToolEvidence(db, { runId: "run", attachment: true });
+  assert.deepEqual(result().inputCoverage, { documents: 4, gaps: 2, truncated: 1 });
+  assert.doesNotMatch(JSON.stringify(result()), /private|generated|🐬/);
+  page("c", 7, "x", 12);
+  assert.equal(result().inputCoverage, null);
 });

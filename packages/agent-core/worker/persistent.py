@@ -352,6 +352,27 @@ class ModelCooldown:
             await sleep(remaining)
 
 
+def invalid_tool_batch(calls):
+    """Validate the wire shape before any host interrupt or tool side effect."""
+    if len(calls) > 16:
+        return "tool_batch_limit"
+    seen = set()
+    for call in calls:
+        if not isinstance(call.id, str) or not call.id or len(call.id) > 128 or call.id in seen:
+            return "tool_call_id"
+        seen.add(call.id)
+        try:
+            args = json.loads(call.arguments) if isinstance(call.arguments, str) else call.arguments
+            if not isinstance(args, dict):
+                return "tool_arguments_shape"
+            # Python's decoder accepts nonfinite floats and unpaired surrogates.
+            # Neither survives the UTF-8 JSON round trip to the host.
+            json.dumps(args, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (ValueError, TypeError, RecursionError):
+            return "tool_arguments_invalid"
+    return None
+
+
 class CacheUsageRail(DeepAgentRail):
     # Capture provider metadata before PersistentModelCallRail reduces it to input/output.
     priority = 100
@@ -376,11 +397,14 @@ class CacheUsageRail(DeepAgentRail):
             self.prefix = None
 
     async def before_model_call(self, ctx):
-        if ctx.extra.pop("hyperbot_tool_recovery", False):
+        recovery = ctx.extra.pop("hyperbot_tool_recovery", None)
+        if recovery:
+            hint = ("The last tool batch reached the output limit. For long files, use incremental writes "
+                    "when supported and verify the assembled file." if recovery == "output_truncated" else
+                    "The last batch was invalid. Send at most 16 calls, each with a unique ID and one complete "
+                    "JSON object for arguments. Escape quotes and newlines inside strings.")
             await ctx.context.add_messages(UserMessage(
-                content="Hyperbot recovery: the last tool batch reached the output limit before dispatch. "
-                        "None of that batch ran. Follow the latest instructions using smaller complete calls. "
-                        "For long files, use incremental writes when supported and verify the assembled file. "
+                content=f"Hyperbot recovery: {hint} None of that batch ran. Use smaller complete calls. "
                         "Respect all original constraints and approvals.",
                 metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: "hyperbot_tool_recovery"}))
         # Pinned Agent Core marks reasoning as visible. PersistentAgent only
@@ -415,7 +439,13 @@ class CacheUsageRail(DeepAgentRail):
                 self.host.usage_details[call]["reason"] = "output_truncated"
                 if not self.replan_truncated_tools(ctx, response):
                     self.control.mark_fatal(RuntimeError("output_truncated"))
-            elif isinstance(content, str) and not content.strip() and not getattr(response, "tool_calls", None):
+            elif getattr(response, "tool_calls", None):
+                reason = invalid_tool_batch(response.tool_calls)
+                if reason:
+                    self.host.usage_details[call]["reason"] = reason
+                    if not self.replan_tools(ctx, response, reason):
+                        self.control.mark_fatal(RuntimeError(reason))
+            elif isinstance(content, str) and not content.strip():
                 # Match Agent Core's empty-turn condition. It owns retry and termination.
                 self.host.usage_details[call]["reason"] = "empty_response"
 
@@ -423,8 +453,12 @@ class CacheUsageRail(DeepAgentRail):
         # A hosted gateway may replace incomplete arguments with a valid ticket.
         # Discard the whole batch before the interrupt rail can publish a wait.
         # Never finish partial JSON or guess which calls were complete.
-        if (not getattr(response, "tool_calls", None) or self.request.toolCatalog is None
-                or self.replanned or ctx.extra.get("_finalizing_max_iterations")
+        if not getattr(response, "tool_calls", None) or self.request.toolCatalog is None:
+            return False
+        return self.replan_tools(ctx, response, "output_truncated")
+
+    def replan_tools(self, ctx, response, reason):
+        if (self.replanned or ctx.extra.get("_finalizing_max_iterations")
                 or response.content or ctx.extra.get("_hyperbot_stream", {}).get("visible")):
             return False
         self.replanned = True
@@ -432,7 +466,7 @@ class CacheUsageRail(DeepAgentRail):
         response.reasoning_content = None
         response.finish_reason = "null"
         response.content = "The incomplete tool batch was discarded."
-        ctx.extra["hyperbot_tool_recovery"] = True
+        ctx.extra["hyperbot_tool_recovery"] = reason
         # The native loop rechecks steering, iteration limits and budget admission.
         ctx.request_model_continue()
         return True
