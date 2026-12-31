@@ -1,4 +1,4 @@
-"""Unit tests for tests/support/check-test-catalog.py including negative and dual-path cases."""
+"""Unit tests for tests/support/check-test-catalog.py including negative cases and taxonomy layout enforcement."""
 
 import copy
 import importlib.util
@@ -70,15 +70,32 @@ class TestCatalogValidation(unittest.TestCase):
     def test_discover_detects_new_temp_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             troot = Path(tmp)
-            (troot / "tests").mkdir()
-            (troot / "tests/new-case.test.mjs").write_text("import test from 'node:test';\n", encoding="utf-8")
-            self.assertEqual(MOD.discover_test_files(troot), {"tests/new-case.test.mjs"})
+            (troot / "tests/st").mkdir(parents=True)
+            (troot / "tests/st/new-case.test.mjs").write_text("import test from 'node:test';\n", encoding="utf-8")
+            self.assertEqual(MOD.discover_test_files(troot), {"tests/st/new-case.test.mjs"})
+
+    def test_flat_node_test_files_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            (troot / "tests/st").mkdir(parents=True)
+            (troot / "tests/sneaky.test.mjs").write_text("import test from 'node:test';\n", encoding="utf-8")
+            (troot / "tests/st/ok.test.mjs").write_text("import test from 'node:test';\n", encoding="utf-8")
+            self.assertEqual(MOD.find_flat_node_tests(troot), ["tests/sneaky.test.mjs"])
+            self.assertEqual(MOD.discover_test_files(troot), {"tests/st/ok.test.mjs"})
+        self.assertEqual(MOD.find_flat_node_tests(ROOT), [])
+        stray = ROOT / "tests/zz-flat-layout-guard.test.mjs"
+        self.assertFalse(stray.exists())
+        stray.write_text("import test from 'node:test';\n", encoding="utf-8")
+        try:
+            errors = MOD.validate_catalog(ROOT)
+        finally:
+            stray.unlink()
+        self.assertTrue(any("Flat test file not allowed: tests/zz-flat-layout-guard.test.mjs" in e for e in errors), errors)
 
     def test_discover_detects_new_taxonomy_directories(self):
         with tempfile.TemporaryDirectory() as tmp:
             troot = Path(tmp)
             expected = {
-                "tests/legacy.test.mjs",
                 "tests/unit/pure.test.mjs",
                 "tests/st/system.test.mjs",
                 "tests/e2e/server/api.test.mjs",
@@ -86,11 +103,12 @@ class TestCatalogValidation(unittest.TestCase):
                 "tests/dfx/recovery-extra.test.mjs",
                 "tests/dfx/performance/headless.test.mjs",
             }
-            for rel in expected:
+            for rel in expected | {"tests/legacy.test.mjs"}:
                 path = troot / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("import test from 'node:test';\n", encoding="utf-8")
             self.assertEqual(MOD.discover_test_files(troot), expected)
+            self.assertEqual(MOD.find_flat_node_tests(troot), ["tests/legacy.test.mjs"])
 
     def test_expected_lanes_supports_new_taxonomy_directories(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,7 +157,7 @@ class TestCatalogValidation(unittest.TestCase):
             for rel, want in moved.items():
                 self.assertEqual(expected_lanes[rel], want, f"lane mismatch for {rel}")
 
-    def test_run_node_tests_helper_supports_old_and_new_paths(self):
+    def test_run_node_tests_helper_uses_taxonomy_paths(self):
         base_out = subprocess.check_output(
             ["node", str(ROOT / "tests/support/run-node-tests.mjs"), "--list", "base"],
             cwd=ROOT, text=True,

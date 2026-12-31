@@ -7,7 +7,7 @@ import subprocess
 from junit_evidence import read_junit
 
 ROOT = Path(__file__).resolve().parents[2]
-SUITE_DIRS = ("tests", "tests/unit", "tests/st", "tests/e2e/server")
+SUITE_DIRS = ("tests/unit", "tests/st", "tests/e2e/server")
 
 
 CASES = {

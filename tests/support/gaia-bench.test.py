@@ -312,7 +312,7 @@ class PackageEvidenceTests(unittest.TestCase):
 
     def test_repository_evidence(self):
         root = Path(__file__).resolve().parents[2]
-        paths = ["tests/channel-telegram.test.mjs", "tests/support/desktop-proxy.test.py",
+        paths = ["tests/unit/channel-telegram.test.mjs", "tests/support/desktop-proxy.test.py",
                  "packages/channel-telegram/src/index.ts", "apps/computer-image/desktop_proxy.py"]
         tree = summarize_tree(paths)
         link_test_files(tree, root)

@@ -12,17 +12,17 @@ VALID_TYPES = {"UT", "ST", "E2E-server", "E2E-client", "DFX"}
 PYTHON_RUNNER = "tests/support/run-python-tests.py"
 PYTHON_RUNNER_COMMAND = "python tests/support/run-python-tests.py"
 NODE_BASE_SELECTOR = "tests/support/run-node-tests.mjs --list base"
-BASE_NODE_DIRS = ("tests", "tests/unit", "tests/st", "tests/e2e/server")
+BASE_NODE_DIRS = ("tests/unit", "tests/st", "tests/e2e/server")
 PERFORMANCE_NODE_DIRS = ("tests/performance", "tests/dfx/performance", "tests/dfx")
 
 
 def resolve_node_suite(root: Path, filename: str, dirs: tuple[str, ...] = BASE_NODE_DIRS) -> str:
-    """Resolve a Node test file name across legacy flat and new taxonomy directories."""
+    """Resolve a Node test file name across the tests/{unit,st,e2e,dfx} taxonomy directories."""
     for directory in dirs:
         candidate = root / directory / filename
         if candidate.is_file():
             return f"{directory}/{filename}"
-    return f"tests/{filename}"
+    return f"tests/st/{filename}"
 
 
 def load_python_runner_exclusions(runner: Path) -> set[str]:
@@ -47,10 +47,22 @@ GAIA_SUITE_LANES = {
 }
 
 
+FLAT_NODE_TEST_PATTERNS = ("tests/*.test.mjs", "tests/*.test.js", "tests/*.test.ts")
+
+
+def find_flat_node_tests(root: Path) -> list[str]:
+    """Return Node test files sitting directly in tests/ instead of a taxonomy directory."""
+    found: set[str] = set()
+    for pattern in FLAT_NODE_TEST_PATTERNS:
+        for p in root.glob(pattern):
+            if p.is_file():
+                found.add(p.relative_to(root).as_posix())
+    return sorted(found)
+
+
 def discover_test_files(root: Path) -> set[str]:
     found: set[str] = set()
     for pattern in (
-        "tests/*.test.mjs",
         "tests/unit/*.test.mjs",
         "tests/st/*.test.mjs",
         "tests/e2e/server/*.test.mjs",
@@ -128,7 +140,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
     if "for suite in tests/support/*.test.py" in ci:
         errors.append("ci.yml still contains the legacy Python suite shell loop")
 
-    base_selector = NODE_BASE_SELECTOR if NODE_BASE_SELECTOR in ci else "tests/*.test.mjs"
+    base_selector = NODE_BASE_SELECTOR
     lane_rules: dict[str, list[tuple[str, str, set[str]]]] = {
         "L0-static": [(ci, "tests/support/release-docs.test.py", set())],
         "L1-redlines": [(ci, "tests/support/redlines.py", set())],
@@ -207,7 +219,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
                     if p in expected:
                         expected[p].add(lane)
                 continue
-            if selector in (NODE_BASE_SELECTOR, "tests/*.test.mjs"):
+            if selector == NODE_BASE_SELECTOR:
                 for p in discovered:
                     if Path(p).parent.as_posix() in BASE_NODE_DIRS and fnmatch(Path(p).name, "*.test.mjs"):
                         expected[p].add(lane)
@@ -268,6 +280,9 @@ def validate_catalog(root: Path, catalog_data: dict | None = None) -> list[str]:
             errors.append(f"Unwired test {path} must specify a non-empty 'unwiredReason'")
         if lanes and entry.get("unwiredReason"):
             errors.append(f"Wired test {path} must not set 'unwiredReason'")
+
+    for path in find_flat_node_tests(root):
+        errors.append(f"Flat test file not allowed: {path} (move it into tests/unit, tests/st, tests/e2e/server, or tests/dfx)")
 
     discovered = discover_test_files(root)
     missing = sorted(discovered - set(by_path))

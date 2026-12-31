@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SUITE_DIRS = ("tests", "tests/unit", "tests/st", "tests/e2e/server")
+SUITE_DIRS = ("tests/unit", "tests/st", "tests/e2e/server")
 
 
 def resolve_suite(suite: str, root: Path = ROOT) -> str:

@@ -4,9 +4,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-export const BASE_TEST_DIRS = ["tests", "tests/unit", "tests/st", "tests/e2e/server"];
-export const PERFORMANCE_TEST_DIRS = ["tests/performance", "tests/dfx/performance", "tests/dfx"];
-export const RESOLVE_TEST_DIRS = ["tests", "tests/unit", "tests/st", "tests/e2e/server", "tests/dfx", "tests/dfx/performance"];
+export const BASE_TEST_DIRS = ["tests/unit", "tests/st", "tests/e2e/server"];
+export const PERFORMANCE_TEST_DIRS = ["tests/dfx/performance", "tests/dfx"];
+export const RESOLVE_TEST_DIRS = ["tests/unit", "tests/st", "tests/e2e/server", "tests/dfx", "tests/dfx/performance"];
 
 const GROUPS = {
   base: BASE_TEST_DIRS,
