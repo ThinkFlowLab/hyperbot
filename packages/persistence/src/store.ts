@@ -12,7 +12,7 @@ import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, T
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { migrateGroupReplies, migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
+import { migrateCompactState, migrateGroupReplies, migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
 import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { migrateBaseline } from "./baseline.js";
 import { uploadMediaType } from "./artifact-media.js";
@@ -120,7 +120,7 @@ const isLeased = "EXISTS (SELECT 1 FROM run_leases lease WHERE lease.run_id = ru
 // boundary. A run from before a pause must not hold up the new queue.
 const captureAfter = "MAX(COALESCE(b.capture_after, 0), COALESCE(o.capture_after, 0), COALESCE(g.resume_after, 0))";
 const captureWindow = `FROM runs r LEFT JOIN messages m ON m.id = r.origin_message_id
-  LEFT JOIN group_settings g ON g.group_id = r.group_id
+  LEFT JOIN groups g ON g.id = r.group_id
   LEFT JOIN bot_memory_policy b ON b.bot_id = r.bot_id
   LEFT JOIN owner_memory o ON o.user_id = r.owner_id AND o.app = COALESCE(r.application_id, '')
   WHERE r.capture_allowed = 1 AND r.memory_command = 0 AND COALESCE(g.learning_enabled, 1) = 1
@@ -300,14 +300,15 @@ export class Store implements MemoryStore {
     this.db = new Sqlite(path, undefined, policies.eventTransport);
     try {
       this.deliveries = new ResultDeliveries(this.db, publisher);
-      this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
+      this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;");
+      this.db.exec(process.platform === "linux" ? "PRAGMA cache_size = -12288" : "PRAGMA cache_size = -16000");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps, migrateGroupReplies];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps, migrateGroupReplies, migrateCompactState];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
-      if (version === 0) migrateBaseline(this.db);
+      if (version === 0) migrateBaseline(this.db, true);
       else if (version < baseline) {
         throw new Error(`Unsupported Hyperbot database version ${version}. Upgrades are supported from v0.0.1 onward.`);
       }
@@ -379,7 +380,7 @@ export class Store implements MemoryStore {
     this.db.cached("INSERT INTO bots (id, name, instructions, owner_id, avatar, harness_id) VALUES (?, ?, ?, ?, ?, ?)")
       .run(id, name, instructions, ownerId, avatar, harnessId ?? null);
     if (personalCapture === true) this.db.cached("INSERT INTO bot_memory_policy (bot_id, personal) VALUES (?, 1)").run(id);
-    if (personalCapture === false) this.db.cached("INSERT INTO bot_capture_exclusions VALUES (?)").run(id);
+    if (personalCapture === false) this.db.cached("INSERT INTO bot_memory_policy (bot_id, capture_override) VALUES (?, 0)").run(id);
     this.saveBotRevision(id);
     this.db.cached("INSERT INTO bot_computers (id, bot_id) VALUES (?, ?)").run(randomUUID(), id);
     for (const tool of enabledTools) this.tools.setEnabled(id, tool, true);
@@ -721,7 +722,7 @@ export class Store implements MemoryStore {
     const uniqueIds = ids.length > 1 ? [...new Set(ids)] : ids;
     const linked = uniqueIds.length ? this.db.all<Run & { sourceMessageId: string; invitationMessageId: string | null }>(`
       SELECT ${runColumns}, runs.origin_message_id AS sourceMessageId, ${invitationColumn}
-      FROM (SELECT value FROM json_each(?)) j CROSS JOIN runs
+      FROM (SELECT value FROM json_each(?)) j CROSS JOIN runs INDEXED BY runs_by_origin_message
         ON runs.conversation_id = ? AND runs.origin_message_id = j.value AND runs.origin_message_id IS NOT NULL
       ORDER BY runs.rowid
     `, JSON.stringify(uniqueIds), conversationId) : [];
@@ -1824,13 +1825,12 @@ export class Store implements MemoryStore {
       if (!run) return undefined;
       if (workerId && this.botHarness(run.botId)) workerId = undefined;
       const leaseId = randomUUID();
-      this.db.cached("INSERT INTO run_leases (run_id, id, acquired_at, worker_id) VALUES (?, ?, ?, ?)")
-        .run(run.id, leaseId, new Date().toISOString(), workerId ?? null);
+      this.db.cached("INSERT INTO run_leases (run_id, id, acquired_at, worker_id, undispatched) VALUES (?, ?, ?, ?, ?)")
+        .run(run.id, leaseId, new Date().toISOString(), workerId ?? null, Number(!resumable));
       this.db.cached(`INSERT INTO run_attempt_executions (run_id, attempt, execution_id, worker_id) VALUES (?, ?, ?, ?)
         ON CONFLICT (run_id, attempt) DO UPDATE SET execution_id = excluded.execution_id, worker_id = excluded.worker_id`)
         .run(run.id, run.attempt ?? 0, leaseId, workerId ?? null);
       if (!resumable) {
-        this.db.cached("INSERT INTO undispatched_run_leases (lease_id) VALUES (?)").run(leaseId);
         this.db.cached("UPDATE runs SET state = 'running' WHERE id = ?").run(run.id);
         this.addEvent(run.id, "running");
       }
@@ -1867,10 +1867,9 @@ export class Store implements MemoryStore {
 
   beginRunDispatch(run: ClaimedRun): void {
     const begun = this.db.cached(`
-      DELETE FROM undispatched_run_leases WHERE lease_id = ? AND EXISTS (
-        SELECT 1 FROM run_leases l JOIN runs r ON r.id = l.run_id WHERE l.id = ? AND r.id = ? AND r.state = 'running'
-      )
-    `).run(run.leaseId, run.leaseId, run.id);
+      UPDATE run_leases SET undispatched = 0 WHERE id = ? AND run_id = ? AND undispatched = 1
+        AND EXISTS (SELECT 1 FROM runs WHERE id = run_leases.run_id AND state = 'running')
+    `).run(run.leaseId, run.id);
     if (!begun.changes) throw new Error("Run dispatch no longer owns an unstarted lease");
   }
 
@@ -2811,15 +2810,17 @@ export class Store implements MemoryStore {
   }
 
   private mentionsOnly(id: string) {
-    return !!this.db.get("SELECT 1 FROM group_settings WHERE group_id = ? AND mentions_only = 1", id);
+    return !!this.db.get("SELECT 1 FROM groups WHERE id = ? AND mentions_only = 1", id);
   }
 
   groupSettings(id: string): GroupSettings | undefined {
     const group: GroupSettings | undefined = this.groups.get(id);
-    if (group && this.mentionsOnly(id)) group.mentionsOnly = true;
-    if (!group || !this.groupCapture || !this.features.enabled("bot-memory")) return group;
-    const row = this.db.get<{ enabled: number }>("SELECT learning_enabled AS enabled FROM group_settings WHERE group_id = ?", id);
-    return { ...group, learningEnabled: row?.enabled !== 0 };
+    if (!group) return;
+    const settings = this.db.get<{ mentions: number; learning: number }>(
+      "SELECT mentions_only AS mentions, learning_enabled AS learning FROM groups WHERE id = ?", id);
+    if (settings?.mentions) group.mentionsOnly = true;
+    if (this.groupCapture && this.features.enabled("bot-memory")) group.learningEnabled = settings?.learning !== 0;
+    return group;
   }
 
   updateGroupSettings(id: string, ownerId: string, edit: GroupSettingsEdit): GroupSettings | undefined {
@@ -2837,19 +2838,22 @@ export class Store implements MemoryStore {
         this.groups.addEvent(id, { type: "group.members.changed" }, new Date().toISOString());
       }
       if (name === current.name && learningEnabled === current.learningEnabled && mentionsOnly === !!current.mentionsOnly) return current;
-      this.db.cached("INSERT OR IGNORE INTO group_settings (group_id, original_name) VALUES (?, ?)").run(id, current.name);
-      if (mentionsOnly !== !!current.mentionsOnly) {
-        this.db.cached("UPDATE group_settings SET mentions_only = ? WHERE group_id = ?").run(Number(mentionsOnly), id);
-      }
+      const changeLearning = current.learningEnabled !== undefined && learningEnabled !== current.learningEnabled;
+      this.db.cached(`UPDATE groups SET original_name = COALESCE(original_name, ?), mentions_only = ?,
+        learning_enabled = COALESCE(?, learning_enabled),
+        resume_after = CASE WHEN ? THEN (SELECT COALESCE(MAX(sequence), 0) FROM messages WHERE conversation_id = ?)
+          ELSE resume_after END WHERE id = ?`)
+        .run(current.name, Number(mentionsOnly), changeLearning ? Number(learningEnabled) : null, Number(changeLearning), id, id);
       if (name !== current.name) this.db.cached("UPDATE conversations SET name = ? WHERE id = ? AND kind = 'group'").run(name, id);
-      if (current.learningEnabled !== undefined && learningEnabled !== current.learningEnabled) {
-        this.db.cached(`UPDATE group_settings SET learning_enabled = ?,
-          resume_after = (SELECT COALESCE(MAX(sequence), 0) FROM messages WHERE conversation_id = ?)
-          WHERE group_id = ?`).run(Number(learningEnabled), id, id);
-        if (!learningEnabled) this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE group_id = ?)").run(id);
+      if (changeLearning && !learningEnabled) {
+        this.cancelCaptureJobs("group_id", id);
       }
       this.groups.addEvent(id, { type: "group.settings.changed", name, learningEnabled, mentionsOnly }, new Date().toISOString());
-      return this.groupSettings(id);
+      current.name = name;
+      if (mentionsOnly) current.mentionsOnly = true;
+      else delete current.mentionsOnly;
+      if (changeLearning) current.learningEnabled = learningEnabled;
+      return current;
     });
   }
 
@@ -2864,7 +2868,7 @@ export class Store implements MemoryStore {
     if (!existing) return this.conversations.createGroup(name, owner, { homeId, key });
     const group = this.groups.get(existing.id);
     // An idempotency key compares the creation request, even after the owner renames the team.
-    const original = this.db.get<{ name: string }>("SELECT original_name AS name FROM group_settings WHERE group_id = ?", existing.id);
+    const original = this.db.get<{ name: string | null }>("SELECT original_name AS name FROM groups WHERE id = ?", existing.id);
     return group && existing.home === homeId && (original?.name ?? group.name) === name ? group : "conflict";
   }
 
@@ -3363,7 +3367,7 @@ export class Store implements MemoryStore {
     return this.db.transaction(() => {
       const child = this.runRecord(runId);
       if (!child || child.ownerId !== principal.userId || !this.visibleRun(runId, principal)) return undefined;
-      if (this.db.get("SELECT 1 FROM handoff_retries WHERE run_id = ? AND request_key = ?", runId, key)) {
+      if (this.db.get("SELECT 1 FROM run_retries WHERE kind = 'handoff' AND run_id = ? AND request_key = ?", runId, key)) {
         return { run: this.getRun(runId)!, created: false };
       }
       const attempt = child.attempt ?? 0;
@@ -3372,7 +3376,7 @@ export class Store implements MemoryStore {
       }
       const parent = this.handoffRetryParent(child);
       if (!parent) return "unavailable";
-      this.db.cached("INSERT INTO handoff_retries VALUES (?, ?)").run(runId, key);
+      this.db.cached("INSERT INTO run_retries VALUES (?, 'handoff', ?)").run(runId, key);
       const restart = this.db.cached(`UPDATE runs SET state = ?, error = NULL, output = NULL, desktop_revision = NULL,
         execution_attempt = execution_attempt + 1 WHERE id = ?`);
       restart.run("running", parent.id);
@@ -3429,7 +3433,7 @@ export class Store implements MemoryStore {
       const run = this.runRecord(runId);
       if (!run?.triggerSource || !this.automationRecoveryScope(run.triggerSource, principal)
         || !this.canManageRun(runId, principal.userId) || !this.visibleRun(runId, principal)) return undefined;
-      if (this.db.get("SELECT 1 FROM automation_retries WHERE run_id = ? AND request_key = ?", runId, key)) {
+      if (this.db.get("SELECT 1 FROM run_retries WHERE kind = 'automation' AND run_id = ? AND request_key = ?", runId, key)) {
         return { run: this.getRun(runId)!, created: false };
       }
       const attempt = run.attempt ?? 0;
@@ -3437,7 +3441,7 @@ export class Store implements MemoryStore {
         return expectedAttempt < attempt ? { run: this.getRun(runId)!, created: false } : "unavailable";
       }
       if (!this.automationRetryAvailable(run)) return "unavailable";
-      this.db.cached("INSERT INTO automation_retries VALUES (?, ?)").run(runId, key);
+      this.db.cached("INSERT INTO run_retries VALUES (?, 'automation', ?)").run(runId, key);
       this.db.cached(`UPDATE runs SET state = 'queued', output = NULL, error = NULL, desktop_revision = NULL,
         execution_attempt = execution_attempt + 1 WHERE id = ?`).run(runId);
       this.addEvent(runId, "queued");
@@ -3676,7 +3680,7 @@ export class Store implements MemoryStore {
             WHERE user_id = ? AND app = ? AND capture = 0`).run(userId, appId ?? "");
         }
         this.db.cached("UPDATE owner_memory SET capture = ? WHERE user_id = ? AND app = ?").run(Number(patch.capture), userId, appId ?? "");
-        if (!patch.capture) this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE owner_id = ? AND application_id IS ?)").run(userId, appId);
+        if (!patch.capture) this.cancelCaptureJobs("owner_id", userId, appId);
       }
       return this.ownerMemory(userId, appId);
     });
@@ -3703,12 +3707,21 @@ export class Store implements MemoryStore {
         capture_after_event = MAX(capture_after_event, excluded.capture_after_event)`).run(botId, Number(groupOnly));
   }
 
+  // Start from pending work. Building a list of every historical run for a
+  // single Bot can evict the entire hot page set even when the queue is empty.
+  private cancelCaptureJobs(scope: "bot_id" | "group_id" | "owner_id", id: string, app?: string | null) {
+    const match = scope === "owner_id" ? "owner_id = ? AND application_id IS ?" : `${scope} = ?`;
+    this.db.cached(`DELETE FROM memory_capture_jobs WHERE EXISTS (
+      SELECT 1 FROM runs WHERE id = memory_capture_jobs.run_id AND ${match}
+    )`).run(id, ...(scope === "owner_id" ? [app ?? null] : []));
+  }
+
   setMemoryEnabled(botId: string, enabled: boolean) {
     this.db.transaction(() => {
       if (enabled && !this.memoryEnabled(botId)) this.resumeBotCapture(botId);
       this.db.cached(`INSERT INTO bot_memory_policy (bot_id, paused) VALUES (?, ?)
         ON CONFLICT(bot_id) DO UPDATE SET paused = excluded.paused`).run(botId, Number(!enabled));
-      if (!enabled) this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE bot_id = ?)").run(botId);
+      if (!enabled) this.cancelCaptureJobs("bot_id", botId);
     });
   }
 
@@ -3733,30 +3746,31 @@ export class Store implements MemoryStore {
 
   private captureAllowed(botId: string, appId: string | null, mode: "private" | "group" | "explicit") {
     const explicitOnly = mode !== "private";
-    const user = this.db.get<{ id: string; harnessId: string | null }>(
-      "SELECT owner_id AS id, harness_id AS harnessId FROM bots WHERE id = ?", botId);
+    const bot = this.db.get<{ owner: string; harness: string | null; optedIn: number | null; personal: number | null }>(`
+      SELECT b.owner_id AS owner, b.harness_id AS harness, p.capture_override AS optedIn, p.personal
+      FROM bots b LEFT JOIN bot_memory_policy p ON p.bot_id = b.id
+      WHERE b.id = ? AND p.paused IS NOT 1 AND p.capture_override IS NOT 0`, botId);
     // Local adapters opt into extraction separately. Never extract their group or hosted turns.
-    if (!user || (user.harnessId && explicitOnly) || !this.memoryEnabled(botId)) return false;
-    const { capture } = this.ownerMemory(user.id, appId);
-    if (capture === false || this.db.get("SELECT 1 FROM bot_capture_exclusions WHERE bot_id = ?", botId)) return false;
-    if (mode === "group" && this.scopedGroupMemory) return this.access.isHuman(user.id);
-    return !!this.db.get("SELECT 1 FROM bot_memory_capture WHERE bot_id = ?", botId)
-      || (!explicitOnly && ((!user.harnessId && capture === true) || !!this.db.get(
-        "SELECT 1 FROM bot_memory_policy WHERE bot_id = ? AND personal = 1", botId)) && this.personalBot(botId, user.id));
+    if (!bot || (bot.harness && explicitOnly)) return false;
+    const { capture } = this.ownerMemory(bot.owner, appId);
+    if (capture === false) return false;
+    if (mode === "group" && this.scopedGroupMemory) return this.access.isHuman(bot.owner);
+    return bot.optedIn === 1 || (!explicitOnly && ((!bot.harness && capture === true) || bot.personal === 1)
+      && this.personalBot(botId, bot.owner));
   }
 
   setMemoryCapture(botId: string, enabled: boolean): void {
     this.db.transaction(() => {
-      if (enabled) {
-        const resumed = this.db.cached("DELETE FROM bot_capture_exclusions WHERE bot_id = ?").run(botId).changes;
-        const optedIn = this.db.cached("INSERT OR IGNORE INTO bot_memory_capture VALUES (?)").run(botId).changes;
-        if (resumed) this.resumeBotCapture(botId);
-        else if (optedIn && !this.scopedGroupMemory) this.resumeBotCapture(botId, true);
-      } else {
-        this.db.cached("INSERT OR IGNORE INTO bot_capture_exclusions VALUES (?)").run(botId);
-        this.db.cached("DELETE FROM bot_memory_capture WHERE bot_id = ?").run(botId);
-        this.db.cached("DELETE FROM memory_capture_jobs WHERE run_id IN (SELECT id FROM runs WHERE bot_id = ?)").run(botId);
+      const previous = this.db.get<{ value: number | null }>(
+        "SELECT capture_override AS value FROM bot_memory_policy WHERE bot_id = ?", botId)?.value;
+      if (previous !== Number(enabled)) {
+        this.db.cached(`INSERT INTO bot_memory_policy (bot_id, capture_override) VALUES (?, ?)
+          ON CONFLICT(bot_id) DO UPDATE SET capture_override = excluded.capture_override`).run(botId, Number(enabled));
       }
+      if (!enabled) {
+        this.cancelCaptureJobs("bot_id", botId);
+      } else if (previous === 0) this.resumeBotCapture(botId);
+      else if (previous !== 1 && !this.scopedGroupMemory) this.resumeBotCapture(botId, true);
     });
   }
 
@@ -3795,7 +3809,7 @@ export class Store implements MemoryStore {
         SELECT r.rowid AS run_order, r.bot_id, r.group_id, r.owner_id, m.sequence ${captureWindow}
           AND r.state IN ('queued', 'running')
           AND COALESCE(b.paused, 0) = 0 AND COALESCE(o.capture, 1) = 1
-          AND NOT EXISTS (SELECT 1 FROM bot_capture_exclusions WHERE bot_id = r.bot_id)
+          AND b.capture_override IS NOT 0
           AND (m.id IS NULL OR (m.author_kind = 'user' AND m.author_id = r.owner_id
             AND m.reply_to_id IS NULL AND m.attachments = '[]'))
           AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id = r.id)
@@ -3912,8 +3926,7 @@ export class Store implements MemoryStore {
       `);
       for (const run of stale) {
         const lease = this.db.get<{ id: string; workerId: string | null; undispatched: number }>(`
-          SELECT l.id, l.worker_id AS workerId, u.lease_id IS NOT NULL AS undispatched
-          FROM run_leases l LEFT JOIN undispatched_run_leases u ON u.lease_id = l.id WHERE l.run_id = ?
+          SELECT id, worker_id AS workerId, undispatched FROM run_leases WHERE run_id = ?
         `, run.id);
         const interrupt = (code: string) => {
           this.settle(run, "interrupted", null, code);
