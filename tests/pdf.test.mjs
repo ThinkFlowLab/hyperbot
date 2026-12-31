@@ -43,6 +43,38 @@ assert text.splitlines() == ['19*5 等于多少？','Product=95','原文保持�
   await assert.rejects(create("hello", "doc.pdf", AbortSignal.abort()), { name: "AbortError" });
 });
 
+test("PDF subsets packaged fonts for a single page of distinct Chinese glyphs", async () => {
+  const services = new Map();
+  pdfPlugin().activate({
+    require: () => ({}),
+    contribute: (key, value) => services.set(key, value),
+  });
+  const provider = services.get(toolServices.registered);
+  const text = [
+    "门店每周排班表 月份日期星期一二三四五六日",
+    "早中晚夜值守人员姓名岗位职责交接时间休息",
+    "客户服务前台仓库清点检查记录物品安全管理",
+    "区域经理审核确认签字备注调整计划培训会议",
+    "开关设备电源窗户照明消防通道卫生环境维护",
+    "收银销售退换货清单报送财务部门采购库存统计",
+  ].join("\n");
+  const generate = () => provider.execute("generate_pdf", { filename: "plan.pdf", text },
+    { signal: AbortSignal.timeout(15000) });
+  for (const { artifact } of await Promise.all([generate(), generate()])) {
+    assert.ok(artifact.bytes.length < 128 * 1024, `Unexpected font size: ${artifact.bytes.length}`);
+    execFileSync(process.env.HYPERBOT_TEST_PYTHON ?? "python3", ["-c", `
+from sys import argv, stdin
+from pypdfium2 import PdfDocument
+doc = PdfDocument(stdin.buffer.read())
+assert len(doc) == 1
+page = doc[0]
+assert page.get_textpage().get_text_range().splitlines() == argv[1].splitlines()
+bitmap = page.render(scale=1)
+assert min(bitmap.buffer) < 128
+`, text], { input: artifact.bytes });
+  }
+});
+
 test("the text tool preserves CSV bytes and refuses false binary documents", async () => {
   const { LocalTextTools } = await import("../packages/execution/dist/tools.js");
   const tools = new LocalTextTools();

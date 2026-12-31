@@ -698,7 +698,7 @@ Enable `save_text_artifact` and ask the Bot to save an HTML report. The tool acc
 
 ## Word document generation
 
-The full-local profile includes the optional `@hyperbot/pdf` provider. Enable `generate_pdf` on a Bot to expose the PDF skill. Each write requires approval. The writer uses bundled Noto Sans SC subsets for selectable Latin and Simplified Chinese text. It rejects unsupported characters, paths and documents over 24,000 UTF-16 units or 100 pages. The binary attachment uses the existing octet-stream download path. Use the attachment reader with its returned ID for verification.
+The full-local profile includes the optional `@hyperbot/pdf` provider. Enable `generate_pdf` on a Bot to expose the PDF skill. Each write requires approval. The writer restores TrueType tables from bundled Noto Sans SC fonts and embeds only the glyphs needed for selectable Latin and Simplified Chinese text. It rejects unsupported characters, paths and documents over 24,000 UTF-16 units or 100 pages. The binary attachment uses the existing octet-stream download path. Use the attachment reader with its returned ID for verification.
 
 The full-local profile loads `docxPlugin()` from `@hyperbot/docx`. Enable **Create a Word document** (`generate_docx`) in an existing Bot's tools. In private or group chat, ask for a new Word document. Review the content and approve the request to attach the file. The Bot can verify the returned artifact ID with Agent Core's document reader.
 

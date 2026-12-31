@@ -1,5 +1,6 @@
-import { fileURLToPath } from "node:url";
-import { openSync } from "fontkit";
+import { readFile } from "node:fs/promises";
+import { create } from "fontkit";
+import { decompress } from "woff2-encoder";
 import PDFDocument from "pdfkit";
 import { documentToolScope, runHookServices, ToolNotDispatched, toolServices, type ToolProvider } from "@hyperbot/core";
 import { persistenceServices } from "@hyperbot/persistence/ports";
@@ -20,32 +21,40 @@ const definition = {
 } as const;
 
 // Use packaged fonts. Never resolve a user-supplied path or fetch a remote resource.
-function font(subset: string) {
-  const path = fileURLToPath(import.meta.resolve(`@fontsource/noto-sans-sc/files/noto-sans-sc-${subset}-400-normal.woff2`));
-  const loaded = openSync(path);
+async function font(subset: string) {
+  const url = new URL(import.meta.resolve(`@fontsource/noto-sans-sc/files/noto-sans-sc-${subset}-400-normal.woff2`));
+  // PDFKit subsets TrueType by byte offset. WOFF2 transforms glyf and loca,
+  // so restore the original tables before looking up or embedding glyphs.
+  const bytes = Buffer.from(await decompress(await readFile(url)));
+  const loaded = create(bytes);
   if (!("hasGlyphForCodePoint" in loaded)) throw Error("Unsupported font collection");
-  return { path, loaded };
+  return { subset, bytes, loaded };
 }
 
-let fonts: ReturnType<typeof font>[] | undefined;
+let fonts: Promise<Awaited<ReturnType<typeof font>>[]> | undefined;
 async function render(text: string, signal: AbortSignal) {
-  const available = fonts ??= ["latin", "chinese-simplified", "latin-ext", "cyrillic", "vietnamese"].map(font);
-  const runs: { path: string; text: string; end?: boolean }[] = [];
+  signal.throwIfAborted();
+  const available = await (fonts ??= Promise.all(
+    ["latin", "chinese-simplified", "latin-ext", "cyrillic", "vietnamese"].map(font),
+  ).catch(error => { fonts = undefined; throw error; }));
+  const runs: { subset: string; text: string; end?: boolean }[] = [];
   for (const c of text.replace(/\r\n?/g, "\n").replaceAll("\t", "    ")) {
     if (c === "\n") {
       const last = runs.at(-1);
       if (last && !last.end) last.end = true;
-      else runs.push({ path: available[0].path, text: "", end: true });
+      else runs.push({ subset: available[0].subset, text: "", end: true });
       continue;
     }
-    const path = available.find(f => f.loaded.hasGlyphForCodePoint(c.codePointAt(0)!))?.path;
-    if (!path) throw new ToolNotDispatched("Unsupported character in PDF text. No file was attached.");
+    const subset = available.find(f => f.loaded.hasGlyphForCodePoint(c.codePointAt(0)!))?.subset;
+    if (!subset) throw new ToolNotDispatched("Unsupported character in PDF text. No file was attached.");
     const last = runs.at(-1);
-    if (last?.path === path && !last.end) last.text += c;
-    else runs.push({ path, text: c });
+    if (last?.subset === subset && !last.end) last.text += c;
+    else runs.push({ subset, text: c });
   }
-  const doc = new PDFDocument({ size: "A4", margin: 56, font: available[0].path });
+  const doc = new PDFDocument({ size: "A4", margin: 56 });
   try {
+    for (const { subset, bytes } of available) doc.registerFont(subset, bytes);
+    doc.font(available[0].subset);
     let pages = 1;
     doc.on("pageAdded", () => {
       if (++pages > 100) throw new ToolNotDispatched("Limit the PDF to 100 pages.");
@@ -53,7 +62,7 @@ async function render(text: string, signal: AbortSignal) {
     for (const [i, run] of runs.entries()) {
       signal.throwIfAborted();
       if (!run.text) doc.moveDown();
-      else doc.font(run.path).fontSize(12).text(run.text, { continued: !run.end && i < runs.length - 1, lineGap: 4 });
+      else doc.font(run.subset).fontSize(12).text(run.text, { continued: !run.end && i < runs.length - 1, lineGap: 4 });
     }
     doc.end();
     const chunks: Buffer[] = [];
