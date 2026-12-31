@@ -27,7 +27,7 @@ RECORD_ENV = "HYPERBOT_PYTHON_TEST_RECORD"
 EXCLUDED_SUITES = {
     "gaia-bench.test.py": "Dashboard runs it against its patched upstream collector.",
     "worker-readers.test.py": "The headless Node GAIA capability suite runs it and records it in JUnit.",
-    "release-docs.test.py": "L1 static checks and the release candidate run it separately.",
+    "release-docs.test.py": "L0 static checks and the release candidate run it separately.",
 }
 
 

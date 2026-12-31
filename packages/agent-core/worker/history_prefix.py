@@ -10,6 +10,8 @@ from time import monotonic
 from openjiuwen.core.foundation.llm import AssistantMessage, SystemMessage, UserMessage
 from openjiuwen.harness.persistent_agent.execution.capacity import count_request
 
+from tool_menu import optional_tools, preloaded_names
+
 
 def history_messages(summaries, turns):
     """Use the same chronological role prefix for private turns and compaction."""
@@ -25,8 +27,10 @@ def history_messages(summaries, turns):
 
 
 def fixed_cost(request, system, query, *, capacity=None):
-    from tool_discovery import pressure_deferred
-    deferred = pressure_deferred(request, capacity)
+    from tool_discovery import DISCOVERY_GUIDANCE, SMALL_WINDOW_GUIDANCE, DeferredToolCatalog, pressure_deferred
+    pressure = pressure_deferred(request, capacity)
+    optional = {} if pressure else optional_tools(request)
+    deferred = pressure or optional.keys() - set(preloaded_names(request, optional))
     denied = set(request.runHooks.deniedTools) if request.runHooks else set()
     tools = [{"type": "function", "function": {
         "name": tool.name, "description": tool.description, "parameters": tool.parameters,
@@ -37,8 +41,8 @@ def fixed_cost(request, system, query, *, capacity=None):
     elif deferred:
         # First call has no observed declarations. Reserve the discovery
         # rail's prompt, catalog and lookup schema until we have the exact layout.
-        from tool_discovery import SMALL_WINDOW_GUIDANCE, DeferredToolCatalog
-        system += SMALL_WINDOW_GUIDANCE + DeferredToolCatalog(deferred).render()
+        guidance = SMALL_WINDOW_GUIDANCE if pressure else DISCOVERY_GUIDANCE
+        system += guidance + DeferredToolCatalog(deferred).render()
     messages = [SystemMessage(content=system), UserMessage(content=query)]
     # Reserve the native wrapper until we have the exact declarations.
     return count_request(None, messages, tools) + (0 if rendered else 384 + (256 if deferred else 0))
@@ -55,8 +59,11 @@ def layout_key(request):
         return None
     # Keep neither the grant nor user turns in the declaration cache. A change
     # in instructions, hooks, tool order or schema creates a different key.
+    # Only the selected names affect the declaration prefix. Never cache the
+    # request text used to select them.
+    preload = preloaded_names(request, optional_tools(request))
     static = request.model_dump_json(exclude={"runId", "history", "historySummaries", "memories", "input", "agentHost"})
-    return sha256(static.encode()).digest()
+    return sha256(static.encode() + json.dumps(preload).encode()).digest()
 
 
 # Only static declarations seen on the first main model call are eligible.

@@ -28,7 +28,7 @@ def load_python_runner_exclusions(runner: Path) -> set[str]:
 
 
 GAIA_SUITE_LANES = {
-    "headless": "L3-base",
+    "headless": "L2-base",
     "chat": "L3-reference",
     "sandbox": "L3-sandbox",
     "desktop": "L3-desktops",
@@ -113,9 +113,9 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
         errors.append("ci.yml still contains the legacy Python suite shell loop")
 
     lane_rules: dict[str, list[tuple[str, str, set[str]]]] = {
-        "L1-static": [(ci, "tests/support/release-docs.test.py", set())],
-        "L2-redlines": [(ci, "tests/support/redlines.py", set())],
-        "L3-base": [
+        "L0-static": [(ci, "tests/support/release-docs.test.py", set())],
+        "L1-redlines": [(ci, "tests/support/redlines.py", set())],
+        "L2-base": [
             (ci, "tests/*.test.mjs", set()),
             (ci, "tests/release/package-bundle.test.mjs", set()),
             (ci, "tests/release/minimal-install.test.mjs", set()),
@@ -165,8 +165,8 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
             (adv_act, "tests/bot-profiles.test.mjs", set()),
             (adv_act, "tests/server-extension.test.mjs", set()),
         ],
-        "L4-gaia-nightly": [(gaia_nightly, "apps/chat/test/gaia-official.browser.mjs", set())],
-        "L4-execution-nightly": [
+        "L5-gaia-nightly": [(gaia_nightly, "apps/chat/test/gaia-official.browser.mjs", set())],
+        "L5-execution-nightly": [
             (exec_nightly, "tests/live/repository-controls.mjs", set()),
             (exec_nightly, "tests/live/repository-benchmark.mjs", set()),
             (exec_nightly, "tests/live/execution-controls.mjs", set()),
@@ -185,7 +185,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
             if selector not in text:
                 errors.append(f"Lane {lane} selector {selector!r} not found in workflow/action")
                 continue
-            if lane == "L2-redlines":
+            if lane == "L1-redlines":
                 for p in redline_files:
                     if p in expected:
                         expected[p].add(lane)
@@ -260,8 +260,8 @@ def validate_catalog(root: Path, catalog_data: dict | None = None) -> list[str]:
         entry = by_path.get(path)
         if not entry:
             errors.append(f"Redline suite missing from catalog: {path}")
-        elif "L2-redlines" not in entry.get("lanes", []):
-            errors.append(f"Redline suite {path} must include lane 'L2-redlines'")
+        elif "L1-redlines" not in entry.get("lanes", []):
+            errors.append(f"Redline suite {path} must include lane 'L1-redlines'")
 
     gaia_path = root / "tests/support/gaia-capability-cases.json"
     if gaia_path.is_file():

@@ -13,11 +13,11 @@ from openjiuwen.harness.tools.tool_discovery.bm25 import BM25ToolIndex
 from openjiuwen.harness.tools.tool_discovery.tool_search import ToolSearchTool
 
 from read_evidence import FINAL_CHECK
+from tool_menu import APP_ACTION, CONNECTOR_TOOL, optional_tools, preloaded_names
 
 
 DISCOVERY_RAIL = "hyperbot_tool_discovery"
 SEARCH = ToolSearchTool.TOOL_NAME
-CONNECTOR_TOOL = re.compile(r"[A-Z][A-Z0-9]+_[A-Z0-9_]+|mcp_[A-Za-z0-9_-]+")
 MCP_PREFIX = re.compile(r"mcp(?:__[a-zA-Z0-9_-]+?__|_[a-zA-Z0-9-]+_)")
 CATALOG_CHAR_LIMIT = 4000
 CATALOG_PAGE_SIZE = 15
@@ -142,7 +142,11 @@ def discovery_presentation(request, capacity):
         # Runtime presentation must not change the stored rail fingerprint.
         return {"direct_only": {tool.name for tool in request.tools if tool.discovery == "eager"}}
     if not pressure_deferred(request, capacity):
-        return {}
+        families = optional_tools(request)
+        if not families:
+            return {}
+        return {"families": families, "optional": [t for t in request.tools if t.name in families],
+                "preload": preloaded_names(request, families)}
     # Leave the published rail and checkpoint fingerprint intact. Pagination
     # only matters after a partial result. Load its schema by name on demand.
     denied = set(request.runHooks.deniedTools) if request.runHooks else set()
@@ -166,7 +170,9 @@ def discovery_params(request, pressure=()):
     ]
     if catalog:
         candidates.extend(entry.model_dump() for entry in catalog.entries if entry.name not in denied)
-    if not candidates:
+    # Native menu hints are runtime-only. An empty tools list marks the new
+    # search rail for a run that did not previously need discovery.
+    if not candidates and not optional_tools(request):
         return None
     # Hosted runs can search both the submitted catalog and the granted native tools.
     # Keep pagination available as soon as the first tool returns a partial result.
@@ -177,15 +183,28 @@ def discovery_params(request, pressure=()):
                 "denied_names": sorted(denied)} if catalog else {})}
 
 
+def describe_app_read(tool):
+    """Explain empty arguments on the model copy only. Never default a missing input."""
+    schema = tool.parameters
+    if not isinstance(schema, dict) or not {"slug", "arguments"}.issubset(schema.get("required") or ()):
+        return tool
+    props = schema.get("properties") or {}
+    if props.get("arguments") != {"type": "object"}:
+        return tool
+    args = {"type": "object", "description": "Required JSON object. Use {} when the action has no parameters."}
+    return tool.model_copy(update={"parameters": {**schema, "properties": {**props, "arguments": args}}})
+
+
 class HostToolDiscoveryRail(DeepAgentRail):
     """Expose hits by original name so Agent Core's host confirmation still sees the actual call."""
 
     priority = 130
 
     def __init__(self, run_id, tools, checkpoint=None, host=None, catalog=None, eager_names=(), denied_names=(),
-                 compact=False, pager=None, direct_only=()):
+                 compact=False, pager=None, direct_only=(), optional=(), preload=(), families=None):
         super().__init__()
         definitions = [ToolInfo.model_validate(tool) for tool in tools]
+        definitions.extend(ToolInfo(name=t.name, description=t.description, parameters=t.parameters) for t in optional)
         if pager is not None:
             definitions.append(ToolInfo(name=pager.name, description=pager.description, parameters=pager.parameters))
         # Keep direct tools in names so dynamic Agent Core reindexing cannot
@@ -193,18 +212,20 @@ class HostToolDiscoveryRail(DeepAgentRail):
         self.names = frozenset(tool.name for tool in definitions)
         self.definitions = {tool.name: tool for tool in definitions if tool.name not in direct_only}
         self.deferred_names = self.names.difference(eager_names)
-        self.catalog = DeferredToolCatalog(self.deferred_names)
+        self.catalog = DeferredToolCatalog(self.deferred_names.difference(preload))
         self.denied_names = frozenset(denied_names)
         self.hosted = catalog is not None
         self.compact = compact
         self.searchable = self.definitions
-        self.index = BM25ToolIndex.build(list(self.searchable.values()))
+        self.index = None
         self.catalog_names = {tool["name"] for tool in tools if catalog and "schemaDigest" in tool}
         self.host = host
         self.schemas = {}
         self.run_id = run_id
         self.checkpoint = checkpoint
-        self.discovered: dict[str, None] = {}
+        self.discovered: dict[str, None] = dict.fromkeys(name for name in preload if name in self.deferred_names)
+        self.families = families or {}
+        self.app_reads = {f"read_{m[1]}_tool": name for name in self.discovered if (m := APP_ACTION.fullmatch(name))}
         self.discovery_lock = Lock()
         self.search_turns: set[str] = set()
 
@@ -233,6 +254,12 @@ class HostToolDiscoveryRail(DeepAgentRail):
         note = SMALL_WINDOW_GUIDANCE if self.compact else DISCOVERY_GUIDANCE
         if "computer_shell" in self.names:
             note += " For commands that need the Bot computer's persistent task files, search for desktop shell."
+        if self.app_reads:
+            lookup = (next(iter(self.app_reads.values()))
+                      if len(self.app_reads) == 1 else "the corresponding find_<app>_tools")
+            note += (f" {lookup} is ready. If it returns matches, call {lookup} with query set to the "
+                     "chosen slug. Use the resulting callWith or callDirectly tool, never tool_search "
+                     "for app slugs. Stop once the read answers the request.")
         catalog = self.catalog.render(compact=self.compact)
         if catalog:
             note += "\n\n" + catalog
@@ -250,6 +277,22 @@ class HostToolDiscoveryRail(DeepAgentRail):
             definitions = await self.host.call("toolSchemas", names=batch)
             self.schemas.update((tool["name"], tool["parameters"]) for tool in definitions if tool["name"] in batch)
 
+    def remember(self, name):
+        # A late discovery needs the same automatic companions after a restart.
+        # Only the actual hit is checkpointed. Explicitly deferred tools are
+        # never companions, even when they share the same workflow.
+        self.discovered[name] = None
+        family = "desktop" if name in ("computer_use", "computer_shell") else self.families.get(name)
+        if family:
+            for companion, group in self.families.items():
+                if group == family and companion in self.deferred_names:
+                    self.discovered[companion] = None
+
+    def keyword_search(self, query, limit):
+        if self.index is None:
+            self.index = BM25ToolIndex.build(list(self.searchable.values()))
+        return self.index.search(query, limit=limit)
+
     async def search(self, query, limit, _session):
         query = query[:500].strip()
         limit = min(limit, 5)
@@ -264,9 +307,9 @@ class HostToolDiscoveryRail(DeepAgentRail):
             names = dict.fromkeys(re.findall(r"[A-Za-z0-9_-]+", query))
             results = [self.searchable[name] for name in names if name in self.searchable][:limit]
             if not results:
-                results = self.index.search(query, limit=1)
+                results = self.keyword_search(query, limit=1)
         else:
-            results = self.index.search(query, limit=limit)
+            results = self.keyword_search(query, limit=limit)
         await self.load_schemas(item.name for item in results)
         results = [item for item in results if item.name not in self.catalog_names or item.name in self.schemas]
         # Parallel searches must append names in the same order in memory and on disk.
@@ -281,7 +324,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
                         entry = json.dumps({"run_id": self.run_id, "parameters": self.schemas[item.name]},
                                            ensure_ascii=False, separators=(",", ":"))
                     await window.set(prefix + item.name, entry)
-                self.discovered[item.name] = None
+                self.remember(item.name)
         definitions = []
         for item in results:
             parameters = self.schemas.get(item.name, item.parameters)
@@ -321,13 +364,13 @@ class HostToolDiscoveryRail(DeepAgentRail):
                     if name not in self.deferred_names:
                         continue
                     if entry == self.run_id:
-                        self.discovered[name] = None
+                        self.remember(name)
                     elif name in self.catalog_names and isinstance(entry, str) and entry.startswith("{"):
                         record = json.loads(entry)
                         if record.get("run_id") == self.run_id and isinstance(record.get("parameters"), dict):
                             # Preserve the model's prior declaration. The host still authorizes each call.
                             self.schemas[name] = record["parameters"]
-                            self.discovered[name] = None
+                            self.remember(name)
                 self.checkpoint = window, prefix, False
         await self.load_schemas(self.discovered)
         if ctx.inputs.tools:
@@ -340,12 +383,14 @@ class HostToolDiscoveryRail(DeepAgentRail):
                 }}
                 if searchable != self.searchable:
                     self.searchable = searchable
-                    self.index = BM25ToolIndex.build(list(searchable.values()))
+                    self.index = None
             deferred = {tool.name: tool for tool in ctx.inputs.tools if tool.name in self.deferred_names}
             # Keep the existing schema prefix intact as tools are discovered.
             visible = [tool for tool in ctx.inputs.tools if tool.name not in self.deferred_names]
             for name in self.discovered:
                 if name in deferred and (name not in self.catalog_names or name in self.schemas):
                     tool = deferred[name]
+                    if name in self.app_reads:
+                        tool = describe_app_read(tool)
                     visible.append(tool.model_copy(update={"parameters": self.schemas[name]}) if name in self.schemas else tool)
             ctx.inputs.tools = visible

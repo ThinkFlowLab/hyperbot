@@ -14,31 +14,31 @@ Hyperbot separates **what a test verifies** (test type) from **when CI runs it**
 
 Files that currently combine pure `UT` cases and `ST` cases in one file are cataloged as `ST` with `"mixed": true` until split or migrated.
 
-## CI tiers (current L1–L4 and target L0–L5 alignment)
+## CI tiers (L0–L5)
 
-Hyperbot is aligning its CI tier numbering to the `L0–L5` model (modeled on `openJiuwen-ai/DigitalMate#8581`) while keeping the repository ruleset's required merge gate (`Hyperbot required checks`) intact.
+Hyperbot uses the `L0–L5` CI tier model (aligned with `openJiuwen-ai/DigitalMate#8581`) while keeping the repository ruleset's required merge gate (`Hyperbot required checks`) intact.
 
-| Target tier | Current lane(s) | Trigger | Purpose |
+| Tier | Lane IDs & check names | Trigger | Purpose |
 | --- | --- | --- | --- |
-| `L0` (Static & catalog) | `L1-static` (`L1 · Static checks`) | PR, merge queue, push | Build, SDK reference check, doc link check, test catalog governance. |
-| `L1` (Fast red-lines & UT) | `L2-redlines` (`L2 · Red-line cases`) | PR, merge queue, push | Mandatory security/correctness red-lines; future fast UT gate. |
-| `L2` (Headless ST & packaging) | `L3-base` (`L3 · Headless base`) | PR, merge queue, push | Full Node unit/system suite, Worker reader UT, bundle and minimal install checks. |
-| `L3` (Sandbox, apps & desktops) | `L3-sandbox`, `L3-reference`, `L3-desktops` | PR, merge queue, push | Docker sandbox ST, Python boundary UTs, performance baseline, reference apps, Linux desktop ST/E2E. |
+| `L0` (Static & catalog) | `L0-static` (`L0 · Static checks`) | PR, merge queue, `main` push | Build, SDK reference check, doc link check, test catalog governance. |
+| `L1` (Fast red-lines & UT) | `L1-redlines` (`L1 · Red-line cases`) | PR, merge queue, `main` push | Mandatory security/correctness red-lines; future fast UT gate. |
+| `L2` (Headless ST & packaging) | `L2-base` (`L2 · Headless base`) | Merge queue, `main` push, or PR with `full-ci` label | Full Node unit/system suite, Worker reader UT, bundle and minimal install checks, V8 coverage. |
+| `L3` (Sandbox, apps & desktops) | `L3-sandbox`, `L3-reference`, `L3-desktops` | Merge queue, `main` push, or PR with `full-ci` label | Docker sandbox ST, Python boundary UTs, performance baseline, reference apps, Linux desktop ST/E2E. |
 | `L4` (Nightly trusted integration) | `L4-deepseek`, `L4-composio`, `L4-live-group`, `L4-advanced-e2e`, `L4-desktops-live` | Nightly / dispatch on `main` | Live DeepSeek, live Composio, multi-Bot group briefing, advanced Chromium E2E, live browser basics. |
-| `L5` (Heavy benchmarks & release) | `L4-gaia-nightly`, `L4-execution-nightly`, `release-candidate`, `dashboard` | Nightly / release / path-filtered | Official GAIA 2023 validation, 58-task execution & repository benchmarks, packaged v1-DB release gate, dashboard collectors. |
+| `L5` (Heavy benchmarks & release) | `L5-gaia-nightly`, `L5-execution-nightly`, `release-candidate`, `dashboard` | Nightly / release / path-filtered | Official GAIA 2023 validation, 58-task execution & repository benchmarks, packaged v1-DB release gate, dashboard collectors. |
 
 ### Merge-gate invariant
 
 The `main` branch ruleset (`Hyperbot main merge queue`) requires the single aggregate check `Hyperbot required checks`. Refactoring phases must never drop cases, weaken required checks, or rename `Hyperbot required checks` without an atomic ruleset update.
 
-### Merge queue design
+### PR vs merge queue split
 
-`Hyperbot CI` runs on `merge_group` with the **same `L0–L3` checks and `Hyperbot required checks` aggregate gate** as pull requests, so merge queue validation is never weaker than PR CI and catches cross-PR interaction regressions before landing on `main`:
+`Hyperbot CI` splits fast pull-request feedback from full pre-merge validation so changes do not run heavy suites twice before landing on `main`:
 
-- **In merge queue (`L0–L3`)**: Static & catalog governance (`L0`), red-line cases (`L1`), headless base & packaging (`L2`), and sandbox / reference apps / Linux desktops (`L3`), summarized by `Hyperbot required checks`.
+- **Pull requests (`L0–L1` fast check)**: Ordinary `pull_request` runs execute `L0 · Static checks` and `L1 · Red-line cases`, deferring `L2–L3` to the merge queue. Add the `full-ci` label to a pull request to run all `L0–L3` jobs on the PR before enqueuing.
+- **Merge queue and `main` pushes (`L0–L3` full gate)**: `merge_group`, pushes to `main`, and `workflow_call` runs always require all six `L0–L3` jobs (`static`, `redlines`, `base`, `desktops`, `reference-chat`, `sandbox`) to succeed before `Hyperbot required checks` passes.
 - **Post-merge only (`L4–L5`)**: Nightly trusted integration (`L4`) and heavy benchmarks / release verification (`L5`) stay outside the merge queue because they depend on live model/connector credentials and exceed the 45-minute merge queue timeout.
 - **Batching**: Multiple green PRs can enqueue together (`ALLGREEN`, up to 3 built and 3 merged per batch using merge commits). If a PR fails in the queue, only that PR is evicted and subsequent PRs re-test on the updated tree.
-- **Tier-renaming coordination**: When internal job names migrate from `L1–L4` to `L0–L5` (Phase 4), pull requests, `merge_group`, and `main` pushes update together while `Hyperbot required checks` remains unchanged.
 
 ## Test catalog rules
 
@@ -47,7 +47,7 @@ The `main` branch ruleset (`Hyperbot main merge queue`) requires the single aggr
 - **Full coverage**: Every discovered test file under `tests/`, `apps/chat/test/`, and `examples/**/test/` must be listed once, and every listed path must exist.
 - **Verified lanes**: Every listed `lane` must be declared in `lanes` and match the actual workflow or composite action that executes that file.
 - **Explicit unwired reason**: A test file with `"lanes": []` (manual-only live probe) must include a non-empty `unwiredReason`.
-- **Cross-manifest parity**: Every suite in [`tests/support/redlines.py`](../../tests/support/redlines.py) must carry `L2-redlines`, every `source` in [`tests/support/gaia-capability-cases.json`](../../tests/support/gaia-capability-cases.json) must map to a matching CI lane, and every report in [`tests/support/release-acceptance.json`](../../tests/support/release-acceptance.json) must be produced by an active lane.
+- **Cross-manifest parity**: Every suite in [`tests/support/redlines.py`](../../tests/support/redlines.py) must carry `L1-redlines`, every `source` in [`tests/support/gaia-capability-cases.json`](../../tests/support/gaia-capability-cases.json) must map to a matching CI lane, and every report in [`tests/support/release-acceptance.json`](../../tests/support/release-acceptance.json) must be produced by an active lane.
 
 ## Refactoring invariants
 

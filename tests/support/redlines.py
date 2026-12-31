@@ -1,4 +1,4 @@
-"""Run the fast L2 contracts on loopback and require one pass per named case."""
+"""Run the fast L1 contracts on loopback and require one pass per named case."""
 
 from pathlib import Path
 import re
@@ -36,7 +36,7 @@ def verify(report):
         for name in names:
             matches = results.get(name, [])
             if len(matches) != 1 or matches[0][1] != "passed" or not Path(matches[0][0]).match(f"tests/{suite}.test.mjs"):
-                raise ValueError(f"L2 requires exactly one pass in {suite}: {name} (found {matches})")
+                raise ValueError(f"L1 requires exactly one pass in {suite}: {name} (found {matches})")
 
 
 if __name__ == "__main__":

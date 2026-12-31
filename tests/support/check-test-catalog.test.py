@@ -32,7 +32,7 @@ class TestCatalogValidation(unittest.TestCase):
         mutated["entries"].append({
             "path": "tests/does-not-exist-anywhere.test.mjs",
             "type": "UT",
-            "lanes": ["L3-base"],
+            "lanes": ["L2-base"],
             "owner": "core",
         })
         errors = MOD.validate_catalog(ROOT, mutated)
@@ -61,9 +61,9 @@ class TestCatalogValidation(unittest.TestCase):
     def test_missing_redline_lane_fails(self):
         mutated = copy.deepcopy(self.catalog)
         target = next(e for e in mutated["entries"] if e["path"] == "tests/access.test.mjs")
-        target["lanes"] = [l for l in target["lanes"] if l != "L2-redlines"]
+        target["lanes"] = [l for l in target["lanes"] if l != "L1-redlines"]
         errors = MOD.validate_catalog(ROOT, mutated)
-        self.assertTrue(any("Redline suite tests/access.test.mjs must include lane 'L2-redlines'" in e for e in errors), errors)
+        self.assertTrue(any("Redline suite tests/access.test.mjs must include lane 'L1-redlines'" in e for e in errors), errors)
 
     def test_discover_detects_new_temp_file(self):
         with tempfile.TemporaryDirectory() as tmp:
