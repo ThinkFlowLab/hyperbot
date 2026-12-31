@@ -29,8 +29,8 @@ with `node --test --test-name-pattern="two native rollovers" tests/st/model-hist
 A long inline webpage hid its truncation flag after the text. Reading the
 cached preview again suggested changing sources even when a longer read
 was available. Exercise both paths and a complete paged control with the
-[web reader regression](../../tests/web-search.test.mjs) using
-`node --test tests/web-search.test.mjs`. A second issue appeared when
+[web reader regression](../../tests/st/web-search.test.mjs) using
+`node --test tests/st/web-search.test.mjs`. A second issue appeared when
 a later notice required reading every preceding record. Verify that
 the [SDK](../../tests/st/gaia-capability-system.test.mjs) can reach the end
 of the second entry in one native read, including escaped Unicode text.
@@ -44,9 +44,9 @@ both. Exercise the [usage gap checks](../../tests/support/gaia-official.test.py)
 with `python3 tests/support/gaia-official.test.py` and the unchanged
 comparison gate with `python3 tests/support/check-gaia-gate.test.py`.
 The archived counters cannot identify which receipt was missing. A local
-[fault test](../../tests/usage.test.mjs) independently reproduces a lost
+[fault test](../../tests/st/usage.test.mjs) independently reproduces a lost
 report before commit and a lost acknowledgement after commit. Check both
-cases and a persistent outage with `node --test tests/usage.test.mjs`.
+cases and a persistent outage with `node --test tests/st/usage.test.mjs`.
 
 ## State the expected shape of a document reply
 
@@ -85,7 +85,7 @@ returned valid file IDs but yielded no text on a subsequent read. Check
 the [Worker names](../../tests/support/worker-readers.test.py) and the
 [SDK round trip](../../tests/st/gaia-capability-system.test.mjs) together.
 Verify the returned cell values and keep the binary controls in
-[web search](../../tests/web-search.test.mjs).
+[web search](../../tests/st/web-search.test.mjs).
 
 ## Headless job timeout
 
@@ -103,7 +103,7 @@ with `python tests/support/ci-workloads.test.py` in the Worker environment.
 Python scripts opened an original filename even though the staged copy
 had a numeric prefix. Other calls looked in an empty input directory after
 omitting the IDs. Check the input schema and both failure receipts in
-[sandbox tests](../../tests/sandbox.test.mjs). The Docker job reads a staged
+[sandbox tests](../../tests/st/sandbox.test.mjs). The Docker job reads a staged
 CSV by prefix, verifies an XLSX and PNG round trip offline and checks that
 the SDK exposes the path convention to the model before file delivery.
 
@@ -111,8 +111,8 @@ the SDK exposes the path convention to the model before file delivery.
 
 A public image download and a previously stored input can both have a
 binary media type. In both cases an explicit read could return a binary
-hint even for a small PNG. Check [attachment handling](../../tests/uploads.test.mjs)
-with `node --test tests/uploads.test.mjs`. Verify the model request before
+hint even for a small PNG. Check [attachment handling](../../tests/st/uploads.test.mjs)
+with `node --test tests/st/uploads.test.mjs`. Verify the model request before
 and after the read, the stored type, task authorization, filename and
 signature mismatches, oversized data and custom reader precedence.
 
@@ -134,7 +134,7 @@ macOS when the temporary directory used `/var` and the physical path used
 Skill. Keep the candidate path unchanged so the catalog can reject links.
 Compare the reviewed export with its canonical destination.
 
-Run `node --test tests/skill-read-limits.test.mjs tests/st/python-plan.test.mjs`.
+Run `node --test tests/st/skill-read-limits.test.mjs tests/st/python-plan.test.mjs`.
 Both tests create explicit aliases to exercise the boundary on Linux too.
 
 ## First Worker launch in the local quickstart
@@ -172,7 +172,7 @@ repeat. In separate local controls the parent skipped the wait or waited
 for an unknown name. In both cases the child succeeded and both replies
 contained the code. An unknown name even produced a completed tool call.
 
-Run `node --test tests/subagents.test.mjs`. The [handoff check](../../tests/support/specialist-receipt.mjs)
+Run `node --test tests/st/subagents.test.mjs`. The [handoff check](../../tests/support/specialist-receipt.mjs)
 uses the SDK and the test's read-only database connection to match the
 wait result to the child, parent and attempt. It also checks the assignment
 and reply. A matching receipt proves that the result was returned to the
@@ -198,9 +198,9 @@ Keep codes, tool payloads and private replies out of the diagnostics.
 One provider rejection cancelled independent DSH searches. Both a local
 HTTP 503 and a structured unavailable result hid valid sources from the
 same batch. Isolate individual lookup failures at the provider boundary
-and report their original positions. Run `node --test tests/web-search.test.mjs`
+and report their original positions. Run `node --test tests/st/web-search.test.mjs`
 to verify [successful siblings, explicit recovery, cancellation and Bot
-grants](../../tests/web-search.test.mjs).
+grants](../../tests/st/web-search.test.mjs).
 
 ## Active search in HX-73
 
@@ -235,9 +235,9 @@ A long report hid its final receipt behind multiple pages. A second fixture
 placed similar station labels far apart with punctuation in both labels.
 Verify that a literal search finds the intended passage while ordinary
 pagination stays intact. Run
-`node --test tests/unit/tool-results.test.mjs tests/tool-discovery.test.mjs`
+`node --test tests/unit/tool-results.test.mjs tests/st/tool-discovery.test.mjs`
 for [offset and size controls](../../tests/unit/tool-results.test.mjs) and
-[approval and run isolation](../../tests/tool-discovery.test.mjs).
+[approval and run isolation](../../tests/st/tool-discovery.test.mjs).
 
 ## Live code delivery and follow-up instructions
 
@@ -270,7 +270,7 @@ for the [SDK fixture](../../tests/st/attachment-reader.test.mjs) and the
 A 3,000-unit page under a 1,024-unit inline limit and a control-heavy report
 under a 24,576-unit limit both produced a new result ID on continuation.
 Check the serialized page size and reconstruct the original report with
-`node --test tests/skill-read-limits.test.mjs tests/st/host-attachment-tools.test.mjs`.
+`node --test tests/st/skill-read-limits.test.mjs tests/st/host-attachment-tools.test.mjs`.
 The [host scenario](../../tests/st/host-attachment-tools.test.mjs) follows the
 offsets through Agent Core after a single claim.
 
@@ -279,9 +279,9 @@ offsets through Agent Core after a single claim.
 Repeated long reads received fresh result IDs. A cached preview of a batch
 body also had a different digest from the original text. Both cases reset
 the progress reminder. Decide whether evidence changed before slicing it.
-Run `node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs`
+Run `node --test tests/st/web-read-progress.test.mjs tests/st/web-search.test.mjs`
 to check duplicate reads against [changes outside the first
-slice](../../tests/web-read-progress.test.mjs) and cached previews.
+slice](../../tests/st/web-read-progress.test.mjs) and cached previews.
 
 ## Scores in release notes
 
@@ -297,17 +297,17 @@ The [December 28](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52354668
 and [December 29](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52582321591)
 reports grouped four and one execution errors respectively under `failed`.
 The first also lost a verdict to HTTP 429. Check the SDK's last model
-failure against the [provider fixtures](../../tests/usage.test.mjs) and
+failure against the [provider fixtures](../../tests/st/usage.test.mjs) and
 exercise the [judge retry limits](../../tests/st/memory-cases.test.mjs) with
-`node --test tests/{memory-cases,usage}.test.mjs`. Preserve the original
+`node --test tests/st/{memory-cases,usage}.test.mjs`. Preserve the original
 answer and deadline, count extra judge calls and keep the zero-error gate.
 
 ## Failed model calls in GAIA
 
 Local HTTP 401 and 402 responses produced usage records but left users with
-only a generic execution error. Check [owner and application scope](../../tests/usage.test.mjs)
+only a generic execution error. Check [owner and application scope](../../tests/st/usage.test.mjs)
 and [Chat after refresh](../../apps/chat/test/chat.test.mjs) with
-`node --test tests/usage.test.mjs apps/chat/test/chat.test.mjs` after building Chat.
+`node --test tests/st/usage.test.mjs apps/chat/test/chat.test.mjs` after building Chat.
 
 [December 15](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49619181369)
 and [December 16](https://github.com/ThinkFlowLab/hyperbot/actions/runs/49875153759)
@@ -321,8 +321,8 @@ clustered and scattered failures with identical totals. Run
 `python3 tests/support/check-gaia-gate.test.py` to verify that the job
 summary separates model admission from complete usage measurement.
 
-Run `node --test tests/usage.test.mjs` for the [local HTTP rejection
-fixture](../../tests/usage.test.mjs) and `python tests/support/gaia-official.test.py`
+Run `node --test tests/st/usage.test.mjs` for the [local HTTP rejection
+fixture](../../tests/st/usage.test.mjs) and `python tests/support/gaia-official.test.py`
 for the redacted last-call aggregate.
 
 ## Search coverage in GAIA exports
@@ -358,8 +358,8 @@ with `node --test tests/st/gaia-capability-system.test.mjs`.
 Both a simulated timeout and a dropped HTTP body left a failed page cached
 for the rest of the run. A second request could not collect evidence. Keep
 retry eligibility separate from page admission and DNS policy. Run
-`node --test tests/web-search.test.mjs tests/st/gaia-capability-system.test.mjs`
-for [deduplication and retry limits](../../tests/web-search.test.mjs) and
+`node --test tests/st/web-search.test.mjs tests/st/gaia-capability-system.test.mjs`
+for [deduplication and retry limits](../../tests/st/web-search.test.mjs) and
 [end-to-end transport recovery](../../tests/st/gaia-capability-system.test.mjs).
 
 ## Recovering a file decision in a separate SDK process
@@ -391,7 +391,7 @@ A [GC-48 failure](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50176521
 and simulated container startup and receipt failures all lacked an exit
 code. The original Docker operation remains unknown. Confirm the
 [stage diagnostics](../sandbox.md#diagnose-an-unavailable-docker-sandbox)
-with `node --test tests/sandbox.test.mjs`. GC-48 reports the stage on
+with `node --test tests/st/sandbox.test.mjs`. GC-48 reports the stage on
 failure. Keep command text and raw host diagnostics out of this report.
 
 ## Collecting independent CI results
@@ -539,8 +539,8 @@ content of a past response.
 
 Two separate module repairs tried to stage Python sources under `/tmp` and hit
 the read-only root. Both eventually passed after extra model calls. Check the
-first write and cleanup across calls with the [Docker regression](../../tests/sandbox.test.mjs)
-using `HYPERBOT_TEST_REAL_SANDBOX=1 node --test --test-name-pattern='private, non-executable' tests/sandbox.test.mjs`.
+first write and cleanup across calls with the [Docker regression](../../tests/st/sandbox.test.mjs)
+using `HYPERBOT_TEST_REAL_SANDBOX=1 node --test --test-name-pattern='private, non-executable' tests/st/sandbox.test.mjs`.
 
 ## Separate authorized private capture from later isolation checks
 
@@ -576,7 +576,7 @@ replay stopped after a comma when the Bot omitted the space before the
 Chinese handoff verb. Check the persisted invitation and the next speaker's
 identity, then compare the receipt with the text shown in Chat. Keep quotes,
 examples and unrequested names inert. Run
-`node --test tests/{room-turns,group-identity}.test.mjs` and the Chat group
+`node --test tests/unit/room-turns.test.mjs tests/st/group-identity.test.mjs` and the Chat group
 journey. For live checks, compare the code generated by the first speaker
 with the final answer as well as checking the publication order.
 
@@ -626,9 +626,9 @@ checks call order, reasoning mode, replay and the preview controls with
 One attachment task took 73 model requests in the [first rerun](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52882293221)
 and 146 in the [second](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52898739572).
 Both missed the answer. Distinct searches interleaved with fresh page reads
-can reset a duplicate detector indefinitely. Use the [mixed lookup fixture](../../tests/web-read-progress.test.mjs)
-and [large page check](../../tests/web-search.test.mjs) with
-`node --test tests/web-read-progress.test.mjs tests/web-search.test.mjs`.
+can reset a duplicate detector indefinitely. Use the [mixed lookup fixture](../../tests/st/web-read-progress.test.mjs)
+and [large page check](../../tests/st/web-search.test.mjs) with
+`node --test tests/st/web-read-progress.test.mjs tests/st/web-search.test.mjs`.
 Verify access to omitted text and allow further research.
 
 ## Measure messages in one timeline frame

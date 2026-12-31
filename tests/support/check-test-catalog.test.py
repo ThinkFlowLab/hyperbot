@@ -154,7 +154,7 @@ class TestCatalogValidation(unittest.TestCase):
             ["node", str(ROOT / "tests/support/run-node-tests.mjs"), "--resolve", "sandbox.test.mjs"],
             cwd=ROOT, text=True,
         ).strip()
-        self.assertEqual(resolved, "tests/sandbox.test.mjs")
+        self.assertEqual(resolved, "tests/st/sandbox.test.mjs")
 
         with tempfile.TemporaryDirectory() as tmp:
             troot = Path(tmp)

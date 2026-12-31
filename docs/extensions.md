@@ -788,7 +788,7 @@ this count. Check relevance against the original text in the receipt.
 The version check compares responses already received. It never forces
 a fresh request for a cached URL.
 
-After building, run `node --test tests/web-read-progress.test.mjs`. The local
+After building, run `node --test tests/st/web-read-progress.test.mjs`. The local
 fixture issues three equivalent searches. The provider receives one lookup
 and the model follows the notice before issuing a fourth request. A fresh
 run performs a new lookup and recognizes a changed snippet at the same URL.

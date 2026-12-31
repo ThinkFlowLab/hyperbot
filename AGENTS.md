@@ -21,7 +21,7 @@ Hyperbot is a headless Bot application platform. **Everything is a plugin.** Kee
 
 - Validate public input at the host boundary. Scope tools, files, memory and connector access to the authorized identity and conversation. Tool discovery advertises capabilities; the host checks grants and approvals at execution. A group handoff runs under the receiving Bot's identity.
 - Preserve run IDs, attempt bindings, idempotency keys and event cursors across retries and restarts. Publish notifications after the state transaction commits. If file or message delivery fails after execution succeeds, retry delivery using the saved result.
-- For a public API change, update the affected types, route, SDK and [API documentation](docs/api.md) together. Preserve stable error codes and cover callers that read existing data. For a private Worker protocol change, update the shared schema, both language implementations and their shared fixtures. See the [cross-language protocol test](tests/worker-protocol.test.mjs).
+- For a public API change, update the affected types, route, SDK and [API documentation](docs/api.md) together. Preserve stable error codes and cover callers that read existing data. For a private Worker protocol change, update the shared schema, both language implementations and their shared fixtures. See the [cross-language protocol test](tests/st/worker-protocol.test.mjs).
 
 ## Verifying a change
 
@@ -29,7 +29,7 @@ Use Node.js 24, the pnpm version pinned in `package.json`, and Python 3.12. Foll
 
 | Changed surface | Local check |
 | --- | --- |
-| Runtime, profile, SDK or Worker | Start with the affected Node test, e.g. `node --test tests/st/profiles.test.mjs` or `node --test tests/worker-protocol.test.mjs`. Use `pnpm test` for the root suite. |
+| Runtime, profile, SDK or Worker | Start with the affected Node test, e.g. `node --test tests/st/profiles.test.mjs` or `node --test tests/st/worker-protocol.test.mjs`. Use `pnpm test` for the root suite. |
 | Chat or Task Workbench | Run `pnpm build:chat && pnpm test:chat` or `pnpm build:task && pnpm test:task`. Exercise the changed interaction through the reference app. |
 | Docker Sandbox, desktop or external integration | Use the matching system test and its setup in the [CI workflows](.github/workflows). Cover the externally visible outcome, such as a file downloaded from the original chat or a run resumed after approval. |
 
