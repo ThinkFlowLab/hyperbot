@@ -262,7 +262,7 @@ reader kept row documents and discarded column summaries. A whitespace
 header also hid zero and false values. Check the actual rows delivered to
 the model, including cell coordinates and sheet scope. Run
 `node --test tests/st/attachment-reader.test.mjs tests/gaia-capability-system.test.mjs`
-for the [SDK fixture](../../tests/attachment-reader.test.mjs) and the
+for the [SDK fixture](../../tests/st/attachment-reader.test.mjs) and the
 [fill limit control](../../tests/support/worker-readers.test.py).
 
 ## Result pages that exceed the inline limit
@@ -482,7 +482,7 @@ a changed topic and an interrupted request. In a group, switch speakers
 and verify that only the active Bot's own turns use the assistant role.
 Force a host tool pause and check the same exchange again after resumption.
 Agent Core drops temporary group background when it tidies the checkpoint.
-Run the [private context](../../tests/context.test.mjs) and
+Run the [private context](../../tests/st/context.test.mjs) and
 [group identity](../../tests/group-identity.test.mjs) checks together.
 
 ## Bind memory capture to the original turn
