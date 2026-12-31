@@ -102,7 +102,7 @@ const run = await submitQuotes(client, routes, [530, 211, 362], submissionKey);
 Use dedicated Bots with equivalent data permissions and no external tools.
 Keep their profiles stable. Discovery and submission are separate operations,
 so enforce model restrictions at the host. Persist the chosen route, request
-and key together for retries. Run `node --test tests/quote-routing.test.mjs`
+and key together for retries. Run `node --test tests/st/quote-routing.test.mjs`
 after building to check selection and replay against a local provider. The
 fixture verifies request settings and model attribution. It cannot establish
 live answer quality or cost savings.
@@ -126,7 +126,7 @@ if (decision.accepted) console.log(decision.cents);
 The reviewer gets the prices in a fresh run. The application compares each
 answer to the exact minimum and withholds the amount on disagreement.
 Use `runUsage` with each returned ID for separate receipts. With a fixture
-provider, `node --test tests/quote-review.test.mjs` checks a cold restart,
+provider, `node --test tests/st/quote-review.test.mjs` checks a cold restart,
 self-review, shares and two agreeing wrong answers. A separate Bot does
 not guarantee a different provider or independent human judgment.
 

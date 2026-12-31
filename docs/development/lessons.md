@@ -21,8 +21,8 @@ to check the stored version, the note sent after restart and the delivered spell
 When automatic discovery defers tools, keep the notes and omit the extra
 guidance. The [small-window correction](https://github.com/ThinkFlowLab/hyperbot/pull/1041)
 regressed in [CI](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52790572860)
-when the hint consumed the remaining space. Check [both rollovers](../../tests/model-history-window.test.mjs)
-with `node --test --test-name-pattern="two native rollovers" tests/model-history-window.test.mjs`.
+when the hint consumed the remaining space. Check [both rollovers](../../tests/st/model-history-window.test.mjs)
+with `node --test --test-name-pattern="two native rollovers" tests/st/model-history-window.test.mjs`.
 
 ## Expose the source boundary on the first result page
 
@@ -122,8 +122,8 @@ The first tool result could show a page preview alongside only the first
 1,000 characters of a longer report. A synthetic attachment split the
 final marker into a second read, and a multi-page control required five
 reads to obtain an extract that fit in a single PDF reply. Verify the
-[model-facing receipt](../../tests/pdf-visual-reader.test.mjs) with
-`node --test tests/pdf-visual-reader.test.mjs tests/st/gaia-capability-system.test.mjs`.
+[model-facing receipt](../../tests/st/pdf-visual-reader.test.mjs) with
+`node --test tests/st/pdf-visual-reader.test.mjs tests/st/gaia-capability-system.test.mjs`.
 Keep older hosts, cached reads and saved offsets in the same check.
 
 ## Skill fixtures on systems with indirect temporary directories
@@ -134,7 +134,7 @@ macOS when the temporary directory used `/var` and the physical path used
 Skill. Keep the candidate path unchanged so the catalog can reject links.
 Compare the reviewed export with its canonical destination.
 
-Run `node --test tests/skill-read-limits.test.mjs tests/python-plan.test.mjs`.
+Run `node --test tests/skill-read-limits.test.mjs tests/st/python-plan.test.mjs`.
 Both tests create explicit aliases to exercise the boundary on Linux too.
 
 ## First Worker launch in the local quickstart
@@ -220,7 +220,7 @@ grants](../../tests/web-search.test.mjs).
   request to Agent Core ranked the corrected note sixth after five similar
   receipts. The focused keyword ranked it first. The historical trace omits
   query text, so this is a reproducible failure mode only. Run
-  `node --test tests/st/agent-capabilities.test.mjs tests/memory.test.mjs`
+  `node --test tests/st/agent-capabilities.test.mjs tests/st/memory.test.mjs`
   to check both queries, shared visibility, provider exclusions and the
   original ordering for automatic recall.
 - **Missing value.** In a December 30 live replay the SDK follow-up only
@@ -419,9 +419,9 @@ and browser failover with
 Both a 128K-to-8K route change and a single oversized assistant reply
 produced successful runs while earlier user inputs were missing from
 the summary request. Checking only the saved source IDs missed the loss.
-The [history window tests](../../tests/model-history-window.test.mjs)
+The [history window tests](../../tests/st/model-history-window.test.mjs)
 compare the actual helper inputs with the saved sources and reject an
-unexpected fallback. Run `node --test tests/model-history-window.test.mjs`
+unexpected fallback. Run `node --test tests/st/model-history-window.test.mjs`
 after building. The [pressure test](../../tests/live/prefix-pressure.test.mjs)
 also checks that the first reference survives multiple summary calls.
 
@@ -454,9 +454,9 @@ speaker and accepting an offer are independent decisions. Run
 The Chat approval rules and website login tests start embedded hosts without
 a memory adapter. Both failed during startup in #730 and again in #735 when
 route registration read an absent adapter. The
-[embedded host regression](../../tests/memory-group.test.mjs) checks startup
+[embedded host regression](../../tests/st/memory-group.test.mjs) checks startup
 and the absence of both decision routes. Run
-`node --test tests/memory-group.test.mjs` after building.
+`node --test tests/st/memory-group.test.mjs` after building.
 
 ## Measure the visible history anchor before paging
 
@@ -489,9 +489,9 @@ Run the [private context](../../tests/st/context.test.mjs) and
 
 A private request sent while capture was off could finish after opt-in and
 enter the queue. A group approval could also adopt a proposal from a pause.
-Check both [turn timing](../../tests/memory-idle.test.mjs) and
-[proposal history](../../tests/memory-group.test.mjs) with
-`node --test tests/memory-idle.test.mjs tests/memory-group.test.mjs`.
+Check both [turn timing](../../tests/st/memory-idle.test.mjs) and
+[proposal history](../../tests/st/memory-group.test.mjs) with
+`node --test tests/st/memory-idle.test.mjs tests/st/memory-group.test.mjs`.
 Include a valid new message after resumption and a repeated enable request.
 
 ## Check the effective Nightly tool set
@@ -563,8 +563,8 @@ turn waiting for clarification or a Bot proposal before capture could begin.
 A standalone preference needs no new assignment. Keep interactive tools
 available for real requests. In unattended tests, fail on `waiting_user`
 and report the stage and action type without logging private inputs or
-approving anything. Exercise both [pending actions](../../tests/memory.test.mjs)
-with `node --test tests/memory.test.mjs`. For [live RA-33](../../tests/live/deepseek.test.mjs),
+approving anything. Exercise both [pending actions](../../tests/st/memory.test.mjs)
+with `node --test tests/st/memory.test.mjs`. For [live RA-33](../../tests/live/deepseek.test.mjs),
 run `node --test --test-name-pattern="DeepSeek captures a grounded" tests/live/deepseek.test.mjs`
 with the default tools and retain first-attempt results.
 

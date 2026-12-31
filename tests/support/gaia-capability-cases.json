@@ -216,7 +216,7 @@
         "revoked",
         "recovered"
       ],
-      "source": "tests/persistent-agent.test.mjs",
+      "source": "tests/st/persistent-agent.test.mjs",
       "report": "base-results.xml",
       "test": "native approval and attachment access are rechecked after a cold Worker and host replacement"
     },
@@ -300,7 +300,7 @@
         "cancelled",
         "idempotent"
       ],
-      "source": "tests/recovery.test.mjs",
+      "source": "tests/st/recovery.test.mjs",
       "report": "base-results.xml",
       "test": "Worker deduplicates execution IDs and keeps scoped cancellation separate from a newer attempt"
     },
@@ -312,7 +312,7 @@
         "recovered",
         "idempotent"
       ],
-      "source": "tests/recovery.test.mjs",
+      "source": "tests/st/recovery.test.mjs",
       "report": "base-results.xml",
       "test": "a host crash during streaming clears the preview and replays the terminal result once"
     },
@@ -336,7 +336,7 @@
         "denied",
         "revoked"
       ],
-      "source": "tests/run-hooks.test.mjs",
+      "source": "tests/st/run-hooks.test.mjs",
       "report": "base-results.xml",
       "test": "native run Hooks supply scoped guidance, deny tools and invalidate a paused run after policy changes"
     },
@@ -349,7 +349,7 @@
         "denied",
         "recovered"
       ],
-      "source": "tests/persistent-agent.test.mjs",
+      "source": "tests/st/persistent-agent.test.mjs",
       "report": "base-results.xml",
       "test": "native group handoff keeps scoped context and resumes after both processes restart"
     },

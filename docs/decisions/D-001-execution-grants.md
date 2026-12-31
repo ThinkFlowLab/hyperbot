@@ -16,5 +16,5 @@ declaration alone cannot authorize a call.
 ## Consequences
 
 A previously advertised tool can fail safely at dispatch. The client must
-handle a refusal. Exercise the boundary with the [prefix stability test](../../tests/prefix-stability.test.mjs)
-and the [bounded read program test](../../tests/read-program.test.mjs).
+handle a refusal. Exercise the boundary with the [prefix stability test](../../tests/st/prefix-stability.test.mjs)
+and the [bounded read program test](../../tests/st/read-program.test.mjs).

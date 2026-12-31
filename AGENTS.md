@@ -29,7 +29,7 @@ Use Node.js 24, the pnpm version pinned in `package.json`, and Python 3.12. Foll
 
 | Changed surface | Local check |
 | --- | --- |
-| Runtime, profile, SDK or Worker | Start with the affected Node test, e.g. `node --test tests/profiles.test.mjs` or `node --test tests/worker-protocol.test.mjs`. Use `pnpm test` for the root suite. |
+| Runtime, profile, SDK or Worker | Start with the affected Node test, e.g. `node --test tests/st/profiles.test.mjs` or `node --test tests/worker-protocol.test.mjs`. Use `pnpm test` for the root suite. |
 | Chat or Task Workbench | Run `pnpm build:chat && pnpm test:chat` or `pnpm build:task && pnpm test:task`. Exercise the changed interaction through the reference app. |
 | Docker Sandbox, desktop or external integration | Use the matching system test and its setup in the [CI workflows](.github/workflows). Cover the externally visible outcome, such as a file downloaded from the original chat or a run resumed after approval. |
 
