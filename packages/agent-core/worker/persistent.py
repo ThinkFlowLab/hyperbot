@@ -44,7 +44,8 @@ from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import automatic_coordinator, coordinator_actions, with_team_deliveries
 from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, round_evidence, JOINT_TURN, OPEN_TURN, ROOM_VOICE, SCHEDULED_TURN, INVITED_TURN
 from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
-from reply_pacing import ASSIGNED_ROOM_TURN, REPLY_PACING, ReplyPacingRail, fast_model_config, needs_deep_reply, supports_thinking_switch
+from reply_pacing import (ASSIGNED_ROOM_TURN, REPLY_PACING, SKIP_ROOM_OPENING, ReplyPacingRail,
+                          fast_model_config, needs_deep_reply, supports_thinking_switch)
 from run_hooks import RUN_HOOK, build_run_hooks
 from run_steering import RUN_STEERING, build_host_steering
 from tool_discovery import DISCOVERY_RAIL, HostToolDiscoveryRail, discovery_params, discovery_presentation, pressure_deferred
@@ -934,9 +935,14 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                                 context.extras[HOST_GATE] += ("all",)
                         if not snapshot["openFloor"].get("directed"):
                             context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
+                    scheduled = len(source.mention_ids) > 1 and request.bot.id in source.mention_ids
                     if not request.triggerSource:
                         group.assignment = (source.sender_kind, source.message_id)
-                    if len(source.mention_ids) > 1 and request.bot.id in source.mention_ids:
+                        # The opening model sees neither the quote nor upstream replies.
+                        # Start the actual answer directly, keeping reasoning and streaming intact.
+                        if not coordinator and not request.inputArtifacts and (scheduled or request.quotedMessage):
+                            context.extras[SKIP_ROOM_OPENING] = True
+                    if scheduled:
                         position = source.mention_ids.index(request.bot.id) + 1
                         names = json.dumps(snapshot.get("speakerNames", []), ensure_ascii=False)
                         query += (

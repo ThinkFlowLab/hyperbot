@@ -233,3 +233,47 @@ test("a persisted public relay uses one model call per speaker", { timeout: 4500
   assert.equal(calls.length, 2);
   assert.match(calls[1], /Total 533/);
 });
+
+test("ordered group replies and quote follow-ups use the answer calls without extra openings", { timeout: 45000 }, async t => {
+  const calls = [];
+  const { client } = await nativeProduct(t, body => {
+    const opening = body.messages.some(m => m.role === "system" && m.content.startsWith("Write a brief opening line"));
+    calls.push(opening ? "opening" : body.thinking?.type);
+    return answer(opening ? "Checking the assignment." : "Code AB37");
+  }, { workerEnv: { HYPERBOT_MODEL: "deepseek-flash" } });
+  const group = await client.createGroup("Reverse");
+  const bots = [];
+  for (const name of ["Atlas", "Reviewer", "Editor"]) {
+    const bot = await client.createBot(name, "Check the code.");
+    await client.addGroupMember(group.id, "bot", bot.id);
+    bots.push(bot.id);
+  }
+  async function ask(input, options, expected) {
+    const key = randomUUID();
+    const post = () => client.postGroupMessage(group.id, { input, ...options }, key);
+    const { runs } = await post();
+    for (const run of runs) {
+      const result = await client.waitForRun(run.id, undefined, t.signal);
+      assert.equal(result.output, "Code AB37", result.error);
+    }
+    const ids = runs.map(r => r.id);
+    assert.deepEqual((await post()).runs.map(r => r.id), ids);
+    const replies = (await client.listGroupMessages(group.id)).filter(m => ids.includes(m.runId));
+    assert.deepEqual(replies.map(m => m.authorId), expected);
+    return replies;
+  }
+
+  const reverse = [...bots].reverse();
+  const replies = await ask("反向接力，逐个核对口令。", { mentionedBotIds: reverse, replyMode: "sequential" }, reverse);
+  const relayCalls = calls.splice(0);
+  await ask("What was the code?", { replyToMessageId: replies[1].id }, [bots[1]]);
+  const quoteCalls = calls.splice(0);
+  await ask("Review the release plan and explain the risks.", { mentionedBotIds: [bots[0]] }, [bots[0]]);
+  const standalone = calls.splice(0);
+  const file = await client.uploadArtifact("plan.txt", new Blob(["Code AB37"]), randomUUID(), group.id);
+  await ask("Compare the quote and file.", { replyToMessageId: replies[1].id, artifactIds: [file.id] }, [bots[1]]);
+  assert.deepEqual({ relayCalls, quoteCalls, standalone, attachment: calls }, {
+    relayCalls: ["enabled", "enabled", "enabled"], quoteCalls: ["enabled"],
+    standalone: ["opening", "enabled"], attachment: ["opening", "enabled"],
+  });
+});

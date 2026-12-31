@@ -590,3 +590,13 @@ Check [exit codes and recovery](../../tests/support/tool-effect-policy.test.py)
 with `.venv/bin/python tests/support/tool-effect-policy.test.py -k sandbox`
 and [the next model request](../../tests/gaia-run-evidence.test.mjs)
 with `node --test --test-name-pattern="sandbox errors" tests/gaia-run-evidence.test.mjs`.
+
+## Count model calls separately from visible replies
+
+A one-line group relay paid for an opening before each answer. After the
+format check was extended, a reverse relay and a quoted follow-up still
+paid for the same previews. The opening model receives neither the quoted
+text nor upstream answers. Use the host schedule and quote metadata to
+decide when to skip it. The [group identity test](../../tests/group-identity.test.mjs)
+checks call order, reasoning mode, replay and the preview controls with
+`node --test tests/group-identity.test.mjs`.

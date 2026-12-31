@@ -591,7 +591,9 @@ In the default application profile, a human can ask for a different speaker, a s
 
 Local harness Bots use the same audience rules and host checks as built-in Bots. The initial local speaker uses its configured CLI for the decision in a separate workspace without a saved chat session, Hyperbot tools or attachments. This may consume CLI quota. The routing response stays out of chat. The selected speakers use their own sessions and permissions. A Bot receiving a public invitation answers that invitation with the original human request as background.
 
-Once the host assigns a Bot to a human message, the default Worker records the participation decision and starts the reply. It skips a second model check for each assigned Bot, so these turns omit the optional waiting notice from that check. Bot invitations, handoffs to another Bot and automated triggers retain their participation checks.
+Once the host assigns a Bot to a human message, the default Worker records the participation decision and starts the reply. It skips a second model check for each assigned Bot, so these turns omit the optional waiting notice from that check. A persisted public invitation bound to its recipient also skips that check. Private handoffs and automated triggers retain their participation checks.
+
+For scheduled group speakers and replies to quoted group messages, the default Worker starts the answer without a separate model call to write a progress preview. This keeps the quote or upstream results available from the first answer call. It does not change reasoning mode, tool availability or streaming. Turns with attached input files and automatic coordinators keep their usual preview behavior.
 
 A four-second timeout, an invalid decision, low confidence or insufficient model budget keeps the initial speaker. The host checks the original roster against current permissions and suppresses automatic scheduling after steering or a delegation attempt.
 
