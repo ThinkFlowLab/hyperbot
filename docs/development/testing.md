@@ -53,5 +53,5 @@ The `main` branch ruleset (`Hyperbot main merge queue`) requires the single aggr
 
 1. **Keep the merge gate intact**: `Hyperbot required checks` remains the required gate across all phases.
 2. **Parity before switching**: Any runner or directory change must verify identical JUnit test case ID sets before removing old paths or loops.
-3. **P0 coverage before moves**: Unwired tests and nightly regressions are triaged before physically moving files into `tests/{unit,st,e2e,dfx}`.
+3. **Taxonomy layout is enforced**: Node suites live in `tests/unit/`, `tests/st/`, `tests/e2e/` or `tests/dfx/` (plus `tests/live/`, `tests/release/` and `tests/support/`). The legacy flat layout is gone: `tests/support/check-test-catalog.py` fails on any `tests/*.test.mjs` file placed directly under `tests/`, and the runners (`run-node-tests.mjs`, `redlines.py`, `recovery-matrix.py`) only look in the taxonomy directories.
 4. **Small PRs**: Keep each refactoring PR under 1,000 changed lines per [`CONTRIBUTING.md`](../../CONTRIBUTING.md).
