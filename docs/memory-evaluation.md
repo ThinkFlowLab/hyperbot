@@ -47,7 +47,7 @@ prompts or thresholds. Never use benchmark-specific lookup tables.
 ## Running and reviewing
 
 Build the workspace and install the pinned Worker requirements. Run
-`node --test tests/memory*.test.mjs tests/owner-memory.test.mjs` locally.
+`node --test tests/st/memory*.test.mjs tests/st/owner-memory.test.mjs` locally.
 For a paid run, set `DEEPSEEK_API_KEY` in the trusted environment, set
 `HYPERBOT_TEST_PYTHON` to the Worker interpreter, and run
 `node --test tests/live/memory-benchmark.mjs`. Optionally set `MEMORY_REPORT`
@@ -122,5 +122,5 @@ Chinese corrections, independent facts, duplicate statements in one turn,
 cross-turn repeats, a change of room recorder and a separate room.
 Report the nine subtests separately from the scheduled benchmark. The
 restart checks exercise the persisted results of the earlier cases.
-Use `node --test tests/memory-merge.test.mjs` for deterministic version,
+Use `node --test tests/st/memory-merge.test.mjs` for deterministic version,
 authorization, replay and expiry checks.

@@ -476,7 +476,7 @@ indicates potential reuse. Only provider receipts measure cache reads.
 After building, run the offline suite.
 
 ```sh
-node --test tests/prefix-stability.test.mjs tests/st/conversation-cache.test.mjs \
+node --test tests/st/prefix-stability.test.mjs tests/st/conversation-cache.test.mjs \
   tests/live/history-prefix.test.mjs tests/live/prefix-pressure.test.mjs
 ```
 

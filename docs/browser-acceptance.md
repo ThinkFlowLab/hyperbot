@@ -278,7 +278,7 @@ must still reach the model after compaction, with thinking enabled.
 The follow-up asks for the record number from the earlier upload. Require
 the exact identifier in the delivered reply. This gives the Bot a concrete
 task it can finish without waiting for the user to clarify the handover.
-Run `node --test tests/read-evidence.test.mjs` to verify the distinction
+Run `node --test tests/st/read-evidence.test.mjs` to verify the distinction
 offline with a Worker that receives repeated empty or duplicate results.
 
 HX-73 verifies the private `Remember:` command saved a unique signature, adds 140 distractors and opens a new chat to retrieve it. It repeats retrieval through the SDK and checks the tool receipt and delivered signature.
@@ -286,7 +286,7 @@ HX-73 verifies the private `Remember:` command saved a unique signature, adds 14
 HX-71 supplies both release records and asks for a direct answer without
 lookup. The Bot retains its tools. The daily cap must admit one execution,
 skip the optional opening and block the next submission before another
-provider call. Run `node --test tests/model-caps.test.mjs` to verify
+provider call. Run `node --test tests/st/model-caps.test.mjs` to verify
 admission with a scripted answer. For live acceptance use
 `HYPERBOT_BASICS_CASE='^HX-71$'` with the settings above. Check both
 opening faults and the quota message in Chromium.
@@ -307,7 +307,7 @@ After [L0 and L1](operations.md#workflow-coverage) pass, the merge queue (or a `
 | Native search and public webpage reading | Fixture provider, denied addresses, budget, cancellation and repeated evidence | Agent Core model/tool round trip in `tests/web-search.test.mjs` |
 | Isolated computation and output | Missing files, invalid input, limits, timeout and no artifact on failure | Real Docker, CSV computation, non-root and network isolation, symlink rejection in `tests/sandbox.test.mjs` |
 | Attachment reading | Invalid documents, scoped artifact IDs, bounded pages and archive traversal | SDK/Agent Core PPTX, ZIP and audio-provider contract in `tests/st/attachment-reader.test.mjs` |
-| Conversation basics and recovery | Context, memory, approval, steering, failure codes and durable state | `tests/persistent-agent.test.mjs`, `tests/st/agent-run-limit.test.mjs`, and the numbered Chromium scenarios |
+| Conversation basics and recovery | Context, memory, approval, steering, failure codes and durable state | `tests/st/persistent-agent.test.mjs`, `tests/st/agent-run-limit.test.mjs`, and the numbered Chromium scenarios |
 | Groups and handoff | Routing permissions, child retries and delivery receipts | `tests/st/handoff.test.mjs`, `apps/chat/test/group-routing.test.mjs` and the reference Chat suite |
 | CUA, Composio and automation | Lifecycle, authorization, retries and failure handling | Real Linux desktops, reference Chat, and the trusted connection and group workflows |
 

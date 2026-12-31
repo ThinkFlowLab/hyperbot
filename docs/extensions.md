@@ -1008,13 +1008,13 @@ and call `run_until_wait` again. A transport error propagates to the caller.
 Reopen the same application database on restart. The application owns scheduling
 and timeouts. Stopping the client leaves the host run intact.
 
-Run `node --test tests/python-goals.test.mjs` after building the workspace and
+Run `node --test tests/st/python-goals.test.mjs` after building the workspace and
 installing the Worker requirements. The [example verifier](../tests/support/goal-rounds.py)
 reads each saved output before accepting it. The test replaces the client,
 server and Worker after the first round and finishes two rounds automatically
 with a local model fixture.
 
-For a correction loop, run `node --test tests/python-goal-correction.test.mjs`
+For a correction loop, run `node --test tests/st/python-goal-correction.test.mjs`
 with the same prerequisites. The [totals example](../examples/verify_totals.py)
 reads each saved answer by run ID and checks every integer against the original
 rows. Only fixed diagnostic messages reach the next attempt. The local fixture
@@ -1046,7 +1046,7 @@ round. A previous `run_until_wait` loop cannot dispatch a replacement goal.
 Pass `goal_id=goal.goal_id` to `advance` or `dispatch` to pin a single call
 to that goal.
 
-To check approval recovery, run `node --test tests/python-goal-approval.test.mjs`.
+To check approval recovery, run `node --test tests/st/python-goal-approval.test.mjs`.
 The [file verifier](../tests/support/goal-approval.py) compares the saved
 artifact with the goal before reporting completion. This test drops the first
 submission response, replaces the host and Worker while the run waits for
@@ -1149,7 +1149,7 @@ steps can still finish. Only report completion after checking all required
 tasks and the combined deliverable.
 
 After building the workspace and installing the Worker requirements, run
-`node --test tests/python-plan.test.mjs`. The [client example](../tests/support/plan-rounds.py)
+`node --test tests/st/python-plan.test.mjs`. The [client example](../tests/support/plan-rounds.py)
 submits two independent regional calculations. The model fixture waits for
 both requests before replying. The test drops one acknowledgement, replaces
 the client, server and Worker, then verifies both stored replies and checks
@@ -1176,7 +1176,7 @@ Keep it with the original preview and never let a model approve its own
 proposal. Saving rechecks the successful runs and creates a new pending plan
 with the default concurrency limit. Existing IDs cannot be overwritten.
 Neither operation submits work. Review grants and costs before dispatching
-the saved plan. Run `node --test tests/python-plan.test.mjs` after building
+the saved plan. Run `node --test tests/st/python-plan.test.mjs` after building
 to check this path with local model replies.
 
 ### Stage a Skill from a verified workflow
@@ -1260,7 +1260,7 @@ opening a project. An owner can still access all their Bots directly.
 Enforce project membership in your application on every request and
 keep credentials server-side. Memory tags do not enforce access control.
 
-After building, run `node --test tests/project-memory.test.mjs`. The test
+After building, run `node --test tests/st/project-memory.test.mjs`. The test
 restarts the server and Worker and checks the notes delivered to a local
 model fixture in two fresh conversations.
 
