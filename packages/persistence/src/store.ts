@@ -3357,9 +3357,10 @@ export class Store implements MemoryStore {
         return false;
       }
       if (run?.groupId && run.originMessageId && native && typeof continuation === "string" &&
-          !matchesReplySession(this.db, run.groupId, run.originMessageId, run.ownerId, continuation)) {
+          !matchesReplySession(this.db, run.groupId, run.originMessageId, run.ownerId, continuation,
+            { project, reference: delegation.requestProject })) {
         this.tools.finishCall(callId, "failed",
-          "No handoff. The quoted turn does not belong to this session. Use its matching delivery, start a separate project for new work, or ask for clarification.");
+          "No handoff. Check the current request and quoted turn. Supply request_project verbatim with its matching public delivery. Use an empty string only for an unnamed revision. Ask for clarification if unclear.");
         return false;
       }
       const creating = automatic && delegation.botId === "new";

@@ -170,6 +170,7 @@
     {"path":"tests/live/memory-updates.mjs","type":"E2E-server","lanes":[],"owner":"memory","unwiredReason":"Opt-in live model same-turn update probe requiring DeepSeek credentials; deterministic eligibility and capture coverage live in tests/memory-cases.test.mjs and tests/memory-quality.test.mjs"},
     {"path":"tests/live/prefix-pressure.test.mjs","type":"DFX","lanes":["L3-sandbox","L4-deepseek"],"owner":"memory"},
     {"path":"tests/live/private-amendments.mjs","type":"E2E-server","lanes":[],"owner":"memory","unwiredReason":"Opt-in live model private-amendment probe requiring DeepSeek credentials; deterministic amendment and verification coverage live in tests/private-bot-messages.test.mjs and tests/host-controls.test.mjs"},
+    {"path":"tests/live/project-revisions.mjs","type":"E2E-server","lanes":[],"owner":"core","unwiredReason":"Opt-in DeepSeek probe requiring live credentials for public project selection and quoted continuations"},
     {"path":"tests/live/repository-benchmark.mjs","type":"DFX","lanes":["L4-execution-nightly"],"owner":"gaia"},
     {"path":"tests/live/repository-controls.mjs","type":"ST","lanes":["L4-execution-nightly"],"owner":"gaia"},
     {"path":"tests/local-app-events.test.mjs","type":"ST","lanes":["L3-base"],"owner":"core","mixed":true},

@@ -819,6 +819,8 @@ export interface ManagedRole {
 export interface Delegation {
   independent?: boolean;
   resumeFrom?: string;
+  /** User's own project reference for a public revision. Empty means implicit. */
+  requestProject?: string;
   role?: ManagedRole;
   project?: string;
   botId: string;

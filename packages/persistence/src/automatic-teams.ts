@@ -90,12 +90,21 @@ export function recentDeliveries(db: Sqlite, group: string, origin: string, home
 
 // A quote narrows a verified continuation. It never grants access to a project.
 // A previous answer and a newer delivery may refer to the same session.
-export function matchesReplySession(db: Sqlite, group: string, origin: string, owner: string, receipt: string) {
-  const request = db.get<{ quote: string | null; sequence: number }>(`
-    SELECT reply_to_id AS quote, sequence FROM messages
+export function matchesReplySession(db: Sqlite, group: string, origin: string, owner: string, receipt: string,
+                                    target?: { project: string; reference?: string }) {
+  const request = db.get<{ quote: string | null; sequence: number; text: string }>(`
+    SELECT reply_to_id AS quote, sequence, text FROM messages
     WHERE id = ? AND conversation_id = ? AND author_kind = 'user' AND author_id = ?
   `, origin, group, owner);
   if (!request) return false;
+  // Core interprets intent. The host can validate evidence, never infer a
+  // destination by scanning for project names (they can also be captions).
+  if (target) {
+    const { reference, project } = target;
+    if (reference === undefined && request.quote === null) return false;
+    if (reference !== undefined && reference !== "" &&
+        (roleKey(reference) !== project || (request.quote === null && !roleKey(request.text).includes(project)))) return false;
+  }
   if (request.quote === null) return true;
   return !!db.get(`
     SELECT 1 FROM messages reply

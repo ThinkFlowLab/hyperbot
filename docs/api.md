@@ -542,8 +542,14 @@ still visible in this group and matches the recipient and normalized
 project. When the current request has an explicit group reply target,
 a continuation must also match the session of that earlier user request
 or teammate delivery. A direct Home answer alone cannot establish
-a teammate session. Without a reply target the coordinator selects the
-delivery. The host does not infer a project from the wording or punctuation.
+a teammate session. Without a reply target, the coordinator must also
+supply `request_project` from the current human request. A named target
+must appear in that message and match the selected project after label
+normalization. A reply link can supply the evidence when the message
+omits the name. A supplied name must still agree. Use an empty string
+only for a clearly unnamed follow-up. Omit the field for new work.
+The coordinator distinguishes target names from captions and asks when
+uncertain. The host never selects a project from message text.
 A conflict creates no assignment. The coordinator can correct
 the call. A new group starts fresh even with the same Bot and label.
 A specialist receives up to 32 previously completed turns in that

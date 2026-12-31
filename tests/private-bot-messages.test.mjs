@@ -242,7 +242,7 @@ test("automatic Home can message a delivered teammate without publishing its pri
     calls.push(names);
     const feedback=body.messages.findLast(m=>m.role==="tool");
     if (action==="fallback") {
-      const delegate = project => call("delegate", {bot_id:target, project, resume_from:publicRef,
+      const delegate = project => call("delegate", {bot_id:target, project, resume_from:publicRef,request_project:"",
         instruction:"Public revision", summary:"Keep this in the group", artifact_ids:[]});
       if (!feedback || body.messages.at(-1).role!=="tool") return delegate("wrong-" + label);
       if (feedback.content.includes("No handoff"))
