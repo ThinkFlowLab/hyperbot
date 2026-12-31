@@ -108,10 +108,11 @@ jobs:
         id: base-tests
         run: |
           set -o pipefail
+          mapfile -t test_files < <(node tests/support/run-node-tests.mjs --list base)
           node --experimental-test-coverage --test-coverage-include="packages/**/dist/**/*.js" \
             --test --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=base-results.xml \
-            --test-reporter=lcov --test-reporter-destination=lcov.info tests/*.test.mjs \
+            --test-reporter=lcov --test-reporter-destination=lcov.info "${test_files[@]}" \
             | tee unit-sdk-coverage.txt
         env:
           HYPERBOT_TEST_PYTHON: python
@@ -196,15 +197,17 @@ jobs:
       - name: Verify sandbox against real Docker
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: |
+          sandbox_test=$(node tests/support/run-node-tests.mjs --resolve sandbox.test.mjs)
           node --test --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=sandbox-results.xml tests/sandbox.test.mjs
+            --test-reporter=junit --test-reporter-destination=sandbox-results.xml "$sandbox_test"
         env:
           HYPERBOT_TEST_REAL_SANDBOX: "1"
       - name: Verify approval and sandbox delivery through the public SDK
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: |
+          gaia_system_test=$(node tests/support/run-node-tests.mjs --resolve gaia-capability-system.test.mjs)
           node --test --test-name-pattern='^GAIA SDK (delivers sandbox|task (Bash|Python))' --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=sandbox-sdk-results.xml tests/gaia-capability-system.test.mjs
+            --test-reporter=junit --test-reporter-destination=sandbox-sdk-results.xml "$gaia_system_test"
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_TEST_REAL_SANDBOX: "1"
@@ -236,9 +239,10 @@ jobs:
           python -c 'import site; print(*site.getsitepackages(), sep="\n")' > "$site/candidate-deps.pth"
           installed=$("$HYPERBOT_PREVIOUS_PYTHON" -c 'from importlib.metadata import version; print(version("openjiuwen"))')
           test "$previous" = "openjiuwen==$installed"
+          mapfile -t upgrade_tests < <(node tests/support/run-node-tests.mjs --resolve persistent-agent.test.mjs python-goals.test.mjs)
           node --test --test-name-pattern='^native group handoff|^native approval and attachment|^a Python goal recovers' \
             --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/upgrade.xml" tests/persistent-agent.test.mjs tests/python-goals.test.mjs
+            --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/upgrade.xml" "${upgrade_tests[@]}"
           python - "$RUNNER_TEMP/upgrade.xml" <<'PYTHON'
           import sys
           from xml.etree import ElementTree as ET
