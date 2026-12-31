@@ -104,6 +104,24 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
       role === "user" && typeof content === "string" && content.startsWith("{"))?.content
       ?? body.messages.findLast(({ role }) => role === "user").content;
     const input = user.startsWith("{") ? JSON.parse(user).current_request : user;
+    const draftInput = body.messages.find(m => m.role === "user" && typeof m.content === "string" && m.content.startsWith("Write a long draft"));
+    if (draftInput) {
+      const fixture = { id: randomUUID(), model: "fixture" };
+      const recovered = body.messages.some(m => m.role === "user" && m.content?.includes("Hyperbot recovery:"));
+      if (!result && (!recovered || draftInput.content.endsWith("twice"))) {
+        // A gateway may return valid opaque arguments even when the original call is incomplete.
+        modelReply(response, body, { role: "assistant", content: null, tool_calls: [{
+          id: "clipped", type: "function", function: { name: "serial_host_tool", arguments: '{"value":"private-ticket"}' },
+        }] }, { ...fixture, finishReason: "length", usage: { prompt_tokens: 47, completion_tokens: 8192, total_tokens: 8239 } });
+      } else if (result) {
+        modelReply(response, body, { role: "assistant", content: result.content }, fixture);
+      } else {
+        modelReply(response, body, { role: "assistant", content: null, tool_calls: [{
+          id: "replacement", type: "function", function: { name: "serial_host_tool", arguments: '{"value":"short part"}' },
+        }] }, fixture);
+      }
+      return;
+    }
     if (input === "Run two concurrent host tools." || input === "Run two serial host tools.") {
       const toolName = input === "Run two concurrent host tools." ? "concurrent_host_tool" : "serial_host_tool";
       const prefix = input === "Run two concurrent host tools." ? "concurrent" : "serial";
@@ -698,6 +716,26 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
   const finalizedRun = await client.waitForRun(finalized.run.id, undefined, AbortSignal.timeout(8_000));
   assert.equal(finalizedRun.state, "succeeded");
   assert.equal(finalizedRun.output, "Finalized within host budget.");
+
+  const longDraft = { ...parallelRequest, externalId: "long-draft", input: "Write a long draft",
+    context: { revision: "draft", history: [], windowTokens: 65536 }, budget: { maxModelCalls: 5 } };
+  const draftCalls = () => calls.filter(body => body.messages.some(m =>
+    m.role === "user" && typeof m.content === "string" && m.content.startsWith("Write a long draft")));
+  const draft = await client.submitHostExecution(longDraft);
+  const draftWait = await waiting(client, draft.externalId);
+  const writer = randomUUID();
+  const part = await client.claimHostTool(draft.externalId, draftWait.wait.callId, writer);
+  assert.deepEqual(part.parameters, { value: "short part" });
+  assert.doesNotMatch(JSON.stringify(draftCalls().slice(1)), /private-ticket|clipped/);
+  await client.resolveHostTool(draft.externalId, draftWait.wait.callId, { ok: true, content: "Part saved", claimant: writer });
+  assert.equal((await client.waitForRun(draft.run.id, undefined, AbortSignal.timeout(8_000))).output, "Part saved");
+  assert.equal(draftCalls().length, 3);
+  const repeated = await client.submitHostExecution({ ...longDraft, externalId: "clip-again", input: "Write a long draft twice" });
+  assert.equal((await client.waitForRun(repeated.run.id, undefined, AbortSignal.timeout(8_000))).state, "failed");
+  assert.equal(draftCalls().length, 5);
+  const cappedDraft = await client.submitHostExecution({ ...longDraft, externalId: "clip-capped", budget: { maxModelCalls: 1 } });
+  assert.equal((await client.waitForRun(cappedDraft.run.id, undefined, AbortSignal.timeout(8_000))).error, "model_budget_exceeded");
+  assert.equal(draftCalls().length, 6);
 
   const safeRequest = { ...request, externalId: "retry-safe", input: "Retry a read-only task.", budget: { maxModelCalls: 1 } };
   const interrupted = await client.submitHostExecution(safeRequest);

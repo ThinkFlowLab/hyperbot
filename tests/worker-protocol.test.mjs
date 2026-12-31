@@ -172,3 +172,44 @@ test("a broken step stream reattaches to the accepted execution without repeatin
   assert.deepEqual(chunks, ["partial"]);
   assert.equal(timings.length, 1);
 });
+
+test("an admission timeout only recovers a bound receipt and never resubmits the step", async t => {
+  const request = sample("minimal execution");
+  const answer = { ...sample("completed result"), runId: request.runId };
+  const names = [];
+  let available = true, terminal = false;
+  const origin = await serveFixture(t, async (req, res) => {
+    req.resume();
+    names.push(req.url);
+    if (req.url.endsWith("/execute")) {
+      if (terminal) return res.writeHead(200, { "content-type": "application/x-ndjson" })
+        .end(JSON.stringify(sample("stream timeout")) + "\n");
+      return res.writeHead(504).end();
+    }
+    assert.equal(req.headers["x-hyperbot-worker-id"], "worker");
+    assert.equal(req.headers["x-hyperbot-execution-id"], "step");
+    if (!available) return res.writeHead(404).end();
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer));
+  });
+  const runtime = new WorkerRuntime(new URL(origin), "test");
+  const target = { workerId: "worker", executionId: "step" };
+  assert.deepEqual(await runtime.execute(request, target), answer);
+  available = false;
+  await assert.rejects(runtime.execute(request, target), { code: "worker_timeout" });
+  await assert.rejects(runtime.execute(request), { code: "worker_timeout" });
+  terminal = true;
+  await assert.rejects(runtime.execute(request, target), { code: "worker_timeout" });
+  assert.deepEqual(names, ["/internal/v1/execute", "/internal/v1/execution-receipt",
+    "/internal/v1/execute", "/internal/v1/execution-receipt", "/internal/v1/execute", "/internal/v1/execute"]);
+});
+
+test("scoped cancellation waits for native shutdown beyond two seconds", async t => {
+  const request = sample("minimal execution");
+  const origin = await serveFixture(t, async (req, res) => {
+    req.resume();
+    assert.equal(req.url, "/internal/v1/cancel-execution");
+    await new Promise(resolve => setTimeout(resolve, 2100));
+    res.end(JSON.stringify({ protocol: 1, runId: request.runId }));
+  });
+  await new WorkerRuntime(new URL(origin), "test").cancelExecution(request.runId, "step", "worker");
+});

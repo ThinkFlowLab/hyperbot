@@ -129,6 +129,45 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         rail.control.mark_fatal.assert_called_once()
         self.assertEqual(str(rail.control.mark_fatal.call_args.args[0]), "output_truncated")
 
+    async def test_truncated_batch_requires_a_fresh_admission_before_any_tool(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, Mock
+        from persistent import CacheUsageRail
+
+        rail = object.__new__(CacheUsageRail)
+        rail.request = SimpleNamespace(toolCatalog=object())
+        rail.replanned = False
+        rail.observe = False
+        rail.host = SimpleNamespace(usage_details={})
+        rail.control = Mock()
+        response = SimpleNamespace(content="", tool_calls=["complete", "partial"], finish_reason="max_tokens",
+                                   reasoning_content="private")
+        ctx = SimpleNamespace(inputs=SimpleNamespace(response=response, messages=[], tools=[]),
+                              extra={"_persistent_model_call_id": "id"}, request_model_continue=Mock(),
+                              context=SimpleNamespace(add_messages=AsyncMock()))
+        with patch("persistent.prefix_shape", return_value={}):
+            await rail.after_model_call(ctx)
+        self.assertEqual(rail.host.usage_details["id"]["reason"], "output_truncated")
+        self.assertEqual(response.tool_calls, [])
+        self.assertIsNone(response.reasoning_content)
+        ctx.request_model_continue.assert_called_once()
+        rail.control.mark_fatal.assert_not_called()
+        await rail.before_model_call(ctx)
+        await rail.before_model_call(ctx)
+        ctx.context.add_messages.assert_awaited_once()
+        self.assertIn("incremental writes", ctx.context.add_messages.call_args.args[0].content)
+
+        for catalog, content, extra in [(None, "", {}), (object(), "visible", {}),
+                                        (object(), "", {"_hyperbot_stream": {"visible": True}}),
+                                        (object(), "", {"_finalizing_max_iterations": True})]:
+            rail.replanned = False
+            rail.request.toolCatalog = catalog
+            response.tool_calls = ["partial"]
+            response.content = content
+            ctx.extra = extra
+            self.assertFalse(rail.replan_truncated_tools(ctx, response))
+        ctx.request_model_continue.assert_called_once()
+
     async def test_reply_opening_allows_reasoning_but_never_streams_clipped_text(self):
         from types import SimpleNamespace
         from unittest.mock import Mock, AsyncMock
@@ -615,6 +654,29 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(failure):
                     await invoke_checkpoint(model, [])
                 self.assertEqual(provider.await_count, 1)
+
+    def test_host_command_policy_is_scoped_and_preserves_earlier_approvals(self):
+        from types import SimpleNamespace
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        grant = SimpleNamespace(groupId=None, modelConnection=None)
+        rule = "below the host deadline"
+        for name, fields in [("bash", ["command"]), ("dispatch", ["ticket", "tool"])]:
+            request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Continue",
+                memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+                toolCatalog=dict(id="test", version="1", entries=[]),
+                tools=[dict(name=name, version="1", effect="write", description=name,
+                            parameters={"properties": {field: {"type": "string"} for field in fields}})])
+            system = runtime.agent_inputs(request)[0]
+            self.assertIn(rule, system)
+            self.assertIn("incremental", system)
+            old = runtime.agent_inputs(request, prior_host_commands=True)[0]
+            self.assertNotIn(rule, old)
+            legacy = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+            self.assertEqual(legacy.system_prompt, old)
+            for change in ({"toolCatalog": None}, {"runHooks": SimpleNamespace(deniedTools=[name])}):
+                self.assertNotIn(rule, runtime.agent_inputs(request.model_copy(update=change))[0])
+        request.tools[0].parameters = {"properties": {"ticket": {"type": "string"}}}
+        self.assertNotIn(rule, runtime.agent_inputs(request)[0])
 
     def test_saved_preference_and_draft_delivery_preserve_prior_approvals(self):
         from types import SimpleNamespace
@@ -1432,6 +1494,63 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         runtime = worker.JiuwenRuntime("deepseek-flash", "https://api.deepseek.com", "official")
         self.assertEqual(runtime.selected_name(worker.ModelSelection(id="deepseek-v4.1-flash-1017", acceptsImages=True)),
                          "deepseek-flash")
+
+    async def test_step_admission_survives_slow_worker_and_respects_override(self):
+        from functools import partial
+        import httpx
+        import json
+        from threading import Thread
+        from unittest.mock import AsyncMock
+
+        fixtures = json.loads((Path(__file__).parents[1] / "fixtures/worker-protocol-v1.json").read_text())
+        request = next(f["value"] for f in fixtures if f["name"] == "group, automation, tools and binary input")
+        runtime = worker.JiuwenRuntime("a", "https://example.org", "fixture")
+        runtime.execute = AsyncMock(return_value={"output": "done"})
+        handler = partial(worker.WorkerHandler, "key", runtime, asyncio.get_running_loop())
+        headers = {"Authorization": "Bearer key", "X-Hyperbot-Worker-Id": runtime.worker_id,
+                   "X-Hyperbot-Execution-Id": request["agentHost"]["executionId"]}
+
+        async def slow_admission():
+            await asyncio.sleep(2.1)
+
+        with worker.WorkerServer(("127.0.0.1", 0), handler) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{server.server_port}/internal/v1/",
+                                             trust_env=False, timeout=20) as client:
+                    run = {"protocol": 1, "runId": request["runId"]}
+                    unbound = await client.post("execution-receipt", json=run, headers={"Authorization": "Bearer key"})
+                    self.assertEqual(unbound.status_code, 400)
+                    client.headers.update(headers)
+                    with patch.object(runtime, "prune", slow_admission), patch.object(worker, "CONTROL_TIMEOUT_SECONDS", 1):
+                        response = await client.post("execute", json=request)
+                    self.assertEqual(response.status_code, 504)
+                    runtime.execute.assert_not_awaited()
+                    missing = await client.post("execution-receipt", json=run)
+                    self.assertEqual(missing.status_code, 404)
+                    with patch.object(runtime, "prune", slow_admission), patch.object(worker, "CONTROL_TIMEOUT_SECONDS", 0):
+                        response = await client.post("execute", json=request)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(response.json()["output"], "done")
+                        replay = await client.post("execution-receipt", json=run)
+                        self.assertEqual(replay.status_code, 200)
+                        self.assertEqual(replay.json()["output"], "done")
+                    runtime.execute.assert_awaited_once()
+            finally:
+                await asyncio.to_thread(server.shutdown)
+                thread.join()
+
+    async def test_expired_admission_cannot_start_work_after_the_loop_unblocks(self):
+        from unittest.mock import AsyncMock
+
+        runtime = worker.JiuwenRuntime("a", "https://example.org", "fixture")
+        request = worker.RunRequest(protocol=1, runId="fixture")
+        handler = AsyncMock()
+        with self.assertRaises(TimeoutError):
+            await runtime.begin_step(request, handler, "step", b"body", True, deadline=worker.monotonic() - 1)
+        handler.assert_not_called()
+        self.assertIsNone(await runtime.execution_receipt(request.runId, "step"))
 
     async def test_step_outlives_previous_deadline_and_emits_only_negotiated_heartbeats(self):
         started, finish = asyncio.Event(), asyncio.Event()
