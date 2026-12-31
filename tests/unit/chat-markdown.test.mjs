@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { renderMarkdown, renderStreamPreview, safeHref, streamPreviewInterval } from "../apps/chat/src/ui/markdown.ts";
+import { renderMarkdown, renderStreamPreview, safeHref, streamPreviewInterval } from "../../apps/chat/src/ui/markdown.ts";
 
 const LINK = 'target="_blank" rel="noopener noreferrer"';
 
@@ -116,8 +116,8 @@ test("Markdown renderer renders inline code, fenced code blocks, bold, italic, l
 });
 
 test("Chat serves the Markdown renderer and renders pending and streaming replies", async () => {
-  const main = await readFile(new URL("../apps/chat/src/ui/main.ts", import.meta.url), "utf8");
-  const server = await readFile(new URL("../apps/chat/src/server.ts", import.meta.url), "utf8");
+  const main = await readFile(new URL("../../apps/chat/src/ui/main.ts", import.meta.url), "utf8");
+  const server = await readFile(new URL("../../apps/chat/src/server.ts", import.meta.url), "utf8");
   assert.match(server, /"\/markdown\.js": \[new URL\("\.\/ui\/markdown\.js"/);
   assert.match(main, /data-pending-reply>\$\{renderMarkdown\(run\.output\)\}/);
   assert.match(main, /renderStreamPreview\(run\.outputPreview/);

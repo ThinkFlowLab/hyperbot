@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupServices } from "../packages/core/dist/index.js";
-import { activatePlugins } from "../packages/runtime/dist/index.js";
-import { defaultGroupRouterPlugin } from "../packages/persistence/dist/index.js";
-import { localAdmin } from "../packages/persistence/dist/access.js";
-import { Store } from "../packages/persistence/dist/store.js";
+import { groupServices } from "../../packages/core/dist/index.js";
+import { activatePlugins } from "../../packages/runtime/dist/index.js";
+import { defaultGroupRouterPlugin } from "../../packages/persistence/dist/index.js";
+import { localAdmin } from "../../packages/persistence/dist/access.js";
+import { Store } from "../../packages/persistence/dist/store.js";
 
 async function room(t, policy) {
   const host = await activatePlugins([defaultGroupRouterPlugin]);

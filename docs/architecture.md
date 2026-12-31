@@ -389,7 +389,7 @@ depend on the model. Disable capture for a deterministic privacy boundary.
 For Han queries the default lexical ranker requires a matching word or
 character pair. In a private preference query, a topic match takes priority
 over results matching only the generic preference term. Pinned notes and
-independently sourced semantic matches remain eligible. Test with `tests/memory-quality.test.mjs`.
+independently sourced semantic matches remain eligible. Test with `tests/unit/memory-quality.test.mjs`.
 The extractor can attach four short topic aliases to each selected original
 sentence in the same model call. Only the exact source statement becomes
 note text. Automatic revisions replace the previous aliases atomically.

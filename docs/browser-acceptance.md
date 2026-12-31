@@ -43,7 +43,7 @@ required. INT-08 separately exercises the live Composio connection.
 Expect one finished lookup after a cold replay, and no tool offered to
 the ungranted Bot. A later rerun or expired check metadata can prevent
 verification. Keep the original CI links for historical evidence.
-`node --test tests/github-follow-up.test.mjs` covers rejected evidence
+`node --test tests/unit/github-follow-up.test.mjs` covers rejected evidence
 offline and runs in the standard suite.
 
 ## Desktop reconnect during takeover
@@ -126,7 +126,7 @@ or spreadsheet. The live prompt names the field and asks the Bot to omit
 the label and separator. The value comes from the uploaded file. A reply
 that repeats the whole labeled line fails the existing comparison.
 
-Run `node --test tests/browser-prompts.test.mjs` to check that the live
+Run `node --test tests/unit/browser-prompts.test.mjs` to check that the live
 prompts reveal no answers. Use `HYPERBOT_GAIA_CASE='^HB-(02[1-9]|030)$'`
 with the browser runner to check the ten fixture journeys. The local fixture
 tests file handling and delivery. Scheduled integration checks live compliance.
@@ -140,7 +140,7 @@ and runs each case's independent checks.
 
 After building the server and Chat, run
 `HYPERBOT_GAIA_MODEL_MODE=fixture HYPERBOT_GAIA_CASE='^HB-0(7[1-9]|80)$' pnpm test:chat:gaia100`.
-Use `node --test tests/browser-prompts.test.mjs` for the live prompt
+Use `node --test tests/unit/browser-prompts.test.mjs` for the live prompt
 contracts. Only a live run checks whether the provider follows them.
 
 ## Scheduled reliability

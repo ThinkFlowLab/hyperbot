@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { answer, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
-import { localAdmin } from "../packages/persistence/dist/access.js";
-import { Store } from "../packages/persistence/dist/store.js";
+import { answer, nativeProduct } from "../../apps/chat/test/advanced-product-native-fixture.mjs";
+import { localAdmin } from "../../packages/persistence/dist/access.js";
+import { Store } from "../../packages/persistence/dist/store.js";
 
 function history(store) {
   const bot = store.createBot("Guide", "Assist.");

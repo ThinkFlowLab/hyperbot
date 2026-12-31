@@ -54,8 +54,8 @@ HB-076 previously returned a paraphrase after a successful save.
 [HB-026](https://github.com/ThinkFlowLab/hyperbot/actions/runs/50126457881/job/154561989178)
 returned the document label along with the correct value. Keep both output
 requirements in the user requests and keep the acceptance checks independent.
-Run [the prompt tests](../../tests/browser-prompts.test.mjs) with
-`node --test tests/browser-prompts.test.mjs` before the next scheduled run.
+Run [the prompt tests](../../tests/unit/browser-prompts.test.mjs) with
+`node --test tests/unit/browser-prompts.test.mjs` before the next scheduled run.
 
 ## Advanced fixtures after contract changes
 
@@ -235,8 +235,8 @@ A long report hid its final receipt behind multiple pages. A second fixture
 placed similar station labels far apart with punctuation in both labels.
 Verify that a literal search finds the intended passage while ordinary
 pagination stays intact. Run
-`node --test tests/tool-results.test.mjs tests/tool-discovery.test.mjs`
-for [offset and size controls](../../tests/tool-results.test.mjs) and
+`node --test tests/unit/tool-results.test.mjs tests/tool-discovery.test.mjs`
+for [offset and size controls](../../tests/unit/tool-results.test.mjs) and
 [approval and run isolation](../../tests/tool-discovery.test.mjs).
 
 ## Live code delivery and follow-up instructions
@@ -249,7 +249,7 @@ the final reply. Preserve both the steering receipt and the output check.
 
 The [live instructions](../../apps/chat/test/gaia-100-cases.mjs) specify
 the ASCII terminator and both reply formats before the user chooses.
-Run `node --test tests/browser-prompts.test.mjs` to check the formats and
+Run `node --test tests/unit/browser-prompts.test.mjs` to check the formats and
 keep future input out of the prompt. After building Chat, run
 `HYPERBOT_GAIA_CASE='^HB-(078|080|083)$' pnpm test:chat:gaia100` with the
 fixture model. Confirm live behavior in the next trusted integration run.
@@ -439,9 +439,9 @@ truncation. A successful main reply alone cannot establish recall.
 
 In two browser runs a Bot copied an address from a quoted example. The
 copy woke the named Bot and changed the default speaker for the next turn.
-The [room tests](../../tests/room-turns.test.mjs) exercise quoted prose,
+The [room tests](../../tests/unit/room-turns.test.mjs) exercise quoted prose,
 code, block quotes and a genuine invitation with
-`node --test tests/room-turns.test.mjs`.
+`node --test tests/unit/room-turns.test.mjs`.
 
 In a separate pair of exchanges, the router identified the right Bot but
 lost the human's acceptance when it returned that Bot's name. Choosing a

@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentServices, toolServices, secretRedactor } from "../packages/core/dist/index.js";
-import { activatePlugins } from "../packages/runtime/dist/index.js";
-import { mcpPlugin } from "../packages/mcp/dist/index.js";
-import { ComposioProvider } from "../packages/composio/dist/gateway.js";
-import { ComposioSdkTransport } from "../packages/composio/dist/index.js";
+import { agentServices, toolServices, secretRedactor } from "../../packages/core/dist/index.js";
+import { activatePlugins } from "../../packages/runtime/dist/index.js";
+import { mcpPlugin } from "../../packages/mcp/dist/index.js";
+import { ComposioProvider } from "../../packages/composio/dist/gateway.js";
+import { ComposioSdkTransport } from "../../packages/composio/dist/index.js";
 
 const token = 'sample."\\token';
 const payload = JSON.stringify({ value: token });

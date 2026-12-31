@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { localAdmin } from "../packages/persistence/dist/access.js";
-import { Store } from "../packages/persistence/dist/store.js";
-import { recoveryDrafts } from "../packages/session-search/dist/experience.js";
+import { localAdmin } from "../../packages/persistence/dist/access.js";
+import { Store } from "../../packages/persistence/dist/store.js";
+import { recoveryDrafts } from "../../packages/session-search/dist/experience.js";
 
 test("historical time and tool search derives review-only patterns across distinct private turns", t => {
   const store = new Store(":memory:");

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupServices } from "../packages/core/dist/index.js";
-import { groupRoutingPlugin } from "../packages/group-routing/dist/index.js";
-import { activatePlugins } from "../packages/runtime/dist/index.js";
+import { groupServices } from "../../packages/core/dist/index.js";
+import { groupRoutingPlugin } from "../../packages/group-routing/dist/index.js";
+import { activatePlugins } from "../../packages/runtime/dist/index.js";
 
 const participants = [{ id: "scout", name: "Scout" }, { id: "review", name: "Reviewer" }];
 const message = {

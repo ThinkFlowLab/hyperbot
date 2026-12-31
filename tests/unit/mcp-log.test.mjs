@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { McpLog } from "../packages/mcp/dist/log.js";
+import { McpLog } from "../../packages/mcp/dist/log.js";
 
 test("MCP diagnostics use completion cursors, scope isolation and bounded shapes", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: 1000 });

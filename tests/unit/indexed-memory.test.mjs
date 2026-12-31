@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Store } from "../packages/persistence/dist/store.js";
-import { persistenceServices } from "../packages/persistence/dist/ports.js";
-import { indexedSemanticMemoryPlugin } from "../packages/memory-semantic/dist/index.js";
-import { semanticHits } from "../packages/memory/dist/index.js";
+import { Store } from "../../packages/persistence/dist/store.js";
+import { persistenceServices } from "../../packages/persistence/dist/ports.js";
+import { indexedSemanticMemoryPlugin } from "../../packages/memory-semantic/dist/index.js";
+import { semanticHits } from "../../packages/memory/dist/index.js";
 
 test("the optional index embeds only visible revisions and removes deleted notes", async t => {
   const db = new Store(":memory:");

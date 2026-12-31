@@ -48,10 +48,10 @@ class TestCatalogValidation(unittest.TestCase):
 
     def test_wrong_lane_fails(self):
         mutated = copy.deepcopy(self.catalog)
-        target = next(e for e in mutated["entries"] if e["path"] == "tests/browser-prompts.test.mjs")
+        target = next(e for e in mutated["entries"] if e["path"] == "tests/unit/browser-prompts.test.mjs")
         target["lanes"] = ["L3-sandbox"]
         errors = MOD.validate_catalog(ROOT, mutated)
-        self.assertTrue(any("Lane mismatch for tests/browser-prompts.test.mjs" in e for e in errors), errors)
+        self.assertTrue(any("Lane mismatch for tests/unit/browser-prompts.test.mjs" in e for e in errors), errors)
 
     def test_unwired_without_reason_fails(self):
         mutated = copy.deepcopy(self.catalog)
@@ -149,7 +149,7 @@ class TestCatalogValidation(unittest.TestCase):
             ["node", str(ROOT / "tests/support/run-node-tests.mjs"), "--list", "performance"],
             cwd=ROOT, text=True,
         ).strip().splitlines()
-        self.assertIn("tests/performance/headless.test.mjs", perf_out)
+        self.assertIn("tests/dfx/headless.test.mjs", perf_out)
         resolved = subprocess.check_output(
             ["node", str(ROOT / "tests/support/run-node-tests.mjs"), "--resolve", "sandbox.test.mjs"],
             cwd=ROOT, text=True,

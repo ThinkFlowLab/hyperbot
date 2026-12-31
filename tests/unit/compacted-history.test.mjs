@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { localAdmin } from "../packages/persistence/dist/access.js";
-import { Store } from "../packages/persistence/dist/store.js";
+import { localAdmin } from "../../packages/persistence/dist/access.js";
+import { Store } from "../../packages/persistence/dist/store.js";
 
 test("the Bot can recover a missing original after compaction within the current private chat", { timeout: 35000 }, async t => {
-  const { answer, modelTurn, nativeProduct } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  const { answer, modelTurn, nativeProduct } = await import("../../apps/chat/test/advanced-product-native-fixture.mjs");
   let chat, first, foreign, helpers = 0;
   const { client } = await nativeProduct(t, body => {
     if (body.messages.some(m => m.role === "system" && m.content.includes("Respond with TEXT ONLY"))) {
@@ -56,7 +56,7 @@ test("the Bot can recover a missing original after compaction within the current
 });
 
 test("prior chat search ranks a phrase miss without widening identity or explicit scope", { timeout: 35000 }, async t => {
-  const { answer, modelTurn, nativeProduct } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  const { answer, modelTurn, nativeProduct } = await import("../../apps/chat/test/advanced-product-native-fixture.mjs");
   let chat, first;
   const { client } = await nativeProduct(t, body => {
     const { call, results } = modelTurn(body);
@@ -97,7 +97,7 @@ test("prior chat search ranks a phrase miss without widening identity or explici
 });
 
 test("history ranking is optional and cannot override literal results or swallow cancellation", async () => {
-  const { search } = await import("../packages/session-search/dist/rank.js");
+  const { search } = await import("../../packages/session-search/dist/rank.js");
   const ac = new AbortController();
   const hit = { id: "1", input: "blue", output: "sky" };
   const filter = { query: "blue sky" };
@@ -116,7 +116,7 @@ test("history ranking is optional and cannot override literal results or swallow
 });
 
 test("private history search can follow a dated hit to a correction and its full source", { timeout: 35000 }, async t => {
-  const { answer, modelTurn, nativeProduct } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  const { answer, modelTurn, nativeProduct } = await import("../../apps/chat/test/advanced-product-native-fixture.mjs");
   let chat, prior, correction;
   const { client } = await nativeProduct(t, body => {
     const { call, results } = modelTurn(body);
@@ -160,7 +160,7 @@ test("private history search can follow a dated hit to a correction and its full
 });
 
 test("paste-ready copies recover all three original comments after the draft leaves raw history", { timeout: 35000 }, async t => {
-  const { answer, modelTurn, nativeProduct } = await import("../apps/chat/test/advanced-product-native-fixture.mjs");
+  const { answer, modelTurn, nativeProduct } = await import("../../apps/chat/test/advanced-product-native-fixture.mjs");
   const original = [
     "1. Which production paths call merge_offload_pair?",
     "2. Does a partial role override drop sibling fields?",

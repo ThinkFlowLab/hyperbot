@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { answer, modelTurn, nativeProduct } from "../apps/chat/test/advanced-product-native-fixture.mjs";
-import { localAdmin } from "../packages/persistence/dist/access.js";
-import { ledger } from "../packages/persistence/dist/conversation-ledger.js";
-import { Store } from "../packages/persistence/dist/store.js";
+import { answer, modelTurn, nativeProduct } from "../../apps/chat/test/advanced-product-native-fixture.mjs";
+import { localAdmin } from "../../packages/persistence/dist/access.js";
+import { ledger } from "../../packages/persistence/dist/conversation-ledger.js";
+import { Store } from "../../packages/persistence/dist/store.js";
 
 test("closing a replacement cannot revive the superseded correction", () => {
   const entries = ledger(["/constraint format: JSON", "/correction format: CSV", "/question date: Which day?",

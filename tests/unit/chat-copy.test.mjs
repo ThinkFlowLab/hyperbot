@@ -1,8 +1,8 @@
 // Unit regression tests for issue #367: Copy buttons on messages and fenced code blocks.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderMarkdown } from "../apps/chat/src/ui/markdown.ts";
-import { codeBlockText, copyText } from "../apps/chat/src/ui/copy.ts";
+import { renderMarkdown } from "../../apps/chat/src/ui/markdown.ts";
+import { codeBlockText, copyText } from "../../apps/chat/src/ui/copy.ts";
 
 test("Fenced code blocks get a header Copy button outside the code element", () => {
   const html = renderMarkdown("```ts\nconst x = 1 < 2;\n```");

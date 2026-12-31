@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ScheduleChecks } from "../packages/persistence/dist/schedule-checks.js";
+import { ScheduleChecks } from "../../packages/persistence/dist/schedule-checks.js";
 
 const rule = { id: "monitor", instruction: "Review updates", userId: "owner", botId: "bot", groupId: null };
 const reader = snapshot => ({ effect: "read", granted: scope => scope.userId === "owner" && !scope.groupId, snapshot });

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { localAdmin } from "../packages/persistence/dist/access.js";
-import { Store } from "../packages/persistence/dist/store.js";
-import { sessionSearchPlugin } from "../packages/session-search/dist/index.js";
+import { localAdmin } from "../../packages/persistence/dist/access.js";
+import { Store } from "../../packages/persistence/dist/store.js";
+import { sessionSearchPlugin } from "../../packages/session-search/dist/index.js";
 
 test("private history surfaces older sessions, scopes follow-ups and rechecks access on every page", async t => {
   const store = new Store(":memory:");
@@ -140,7 +140,7 @@ test("private search returns each matching request or reply once across the spar
 });
 
 test("alternate searches stop only after a distinct overflow hit and still rank by every query", async t => {
-  const { search } = await import("../packages/session-search/dist/rank.js");
+  const { search } = await import("../../packages/session-search/dist/rank.js");
   const rows = Array.from({ length: 1000 }, (_, i) => ({
     id: String(i), session: String(i), input: i === 1 ? "blue amber" : "blue", output: "",
   }));
@@ -158,7 +158,7 @@ test("alternate searches stop only after a distinct overflow hit and still rank 
 });
 
 test("history pagination preserves literal matches within the inline and candidate budgets", async () => {
-  const { historyPage } = await import("../packages/session-search/dist/history-page.js");
+  const { historyPage } = await import("../../packages/session-search/dist/history-page.js");
   const matches = Array.from({ length: 1001 }, (_, i) => ({
     id: String(i), session: String(i % 3), input: "Aster " + "x".repeat(300), output: "y".repeat(300),
   }));
@@ -181,7 +181,7 @@ test("history pagination preserves literal matches within the inline and candida
 });
 
 test("prior chat previews keep later sessions and matching evidence within the inline budget", async () => {
-  const { historyPage } = await import("../packages/session-search/dist/history-page.js");
+  const { historyPage } = await import("../../packages/session-search/dist/history-page.js");
   const matches = Array.from({ length: 14 }, (_, i) => ({
     id: String(i), session: "chat-" + i, at: "2026-03-16T00:00:00.000Z",
     input: "Delivery " + "x".repeat(250), output: "y".repeat(285) + " #" + String(i).padStart(2, "0"),
@@ -194,7 +194,7 @@ test("prior chat previews keep later sessions and matching evidence within the i
 });
 
 test("optional history ranking preserves the authorized page and excludes stale turns", async t => {
-  const { sessionRanker } = await import("../packages/session-search/dist/index.js");
+  const { sessionRanker } = await import("../../packages/session-search/dist/index.js");
   const store = new Store(":memory:");
   t.after(() => store.close());
   function add(botId, text) {
@@ -238,7 +238,7 @@ test("optional history ranking preserves the authorized page and excludes stale 
 });
 
 test("failed ranker rechecks access before native fallback and respects cancellation", async () => {
-  const { search } = await import("../packages/session-search/dist/rank.js");
+  const { search } = await import("../../packages/session-search/dist/rank.js");
   const matches = ["a","b"].map(id => ({ id, input: "blue", output: id, session: id }));
   let authorized = matches;
   const controller = new AbortController();

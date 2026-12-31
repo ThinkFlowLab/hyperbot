@@ -58,7 +58,7 @@ revision on writes. Unbinding must stop future resolution immediately.
 
 ## Evidence
 
-`tests/credential-vault.test.mjs` exercises omission, expiry, cancellation,
+`tests/unit/credential-vault.test.mjs` exercises omission, expiry, cancellation,
 rotation and escaped echoes. The existing credential-results, MCP loopback,
 mounted-credential and profile suites cover compatibility. No storage
 provider or public secret endpoint is installed by this decision.

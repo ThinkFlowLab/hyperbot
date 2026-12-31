@@ -16,4 +16,4 @@ Strip resolved values, including JSON-escaped variants, before returning tool te
 
 A Worker must share loopback with the host for remote MCP. A nonce allows access to one mount for its lifetime. Never log the nonce. Filtering cannot cover arbitrary transformations of a secret by an untrusted upstream. Only use trusted servers.
 
-`tests/credential-results.test.mjs` checks serialized credential echoes, errors, MCP tool descriptions and short values.
+`tests/unit/credential-results.test.mjs` checks serialized credential echoes, errors, MCP tool descriptions and short values.

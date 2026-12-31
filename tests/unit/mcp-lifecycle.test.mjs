@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
-import { activatePlugins } from "../packages/runtime/dist/index.js";
-import { agentServices, toolServices, permissionSources } from "../packages/core/dist/index.js";
-import { mcpLifecycle, mcpPlugin } from "../packages/mcp/dist/index.js";
+import { activatePlugins } from "../../packages/runtime/dist/index.js";
+import { agentServices, toolServices, permissionSources } from "../../packages/core/dist/index.js";
+import { mcpLifecycle, mcpPlugin } from "../../packages/mcp/dist/index.js";
 
 test("MCP startup isolates errors and stalled servers, hot reload revokes old bindings", { timeout: 5000 }, async t => {
   const grant = { userId: "owner", botId: "bot" };

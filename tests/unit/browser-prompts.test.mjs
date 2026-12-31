@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { casePrompt, gaiaCases } from "../apps/chat/test/gaia-100-cases.mjs";
+import { casePrompt, gaiaCases } from "../../apps/chat/test/gaia-100-cases.mjs";
 
 test("code delivery specifies the exact ASCII receipt without including the solution", () => {
   const cases = gaiaCases.filter(entry => entry.kind === "code");
