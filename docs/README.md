@@ -36,6 +36,6 @@ Choose **one** starting point. The source examples on this page target `main`. F
 
 ## Develop and verify
 
-Read the [development conventions](../AGENTS.md), [roadmap](development-goal.md) and [design decisions](decisions/README.md). Choose a check from the [verification map](../.agents/skills/hyperbot-verify/features.md) or [browser and SDK acceptance guide](browser-acceptance.md). The [advanced catalog](advanced-browser-benchmark.md) defines expected product behavior. For evaluation conditions and scoring see [GAIA](benchmarks/gaia-2023/README.md), [memory evaluation](memory-evaluation.md) and [execution nightly](benchmarks/execution.md).
+Read the [development conventions](../AGENTS.md), [testing taxonomy](development/testing.md), [roadmap](development-goal.md) and [design decisions](decisions/README.md). Choose a check from the [verification map](../.agents/skills/hyperbot-verify/features.md) or [browser and SDK acceptance guide](browser-acceptance.md). The [advanced catalog](advanced-browser-benchmark.md) defines expected product behavior. For evaluation conditions and scoring see [GAIA](benchmarks/gaia-2023/README.md), [memory evaluation](memory-evaluation.md) and [execution nightly](benchmarks/execution.md).
 
 Browse all [tutorials](tutorials/README.md) · [how-to guides](how-to/README.md) · [reference](reference/README.md) · [explanations](explanation/README.md).

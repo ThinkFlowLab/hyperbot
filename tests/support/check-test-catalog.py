@@ -1,0 +1,281 @@
+"""Validate tests/support/test-catalog.json against the repository and CI workflows."""
+
+import ast
+from fnmatch import fnmatch
+import json
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+CATALOG_PATH = Path("tests/support/test-catalog.json")
+VALID_TYPES = {"UT", "ST", "E2E-server", "E2E-client", "DFX"}
+GAIA_SUITE_LANES = {
+    "headless": "L3-base",
+    "chat": "L3-reference",
+    "sandbox": "L3-sandbox",
+    "desktop": "L3-desktops",
+    "nightly": "L4-advanced-e2e",
+}
+
+
+def discover_test_files(root: Path) -> set[str]:
+    found: set[str] = set()
+    for pattern in (
+        "tests/*.test.mjs",
+        "tests/release/*.test.mjs",
+        "tests/performance/*.test.mjs",
+        "tests/support/*.test.py",
+        "apps/chat/test/*.test.mjs",
+        "apps/chat/test/*.e2e.mjs",
+        "apps/chat/test/*.browser.mjs",
+        "examples/*/test/*.test.mjs",
+    ):
+        for p in root.glob(pattern):
+            if p.is_file():
+                found.add(p.relative_to(root).as_posix())
+    for p in root.glob("tests/live/*.mjs"):
+        if p.is_file() and "node:test" in p.read_text(encoding="utf-8"):
+            found.add(p.relative_to(root).as_posix())
+    return found
+
+
+def load_redline_suites(root: Path) -> set[str]:
+    tree = ast.parse((root / "tests/support/redlines.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "CASES":
+                    cases = ast.literal_eval(node.value)
+                    return {f"tests/{suite}.test.mjs" for suite in cases}
+    raise ValueError("CASES dictionary not found in tests/support/redlines.py")
+
+
+def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set[str]) -> tuple[dict[str, set[str]], list[str]]:
+    errors: list[str] = []
+    wf_cache: dict[str, str] = {}
+
+    def read_wf(rel: str) -> str:
+        if rel not in wf_cache:
+            path = root / rel
+            if not path.is_file():
+                errors.append(f"Missing workflow/action file: {rel}")
+                wf_cache[rel] = ""
+            else:
+                wf_cache[rel] = path.read_text(encoding="utf-8")
+        return wf_cache[rel]
+
+    ci = read_wf(".github/workflows/ci.yml")
+    desktops = read_wf(".github/workflows/desktops.yml")
+    reference = read_wf(".github/workflows/reference-e2e.yml")
+    deepseek = read_wf(".github/workflows/deepseek.yml")
+    composio_act = read_wf(".github/actions/composio-read-acceptance/action.yml")
+    live_group = read_wf(".github/workflows/live-group.yml")
+    adv_act = read_wf(".github/actions/advanced-e2e/action.yml")
+    gaia_nightly = read_wf(".github/workflows/gaia-nightly.yml")
+    exec_nightly = read_wf(".github/workflows/execution-nightly.yml")
+    dashboard = read_wf(".github/workflows/dashboard.yml")
+    release = read_wf(".github/workflows/release.yml")
+
+    gaia_sys_path = root / "tests/gaia-capability-system.test.mjs"
+    gaia_sys = gaia_sys_path.read_text(encoding="utf-8") if gaia_sys_path.is_file() else ""
+
+    # Parse explicit skips from ci.yml Python boundary loop
+    py_skip: set[str] = set()
+    m = re.search(r"for suite in tests/support/\*\.test\.py; do.*?case.*?in.*?([^\n#]+)\)\s*continue", ci, re.S)
+    if m:
+        py_skip = {part.strip().lstrip("*/") for part in m.group(1).split("|") if part.strip()}
+
+    lane_rules: dict[str, list[tuple[str, str, set[str]]]] = {
+        "L1-static": [(ci, "tests/support/release-docs.test.py", set())],
+        "L2-redlines": [(ci, "tests/support/redlines.py", set())],
+        "L3-base": [
+            (ci, "tests/*.test.mjs", set()),
+            (ci, "tests/release/package-bundle.test.mjs", set()),
+            (ci, "tests/release/minimal-install.test.mjs", set()),
+            (gaia_sys, "tests/support/worker-readers.test.py", set()),
+        ],
+        "L3-desktops": [
+            (desktops, "tests/live/desktops.test.mjs", set()),
+            (desktops, "tests/live/advanced-desktops.test.mjs", set()),
+        ],
+        "L4-desktops-live": [
+            (desktops, "apps/chat/test/bot-basics-live.browser.mjs", set()),
+            (desktops, "apps/chat/test/gaia-100.browser.mjs", set()),
+        ],
+        "L3-reference": [
+            (reference, "apps/chat/test/*.test.mjs", set()),
+            (reference, "apps/chat/test/advanced-product-sources.e2e.mjs", set()),
+            (reference, "apps/chat/test/advanced-sdk.e2e.mjs", set()),
+            (reference, "apps/chat/test/advanced-product-office.e2e.mjs", set()),
+            (reference, "examples/task-app/test/*.test.mjs", set()),
+        ],
+        "L3-sandbox": [
+            (ci, "pnpm test:performance", set()),
+            (ci, "tests/sandbox.test.mjs", set()),
+            (ci, "tests/gaia-capability-system.test.mjs", set()),
+            (ci, "tests/support/*.test.py", py_skip),
+            (ci, "tests/persistent-agent.test.mjs", set()),
+            (ci, "tests/python-goals.test.mjs", set()),
+            (ci, "tests/live/history-prefix.test.mjs", set()),
+            (ci, "tests/live/prefix-pressure.test.mjs", set()),
+        ],
+        "L4-deepseek": [
+            (deepseek, "tests/live/deepseek.test.mjs", set()),
+            (deepseek, "tests/release/minimal-install.test.mjs", set()),
+            (deepseek, "tests/live/history-prefix.test.mjs", set()),
+            (deepseek, "tests/live/prefix-pressure.test.mjs", set()),
+            (deepseek, "tests/live/memory-benchmark.mjs", set()),
+            (deepseek, "tests/live/long-memory.mjs", set()),
+        ],
+        "L4-composio": [(composio_act, "tests/live/composio.test.mjs", set())],
+        "L4-live-group": [(live_group, "tests/live/desktops.test.mjs", set())],
+        "L4-advanced-e2e": [
+            (adv_act, "apps/chat/test/advanced-sdk.e2e.mjs", set()),
+            (adv_act, "apps/chat/test/advanced-runtime.e2e.mjs", set()),
+            (adv_act, "apps/chat/test/advanced-native.e2e.mjs", set()),
+            (adv_act, "apps/chat/test/advanced-product-*.e2e.mjs", set()),
+            (adv_act, "tests/handoff.test.mjs", set()),
+            (adv_act, "tests/bot-profiles.test.mjs", set()),
+            (adv_act, "tests/server-extension.test.mjs", set()),
+        ],
+        "L4-gaia-nightly": [(gaia_nightly, "apps/chat/test/gaia-official.browser.mjs", set())],
+        "L4-execution-nightly": [
+            (exec_nightly, "tests/live/repository-controls.mjs", set()),
+            (exec_nightly, "tests/live/repository-benchmark.mjs", set()),
+            (exec_nightly, "tests/live/execution-controls.mjs", set()),
+            (exec_nightly, "tests/live/execution-benchmark.mjs", set()),
+        ],
+        "dashboard": [(dashboard, "tests/support/gaia-bench.test.py", set())],
+        "release-candidate": [
+            (release, "tests/release/headless.test.mjs", set()),
+            (release, "tests/support/release-docs.test.py", set()),
+        ],
+    }
+
+    expected: dict[str, set[str]] = {p: set() for p in discovered}
+    for lane, rules in lane_rules.items():
+        for text, selector, excludes in rules:
+            if selector not in text:
+                errors.append(f"Lane {lane} selector {selector!r} not found in workflow/action")
+                continue
+            if lane == "L2-redlines":
+                for p in redline_files:
+                    if p in expected:
+                        expected[p].add(lane)
+                continue
+            glob_pat = "tests/performance/*.test.mjs" if selector == "pnpm test:performance" else selector
+            for p in discovered:
+                if Path(p).parent.as_posix() == Path(glob_pat).parent.as_posix() and fnmatch(Path(p).name, Path(glob_pat).name) and Path(p).name not in excludes:
+                    expected[p].add(lane)
+    return expected, errors
+
+
+def validate_catalog(root: Path, catalog_data: dict | None = None) -> list[str]:
+    errors: list[str] = []
+    if catalog_data is None:
+        catalog_data = json.loads((root / CATALOG_PATH).read_text(encoding="utf-8"))
+
+    declared_lanes = catalog_data.get("lanes", {})
+    for lane, meta in declared_lanes.items():
+        wf = meta.get("workflow", "")
+        if not wf or not (root / wf).is_file():
+            errors.append(f"Lane {lane} references missing workflow: {wf!r}")
+
+    entries = catalog_data.get("entries", [])
+    by_path: dict[str, dict] = {}
+    for entry in entries:
+        path = entry.get("path", "")
+        if not path:
+            errors.append("Catalog entry missing 'path'")
+            continue
+        if path in by_path:
+            errors.append(f"Duplicate catalog entry: {path}")
+            continue
+        by_path[path] = entry
+        if not (root / path).is_file():
+            errors.append(f"Cataloged test file does not exist: {path}")
+        if entry.get("type") not in VALID_TYPES:
+            errors.append(f"Invalid type for {path}: {entry.get('type')!r}")
+        if not entry.get("owner"):
+            errors.append(f"Missing owner for {path}")
+        lanes = entry.get("lanes")
+        if not isinstance(lanes, list):
+            errors.append(f"Invalid lanes list for {path}")
+            continue
+        for lane in lanes:
+            if lane not in declared_lanes:
+                errors.append(f"Unknown lane {lane!r} for {path}")
+        if not lanes and not entry.get("unwiredReason"):
+            errors.append(f"Unwired test {path} must specify a non-empty 'unwiredReason'")
+        if lanes and entry.get("unwiredReason"):
+            errors.append(f"Wired test {path} must not set 'unwiredReason'")
+
+    discovered = discover_test_files(root)
+    missing = sorted(discovered - set(by_path))
+    for path in missing:
+        errors.append(f"Unregistered test file: {path}")
+
+    redline_files = load_redline_suites(root)
+    expected_lanes, wf_errors = expected_lanes_for_repo(root, discovered, redline_files)
+    errors.extend(wf_errors)
+
+    for path, entry in sorted(by_path.items()):
+        if path not in expected_lanes:
+            continue
+        actual = set(entry.get("lanes", []))
+        exp = expected_lanes[path]
+        if actual != exp:
+            errors.append(f"Lane mismatch for {path}: catalog={sorted(actual)}, workflow={sorted(exp)}")
+
+    for path in sorted(redline_files):
+        entry = by_path.get(path)
+        if not entry:
+            errors.append(f"Redline suite missing from catalog: {path}")
+        elif "L2-redlines" not in entry.get("lanes", []):
+            errors.append(f"Redline suite {path} must include lane 'L2-redlines'")
+
+    gaia_path = root / "tests/support/gaia-capability-cases.json"
+    if gaia_path.is_file():
+        gaia = json.loads(gaia_path.read_text(encoding="utf-8"))
+        for suite, cases in gaia.items():
+            req_lane = GAIA_SUITE_LANES.get(suite)
+            for case in cases:
+                src = case.get("source", "")
+                if src not in by_path:
+                    errors.append(f"GAIA case {case.get('id')} source missing from catalog: {src}")
+                elif req_lane and req_lane not in by_path[src].get("lanes", []):
+                    errors.append(f"GAIA case {case.get('id')} source {src} missing lane {req_lane!r}")
+
+    ra_path = root / "tests/support/release-acceptance.json"
+    if ra_path.is_file():
+        ra = json.loads(ra_path.read_text(encoding="utf-8"))
+        all_wf_text = "\n".join(
+            (root / meta["workflow"]).read_text(encoding="utf-8")
+            for meta in declared_lanes.values()
+            if (root / meta.get("workflow", "")).is_file()
+        )
+        for suite, spec in ra.items():
+            for case in spec.get("cases", []):
+                report = case.get("report", "")
+                if report and report not in all_wf_text:
+                    errors.append(f"Release acceptance {case.get('id')} ({suite}) report not produced by any catalog lane: {report}")
+
+    return errors
+
+
+def main() -> int:
+    errors = validate_catalog(ROOT)
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        print(f"Test catalog check failed with {len(errors)} error(s).", file=sys.stderr)
+        return 1
+    data = json.loads((ROOT / CATALOG_PATH).read_text(encoding="utf-8"))
+    unwired = sum(1 for e in data["entries"] if not e["lanes"])
+    print(f"Test catalog OK: {len(data['entries'])} test files verified ({unwired} explicitly unwired).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
