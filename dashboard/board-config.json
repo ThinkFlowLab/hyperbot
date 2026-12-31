@@ -2,6 +2,14 @@
   "execution_workflow": "execution-nightly.yml",
   "gaia_workflow": "gaia-nightly.yml",
   "longmemeval_workflow": "integration.yml",
+  "tiers": {
+    "L0": "Static checks, builds, docs and test catalog governance",
+    "L1": "Mandatory security/correctness red-line cases",
+    "L2": "Headless Node unit/system suite, packaging and V8 coverage",
+    "L3": "Linux desktops, reference apps and Python sandbox system tests",
+    "L4": "Nightly trusted integration (live model, connector and advanced E2E)",
+    "L5": "Nightly GAIA/execution benchmarks, dashboard and release verification"
+  },
   "workflows": {
     "gate": [
       "^Hyperbot CI$"

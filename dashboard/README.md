@@ -17,4 +17,8 @@ Nightly Bench reads the latest 12 official GAIA validation runs (`gaia-nightly.y
 
 **Task execution** and **Repository repairs** show separate scores from the latest 12 scheduled `execution-nightly.yml` runs on the default branch. Each refresh reads existing `execution-first-pass` and `repository-first-pass` artifacts, including runs before the dashboard integration. History shows local time and links to each run and commit. After a rerun, only reports from the latest attempt qualify. Missing or expired reports appear as dashes. The [suite guide](../docs/benchmarks/execution.md) explains the overlapping subsets.
 
+The **CI** tab displays Hyperbot's `L0–L5` tier model and PR vs merge-queue split: ordinary pull requests run fast `L0–L1` checks (add the `full-ci` PR label for full `L0–L3` on a PR), while the **Merge Queue** (`merge_group`) and `main` pushes run the full `L0–L3` gate summarized by `Hyperbot required checks`. Nightly workflows cover `L4` trusted integration and `L5` GAIA/execution benchmarks; release runs cover `L5` release verification.
+
+The **E2E** and **ST** tabs also surface the repository's `UT / ST / E2E-server / E2E-client / DFX` test taxonomy and `L0–L5` tier counts from `tests/support/test-catalog.json`.
+
 Edit `board-config.json` to change how Hyperbot workflows are classified. `hyperbot-dashboard.patch` adds Hyperbot's reports and English UI to the upstream view. To update the upstream, change its pinned commit in `.github/workflows/dashboard.yml`, rebase the patch onto that revision, and check the pull request's Dashboard build before deploying.

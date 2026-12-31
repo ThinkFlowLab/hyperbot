@@ -20,7 +20,8 @@ from gsb.project import (
     scenario_results,
 )
 from gsb.public_sections import test_history
-from gsb.testparse import link_test_files, parse_coverage_file, summarize_tree
+from gsb.ci_lanes import lane_of
+from gsb.testparse import layer_of, link_test_files, parse_coverage_file, summarize_catalog, summarize_tree
 
 
 def workflow_run(run_id, *, conclusion="failure", status="completed", attempt=1, name="Hyperbot GAIA nightly"):
@@ -339,6 +340,32 @@ class PackageEvidenceTests(unittest.TestCase):
             {"id": "HB-094", "title": "Review", "status": "failed"},
             {"id": "HX-61", "title": "Exception", "status": "skipped"}])
         self.assertEqual(scenario_results(b"broken"), [])
+
+
+    def test_catalog_taxonomy_and_tier_classification(self):
+        catalog_path = Path("tests/support/test-catalog.json")
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+        summary = summarize_catalog(catalog)
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary["total"], len(catalog["entries"]))
+        self.assertEqual(sum(summary["by_type"].values()), summary["total"])
+        for t in ("UT", "ST", "E2E-server", "E2E-client", "DFX"):
+            self.assertIn(t, summary["by_type"])
+        for tier in ("L0", "L1", "L2", "L3", "L4", "L5"):
+            self.assertGreater(summary["by_tier"][tier], 0, tier)
+        # Future physical layout directories map directly to UT/ST/E2E/DFX layers.
+        self.assertEqual(layer_of("tests/unit/access.test.mjs"), "unit")
+        self.assertEqual(layer_of("tests/st/personal-server.test.mjs"), "st")
+        self.assertEqual(layer_of("tests/e2e/bot-basics.test.mjs"), "e2e")
+        self.assertEqual(layer_of("tests/dfx/headless-baseline.test.mjs"), "dfx")
+        self.assertEqual(layer_of("tests/performance/headless-baseline.test.mjs"), "dfx")
+        # Merge queue runs classify into merge_queue separately from PR fast checks.
+        rules = json.loads(Path("dashboard/board-config.json").read_text(encoding="utf-8"))["workflows"]
+        self.assertEqual(lane_of({"name": "Hyperbot CI", "event": "merge_group"}, rules), "merge_queue")
+        self.assertEqual(lane_of({"name": "Hyperbot CI", "event": "pull_request"}, rules), "pr")
+        self.assertEqual(lane_of({"name": "Hyperbot CI", "event": "push", "branch": "main"}, rules), "main")
+        self.assertEqual(lane_of({"name": "Hyperbot GAIA nightly", "event": "schedule"}, rules), "daily")
+        self.assertEqual(lane_of({"name": "Hyperbot release candidate", "event": "workflow_dispatch"}, rules), "release")
 
 
 if __name__ == "__main__":

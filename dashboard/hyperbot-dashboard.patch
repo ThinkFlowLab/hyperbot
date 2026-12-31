@@ -1119,7 +1119,7 @@ index f32ecc163..45434efa2 100644
      if ci is not None:
          runs = doc["quality"]["runs"]
 diff --git a/single-repo/gsb/public_sections.py b/single-repo/gsb/public_sections.py
-index 85f5e13a6..ace5018cf 100644
+index 85f5e13a6..1798c9ec5 100644
 --- a/single-repo/gsb/public_sections.py
 +++ b/single-repo/gsb/public_sections.py
 @@ -2,13 +2,14 @@
@@ -1129,15 +1129,15 @@ index 85f5e13a6..ace5018cf 100644
 +import os
  import re
  from datetime import datetime, timedelta, timezone
-
+ 
  from .board import BoardStore
  from .collectors import collect_ci, _coverage_probe, _tree_paths, OPS_BLOCKS
  from .github import GitHubError
 -from .testparse import summarize_tree, package_of
-+from .testparse import summarize_tree, package_of, link_test_files
++from .testparse import summarize_tree, package_of, link_test_files, summarize_catalog
  from .real_e2e_definitions import definition as real_e2e_definition
-
-
+ 
+ 
 @@ -23,10 +24,10 @@ def envelope(fn):
      try:
          result = fn()
@@ -1151,7 +1151,7 @@ index 85f5e13a6..ace5018cf 100644
  
  
  def public_ops(ctx):
-@@ -165,11 +166,36 @@ def latest_score_report(runs):
+@@ -165,11 +166,51 @@ def latest_score_report(runs):
      return None
  
  
@@ -1183,12 +1183,27 @@ index 85f5e13a6..ace5018cf 100644
      notes = []
      paths, source = _tree_paths(ctx, notes)
      tree = summarize_tree(paths) if paths else None
-+    if tree and (checkout := os.environ.get("HYPERBOT_TEST_CHECKOUT")):
++    checkout = os.environ.get("HYPERBOT_TEST_CHECKOUT")
++    if tree and checkout:
 +        link_test_files(tree, checkout)
++    taxonomy = None
++    try:
++        catalog_text = None
++        if checkout:
++            catalog_file = os.path.join(checkout, "tests", "support", "test-catalog.json")
++            if os.path.isfile(catalog_file):
++                with open(catalog_file, "r", encoding="utf-8") as fh:
++                    catalog_text = fh.read()
++        if catalog_text is None and hasattr(ctx.gh, "get_text_file"):
++            catalog_text = ctx.gh.get_text_file(ctx.repo, "tests/support/test-catalog.json", ctx.default_branch)
++        if catalog_text:
++            taxonomy = summarize_catalog(json.loads(catalog_text))
++    except (GitHubError, OSError, ValueError):
++        pass
      scripts = {}
      try:
          pkg = ctx.gh.get_text_file(ctx.repo, 'package.json', ctx.default_branch)
-@@ -200,7 +226,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
+@@ -200,7 +241,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
                          entry['failed'] += case['status'] == 'failed'
              by_file = defaultdict(lambda: {'specs': 0, 'passed': 0, 'failed': 0, 'skipped': 0, 'flaky': 0, 'timedOut': 0, 'duration_ms': None})
              for case in report.get('cases', []):
@@ -1197,7 +1212,7 @@ index 85f5e13a6..ace5018cf 100644
                  row['specs'] += 1
                  row[case['status']] += 1
              executed.append({'artifact': report['name'], 'layer': 'ut' if report['layer'] == 'unit' else report['layer'],
-@@ -213,7 +239,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
+@@ -213,7 +254,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
                                          'stats': {'expected': (counts or {}).get('passed'), 'unexpected': (counts or {}).get('failed'), 'flaky': (counts or {}).get('flaky')},
                                          'projects': sorted({c['project'] for c in report.get('cases', []) if c.get('project')}),
                                          **{k: report[k] for k in ('commands', 'packages') if k in report}},
@@ -1206,7 +1221,7 @@ index 85f5e13a6..ace5018cf 100644
      try:
          store = ctx.coverage_store
          paginate = getattr(ctx.gh, 'paginate', None)
-@@ -243,7 +269,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
+@@ -243,7 +284,7 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
      coverage = _coverage_probe(ctx, coverage_artifacts, paths, {}, notes) if hasattr(ctx.gh, 'get') else {
          'source': None,
          'value': None,
@@ -1215,7 +1230,7 @@ index 85f5e13a6..ace5018cf 100644
      }
      # Preserve the generic run-level fallback for repositories that expose
      # coverage through an existing test artifact rather than our summary
-@@ -256,12 +282,13 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
+@@ -256,12 +297,13 @@ def public_tests(ctx, runs, owns=None, coverage_eligible=None):
              coverage_source = f"Actions run {run['id']} / attempt {run['attempt']} · {run['sha'][:12]}"
              coverage.update(source=coverage_source, value=values[0])
              coverage.setdefault('attempts', []).insert(0, {
@@ -1226,11 +1241,11 @@ index 85f5e13a6..ace5018cf 100644
      return {'notes': notes, 'tree_source': source, 'tree': {k: v for k, v in tree.items() if k != 'inventory'} if tree else None,
              'inventory': [{**row, 'ci_cases': package_counts.get(row['package'], {}).get('tests'), 'ci_failed': package_counts.get(row['package'], {}).get('failed')} for row in (tree or {}).get('inventory', [])],
              'test_scripts': scripts, 'artifacts_recent': artifacts[:30], 'executed': executed,
-+            'test_history': test_history(runs),
++            'taxonomy': taxonomy, 'test_history': test_history(runs),
              'score_history': score_history(runs), 'score_report': latest_score_report(runs), 'coverage': coverage}
  
  
-@@ -269,7 +296,7 @@ def extend_project(doc, ctx):
+@@ -269,7 +311,7 @@ def extend_project(doc, ctx):
      meta = ctx.repo_meta
      repo = {key: meta.get(key) for key in ('description', 'default_branch', 'language', 'pushed_at')}
      repo.update(stars=meta.get('stargazers_count'), forks=meta.get('forks_count'), license=(meta.get('license') or {}).get('spdx_id'))
@@ -1368,7 +1383,7 @@ index 5b44e00f9..6b0426f56 100644
      dimensions = []
      for group in order:
 diff --git a/single-repo/gsb/testparse.py b/single-repo/gsb/testparse.py
-index 85c63483a..40857f7cd 100644
+index 85c63483a..e92553370 100644
 --- a/single-repo/gsb/testparse.py
 +++ b/single-repo/gsb/testparse.py
 @@ -17,10 +17,11 @@ import json
@@ -1377,17 +1392,41 @@ index 85c63483a..40857f7cd 100644
  from collections import defaultdict
 +from pathlib import Path
  from xml.etree import ElementTree
-
+ 
  # Bump when parser output changes so cached artifact parses are redone.
 -PARSER_VERSION = 5
 +PARSER_VERSION = 6
-
+ 
  # ---------------------------------------------------------------------- tree
  TEST_FILE_RE = re.compile(
-@@ -333,6 +334,52 @@ def parse_junit_xml(text: str) -> dict | None:
+@@ -31,7 +32,7 @@ TEST_FILE_RE = re.compile(
+ SOURCE_EXT = {".ts", ".tsx", ".js", ".mjs", ".cjs", ".py"}
+ SKIP_DIRS = ("node_modules/", "dist/", "build/", ".venv/", "coverage/", "__pycache__/")
+ PACKAGE_ROOTS = ("packages", "services", "apps")
+-LAYER_ORDER = ["unit", "e2e", "st", "ci-self", "tooling", "other"]
++LAYER_ORDER = ["unit", "e2e", "st", "dfx", "ci-self", "tooling", "other"]
+ 
+ 
+ def is_test_path(path: str) -> bool:
+@@ -59,6 +60,14 @@ def package_of(path: str) -> str:
+ def layer_of(path: str) -> str:
+     """Map a test file to a layer. Rules are ordered from most to least specific."""
+     lower = path.lower()
++    if lower.startswith("tests/unit/"):
++        return "unit"
++    if lower.startswith("tests/st/"):
++        return "st"
++    if lower.startswith("tests/e2e/"):
++        return "e2e"
++    if lower.startswith(("tests/dfx/", "tests/performance/")):
++        return "dfx"
+     if lower.startswith(".ci/"):
+         return "ci-self"
+     if lower.startswith("scripts/"):
+@@ -333,6 +342,52 @@ def parse_junit_xml(text: str) -> dict | None:
  COVERAGE_FILE_RE = re.compile(r"(coverage-summary\.json|coverage-final\.json|lcov\.info|coverage\.xml|cobertura.*\.xml|clover\.xml|\.coverage\.json)$", re.I)
-
-
+ 
+ 
 +def link_test_files(tree, checkout):
 +    """Link explicit workspace references in tracked suites, never run their code."""
 +    root = Path(checkout).resolve()
@@ -1437,7 +1476,7 @@ index 85c63483a..40857f7cd 100644
  def parse_coverage_file(name: str, data: bytes) -> dict | None:
      """Best-effort coverage percentages from common formats."""
      lower = name.lower()
-@@ -345,18 +392,13 @@ def parse_coverage_file(name: str, data: bytes) -> dict | None:
+@@ -345,18 +400,13 @@ def parse_coverage_file(name: str, data: bytes) -> dict | None:
                      "branches_pct": total.get("branches", {}).get("pct"), "functions_pct": total.get("functions", {}).get("pct")}
          if lower.endswith("lcov.info"):
              text = data.decode("utf-8", "replace")
@@ -1463,8 +1502,59 @@ index 85c63483a..40857f7cd 100644
          if lower.endswith(".xml"):
              root = ElementTree.fromstring(data)
              if root.tag == "coverage" and root.get("line-rate") is not None:
+@@ -428,3 +478,50 @@ def _slim_summary(doc: dict) -> dict | None:
+         "outcomes": [{"command": o.get("command"), "exit_code": o.get("exitCode"), "duration_ms": o.get("durationMs")}
+                      for o in doc.get("outcomes", []) or []],
+     }
++
++
++TAXONOMY_TYPES = ("UT", "ST", "E2E-server", "E2E-client", "DFX")
++CI_TIERS = ("L0", "L1", "L2", "L3", "L4", "L5")
++
++
++def summarize_catalog(doc: dict | None) -> dict | None:
++    """Roll up tests/support/test-catalog.json counts by UT/ST/E2E/DFX type and L0-L5 tier."""
++    if not isinstance(doc, dict):
++        return None
++    entries = doc.get("entries")
++    lanes = doc.get("lanes") if isinstance(doc.get("lanes"), dict) else {}
++    if not isinstance(entries, list) or not entries:
++        return None
++    by_type = {t: 0 for t in TAXONOMY_TYPES}
++    by_tier = {tier: 0 for tier in CI_TIERS}
++    mixed = 0
++    unwired = 0
++    for entry in entries:
++        if not isinstance(entry, dict):
++            continue
++        t = entry.get("type")
++        if t in by_type:
++            by_type[t] += 1
++        elif t:
++            by_type[t] = by_type.get(t, 0) + 1
++        if entry.get("mixed"):
++            mixed += 1
++        entry_lanes = entry.get("lanes") or []
++        if not entry_lanes:
++            unwired += 1
++            continue
++        tiers = set()
++        for lane_id in entry_lanes:
++            meta = lanes.get(lane_id) if isinstance(lanes.get(lane_id), dict) else {}
++            tier = meta.get("tier") or meta.get("targetTier")
++            if tier:
++                tiers.add(tier)
++        for tier in tiers:
++            by_tier[tier] = by_tier.get(tier, 0) + 1
++    return {
++        "total": len(entries),
++        "by_type": by_type,
++        "by_tier": by_tier,
++        "mixed": mixed,
++        "unwired": unwired,
++    }
 diff --git a/single-repo/static/app.js b/single-repo/static/app.js
-index 87eda8570..0666a9681 100644
+index 87eda8570..a06cfd1dd 100644
 --- a/single-repo/static/app.js
 +++ b/single-repo/static/app.js
 @@ -1,12 +1,12 @@
@@ -1575,8 +1665,8 @@ index 87eda8570..0666a9681 100644
 -  const laneSource = (L, key) => (key === 'main' && L.branch ? `CI · ${L.branch} push / 手动` : LANE_SOURCE[key] || '');
 -  const LANE_OUTCOMES = [['success', '成功'], ['failure', '失败/超时'], ['cancelled', '取消'], ['running', '运行中'], ['other', '其他（待批准等）']];
 -  const LANE_EVENT = { schedule: 'schedule · 定时', workflow_dispatch: 'workflow_dispatch · 手动' };
-+  const LANE_SOURCE = { pr: 'CI · pull_request', main: 'CI · default branch push / manual', merge_queue: 'merge_group · Merge Queue', daily: 'Nightly · scheduled / manual', release: 'Release · release runs' };
-+  const laneSource = (L, key) => (key === 'main' && L.branch ? `CI · ${L.branch} push / manual` : LANE_SOURCE[key] || '');
++  const LANE_SOURCE = { pr: 'L0–L1 · PR fast check (full L0–L3 with full-ci)', main: 'L0–L3 · default branch push / manual', merge_queue: 'L0–L3 · Merge Queue pre-merge gate', daily: 'L4–L5 · Nightly integration & benchmarks', release: 'L5 · Release candidate & publish' };
++  const laneSource = (L, key) => (key === 'main' && L.branch ? `L0–L3 · ${L.branch} push / manual` : LANE_SOURCE[key] || '');
 +  const LANE_OUTCOMES = [['success', 'Success'], ['failure', 'failed/timed out'], ['cancelled', 'Cancelled'], ['running', 'Running'], ['other', 'other (awaiting approval, etc.)']];
 +  const LANE_EVENT = { schedule: 'schedule · scheduled', workflow_dispatch: 'workflow_dispatch · manual' };
    const LANE_STACK = 10; // runs visible per day before that column scrolls
@@ -1636,7 +1726,7 @@ index 87eda8570..0666a9681 100644
 -      L.collected_since ? `${laneDay(L.collected_since)} 之前的日期尚未采集（斜纹），不代表没有运行。` : '',
 +      'Success rate = Success ÷(success + failed/timed out); cancelled, running, and other outcomes are excluded. A rerun is colored by its last attempt and stays on the day the run was created.',
 +      'Duration is the time from start to finish of the last attempt. Median duration counts only successful and failed runs; running runs have no duration.',
-+      'Shows PR, branch gate, merge queue, Daily, and release lanes by run ID; merge_group runs go to the merge queue first.',
++      'L0–L5 tiers: PR runs fast L0–L1 (full L0–L3 with full-ci label); Merge Queue and branch gate run full L0–L3; Daily runs L4 integration & L5 benchmarks; Release runs L5.',
 +      L.collected_since ? `${laneDay(L.collected_since)} Earlier dates have not been collected yet (hatched); this does not mean there were no runs.` : '',
      ].filter(Boolean);
 -    const legendItems = LANE_OUTCOMES.map(([key, name]) => `<span><i class="ci-run ${key}"></i>${esc(name)}</span>`).join('') + (L.collected_since ? '<span><i class="ci-lane-day uncollected"></i>未采集</span>' : '');
@@ -2101,7 +2191,7 @@ index 87eda8570..0666a9681 100644
      ], d.recent_merged, { limit: 15 })}</div>`;
      return html;
    }
-@@ -710,151 +711,883 @@
+@@ -710,151 +711,891 @@
      if (!d) return html;
      const rateTone = (r) => (r == null ? '' : r >= 80 ? 'good' : r >= 50 ? 'warn' : 'bad');
      html += tiles([
@@ -2164,9 +2254,17 @@ index 87eda8570..0666a9681 100644
      </div>`;
 -    html += sectionHead('Workflow 健康');
 +    html += sectionHead('Workflow Health');
++    const wfTier = (w) => {
++      const p = String(w.path || '').toLowerCase();
++      if (p.endsWith('/ci.yml') || p.endsWith('/desktops.yml') || p.endsWith('/reference-e2e.yml')) return 'L0–L3';
++      if (p.endsWith('/integration.yml') || p.endsWith('/deepseek.yml') || p.endsWith('/composio.yml') || p.endsWith('/live-group.yml')) return 'L4';
++      if (p.endsWith('/gaia-nightly.yml') || p.endsWith('/execution-nightly.yml') || p.endsWith('/release.yml') || p.endsWith('/dashboard.yml')) return 'L5';
++      return '—';
++    };
      html += `<div class="card">${table('ci-wf', [
        { key: 'name', label: 'Workflow', render: (w) => `${link(w.url, esc(w.name))}<div class="sub"><code>${esc(w.path)}</code> · ${esc(w.state)}</div>` },
 -      { key: 'all', label: '总体成功率', num: true, render: (w) => `${ratioBar(w.all.success_rate, rateTone(w.all.success_rate))}${pct(w.all.success_rate)} <span class="muted">(${w.all.total})</span>`, sort: (w) => w.all.success_rate },
++      { key: 'tier', label: 'Tier', render: (w) => badge(wfTier(w), wfTier(w) === 'L0–L3' ? 'good' : ''), sort: (w) => wfTier(w) },
 +      { key: 'all', label: 'Overall success rate', num: true, render: (w) => `${ratioBar(w.all.success_rate, rateTone(w.all.success_rate))}${pct(w.all.success_rate)} <span class="muted">(${w.all.total})</span>`, sort: (w) => w.all.success_rate },
        { key: 'main', label: trunk.trim(), num: true, render: (w) => `${pct(w.main.success_rate)} <span class="muted">(${w.main.total})</span>`, sort: (w) => w.main.success_rate },
        { key: 'pull_request', label: 'PR', num: true, render: (w) => `${pct(w.pull_request.success_rate)} <span class="muted">(${w.pull_request.total})</span>`, sort: (w) => w.pull_request.success_rate },
@@ -3059,7 +3157,7 @@ index 87eda8570..0666a9681 100644
      return html;
    }
  
-@@ -863,15 +1596,15 @@
+@@ -863,15 +1604,15 @@
      'research-team': 'Research Team', 'evolve-compression': 'PUCT Compression',
    };
    const scoreText = (metric) => {
@@ -3078,7 +3176,7 @@ index 87eda8570..0666a9681 100644
    const realCaseHref = (caseName) => `./real-e2e.html?line=${encodeURIComponent(currentLine(STATE.snap).key)}&case=${encodeURIComponent(caseName)}`;
    const scoreTick = (value, unit) => unit === 'percent' ? `${value.toFixed(1)}%`
      : unit === 'score100' ? value.toFixed(1) : unit === 'ratio' ? value.toFixed(3)
-@@ -881,13 +1614,13 @@
+@@ -881,13 +1622,13 @@
      return Number.isFinite(timestamp) ? new Date(timestamp + 8 * 3600000).toISOString().slice(0, 10) : null;
    };
    const metricKey = (metric) => `${metric.label}\u0000${metric.unit}`;
@@ -3096,7 +3194,7 @@ index 87eda8570..0666a9681 100644
    const REAL_MARK = { passed: '✓', failed: '×', unknown: '?' };
    const realStatus = (delivery) => delivery === 'passed' || delivery === 'failed' ? delivery : 'unknown';
    // One small chart per metric, points evenly spaced in run order like the marks above it.
-@@ -937,11 +1670,11 @@
+@@ -937,11 +1678,11 @@
        if (index < firstSuccess || firstSuccess < 0) return '';
        if (value == null) {
          const status = entry(point)?.status;
@@ -3111,7 +3209,7 @@ index 87eda8570..0666a9681 100644
        if (!duration && point.delivery === 'failed') return cross(index, yAt(value), label);
        return `<circle class="score-dot${reused(index) ? ' carried' : ''}" cx="${xAt(index).toFixed(1)}" cy="${yAt(value).toFixed(1)}" r="3.5"${tip(label)}><title>${esc(label)}</title></circle>`;
      }).join('');
-@@ -949,7 +1682,7 @@
+@@ -949,7 +1690,7 @@
      const axis = points.length > 1
        ? `<text x="${xAt(0).toFixed(1)}" y="${h - 6}" text-anchor="start">${esc(day(0))}</text><text x="${xAt(points.length - 1).toFixed(1)}" y="${h - 6}" text-anchor="end">${esc(day(points.length - 1))}</text>`
        : `<text x="${xAt(0).toFixed(1)}" y="${h - 6}" text-anchor="middle">${esc(day(0))}</text>`;
@@ -3120,7 +3218,7 @@ index 87eda8570..0666a9681 100644
    }
    function realCaseGroups(report, history) {
      const latestRows = new Map((report?.scores || []).map((row) => [row.case, row]));
-@@ -973,7 +1706,7 @@
+@@ -973,7 +1714,7 @@
      const marks = item.points.map((point) => {
        const state = realStatus(point.delivery);
        const scores = (point.metrics || []).map((metric) => `${metric.label} ${scoreText(metric)}${scoreSource(metric)}`).join(' · ');
@@ -3129,7 +3227,7 @@ index 87eda8570..0666a9681 100644
        const content = `<span class="e2e-status-mark ${state}" aria-hidden="true">${REAL_MARK[state]}</span>`;
        return `<li class="e2e-history-point ${state}" data-real-run="${esc(point.run_id)}">${/^https:\/\//.test(point.url || '')
          ? `<a class="e2e-point" href="${esc(point.url)}" target="_blank" rel="noopener"${tip(description)} aria-label="${esc(description)}">${content}</a>`
-@@ -981,22 +1714,22 @@
+@@ -981,22 +1722,22 @@
      }).join('');
      const metrics = new Map();
      for (const point of item.points) for (const metric of point.metrics || []) if (!metrics.has(metricKey(metric))) metrics.set(metricKey(metric), { label: metric.label, unit: metric.unit });
@@ -3159,7 +3257,7 @@ index 87eda8570..0666a9681 100644
      // own point; cases without a point for the run are hidden for clarity.
      const viewRunId = String(STATE.perfRunId || '');
      const groups = viewRunId
-@@ -1005,51 +1738,51 @@
+@@ -1005,51 +1746,51 @@
            return basis ? [{ ...item, basis }] : [];
          }) })).filter((group) => group.items.length)
        : realCaseGroups(report, history);
@@ -3228,7 +3326,7 @@ index 87eda8570..0666a9681 100644
    const E2E_TONE = { failed: 'bad', flaky: 'warn', skipped: '', passed: 'good' };
    const E2E_ORDER = ['failed', 'flaky', 'skipped', 'passed'];
    const E2E_MARK = { failed: '×', flaky: '↻', skipped: '−', passed: '✓' };
-@@ -1099,7 +1832,7 @@
+@@ -1099,7 +1840,7 @@
        slice, cases: [...cases.values()].map(c => {
          c.history.sort((a, b) => time(a.record) - time(b.record) || Number(a.record.artifact_id) - Number(b.record.artifact_id) || a.position - b.position);
          return c;
@@ -3237,7 +3335,7 @@ index 87eda8570..0666a9681 100644
      }));
    }
    function e2eDailyHistory(history) {
-@@ -1127,11 +1860,11 @@
+@@ -1127,11 +1868,11 @@
      return { day, ...counts, executed, passing, runs: recordIds.size, rate: executed ? passing / executed * 100 : null };
    }
    function e2eHistoryCell(item, point) {
@@ -3251,7 +3349,7 @@ index 87eda8570..0666a9681 100644
      const content = `<span class="e2e-status-mark ${esc(c.status)}" aria-hidden="true">${E2E_MARK[c.status]}</span><small>${msText(c.duration_ms)}</small>`;
      return `<td class="e2e-day-cell ${esc(c.status)}" data-e2e-artifact="${esc(record.artifact_id)}">${href
        ? `<a class="e2e-day-result" href="${esc(viewer)}" target="_blank" rel="noopener"${tip(description)} aria-label="${esc(description)}">${content}</a>`
-@@ -1142,50 +1875,50 @@
+@@ -1142,50 +1883,50 @@
        const daily = e2eDailyHistory(item.history);
        const byDay = new Map(daily.map((point) => [point.day, point]));
        const latest = item.history.at(-1).c;
@@ -3324,7 +3422,7 @@ index 87eda8570..0666a9681 100644
      return html;
    }
    const e2eRecordsSection = () => `<div id="e2e-records">${e2eHistoryContent()}</div>`;
-@@ -1202,7 +1935,7 @@
+@@ -1202,7 +1943,7 @@
    };
    function nightlyViewStatus() {
      const selected = String(STATE.perfRunId || '');
@@ -3333,7 +3431,7 @@ index 87eda8570..0666a9681 100644
      const testsData = STATE.snap?.sections?.tests?.data || {};
      const perfPoint = Object.values(STATE.performance?.cases || {}).flatMap((c) => c.points || []).find((p) => dmSameRun(p.run_id, selected));
      const scorePoint = Object.values(testsData.score_history || {}).flatMap((points) => points || []).find((p) => dmSameRun(p.run_id, selected));
-@@ -1210,7 +1943,7 @@
+@@ -1210,7 +1951,7 @@
      const when = run?.created_at || perfPoint?.finished_at || scorePoint?.created_at;
      const version = dmVersionOf(when);
      const hasPerf = Boolean(perfPoint), hasScore = Boolean(scorePoint);
@@ -3342,7 +3440,7 @@ index 87eda8570..0666a9681 100644
    }
    function applyNightlyView(runId) {
      const value = String(runId || '').trim().replace(/[^0-9]/g, '');
-@@ -1223,12 +1956,12 @@
+@@ -1223,12 +1964,12 @@
    function nightlyCollectionEntry() {
      if (String(STATE.snap?.repo || '').toLowerCase() !== 'openjiuwen-ai/digitalmate') return '';
      const selected = String(STATE.perfRunId || '');
@@ -3357,7 +3455,7 @@ index 87eda8570..0666a9681 100644
    }
    function renderE2EHistory() {
      const box = $('#e2e-records');
-@@ -1286,13 +2019,13 @@
+@@ -1286,13 +2027,13 @@
    // Nightly performance: one duration point per case per Beijing calendar day.
    // The file is optional, so boards that do not publish it simply omit this section.
    const PERF_STATUS = {
@@ -3377,7 +3475,7 @@ index 87eda8570..0666a9681 100644
    const perfMs = (ms) => (ms == null ? '—' : msText(ms));
    const perfDot = (status) => `<span class="perf-dot ${perfStatus(status)[1] || 'unknown'}" aria-hidden="true"></span>`;
    const perfDevice = (device) => {
-@@ -1318,7 +2051,7 @@
+@@ -1318,7 +2059,7 @@
    function perfChart(points) {
      const rows = (points || []).filter((p) => p && p.date);
      const vals = rows.map((p) => p.query_ms).filter((v) => v != null);
@@ -3386,7 +3484,7 @@ index 87eda8570..0666a9681 100644
      const W = 760, H = 230, L = 52, R = 16, T = 16, B = 30;
      const max = Math.max(...vals);
      const mag = Math.pow(10, Math.floor(Math.log10(max || 1)));
-@@ -1339,27 +2072,27 @@
+@@ -1339,27 +2080,27 @@
      const dots = rows.map((p, i) => {
        if (p.query_ms == null) return '';
        const [label, tone] = perfStatus(p.status);
@@ -3422,7 +3520,7 @@ index 87eda8570..0666a9681 100644
      const base = Number(stages[0].at_ms);
      const lastIndex = stages.map((s) => s.name).lastIndexOf('last_text');
      const visible = lastIndex >= 0 ? stages.slice(0, lastIndex + 1) : stages;
-@@ -1375,13 +2108,13 @@
+@@ -1375,13 +2116,13 @@
  
    function perfQueries(latest) {
      const queries = Array.isArray(latest?.queries) ? latest.queries : [];
@@ -3439,7 +3537,7 @@ index 87eda8570..0666a9681 100644
    }
  
    const perfBytes = (value) => {
-@@ -1425,8 +2158,8 @@
+@@ -1425,8 +2166,8 @@
    }
  
    function perfHistoryTable(points, viewRunId = '') {
@@ -3450,7 +3548,7 @@ index 87eda8570..0666a9681 100644
        const [label, tone] = perfStatus(p.status);
        return `<tr${viewRunId && dmSameRun(p.run_id, viewRunId) ? ' class="perf-view-run"' : ''}><td class="nowrap">${esc(p.date)}</td><td>${badge(label, tone)}</td><td class="num nowrap">${perfMs(p.query_ms)}</td><td class="num">${n(p.query_count ?? 0)}</td><td>${dmVersionBadge(p.finished_at || p.date)}<code>${esc(p.run_id || '—')}</code></td><td class="mono">${esc((p.commit || '').slice(0, 7) || '—')}</td></tr>`;
      }).join('')}</tbody></table></div>`;
-@@ -1442,8 +2175,8 @@
+@@ -1442,8 +2183,8 @@
      const showStale = newestRun && (!latestCaseAt || String(newestRun.createdAt || '') >= latestCaseAt);
      const failedE2E = showStale && ['failed', 'blocked'].includes(newestRun.status) ? newestRun : null;
      const pausedE2E = showStale && newestRun.status === 'skipped' ? newestRun : null;
@@ -3461,7 +3559,7 @@ index 87eda8570..0666a9681 100644
    }
  
    function performanceSectionInner() {
-@@ -1451,7 +2184,7 @@
+@@ -1451,7 +2192,7 @@
      const cases = history?.cases && typeof history.cases === 'object' ? Object.values(history.cases) : [];
      if (!cases.length) return '';
      cases.sort((a, b) => String(b.latest?.finished_at || '').localeCompare(String(a.latest?.finished_at || '')) || String(a.id).localeCompare(String(b.id)));
@@ -3470,7 +3568,7 @@ index 87eda8570..0666a9681 100644
      // per-case read below then uses that run's point instead of `latest`.
      const viewRunId = String(STATE.perfRunId || '');
      const runPoint = (item, runId) => (Array.isArray(item.points) ? item.points : []).find((p) => dmSameRun(p.run_id, runId));
-@@ -1476,8 +2209,8 @@
+@@ -1476,8 +2217,8 @@
        STATE.perfCase = scopedIds.has('DM-WF-BACK-01') ? 'DM-WF-BACK-01' : scoped[0]?.id;
      }
      if (!scoped.length) {
@@ -3481,7 +3579,7 @@ index 87eda8570..0666a9681 100644
      }
      const selected = history.cases[STATE.perfCase] || scoped[0];
      const latest = basis(selected) || {};
-@@ -1501,40 +2234,40 @@
+@@ -1501,40 +2242,40 @@
      const caseButtons = scoped.map((c) => {
        const active = c.id === selected.id;
        const at = basis(c);
@@ -3542,7 +3640,7 @@ index 87eda8570..0666a9681 100644
    const DIGITALMATE_VERSION_PLAN = [
      ['2026-11-03', 'v0.1.7'], ['2026-11-05', 'v0.1.8'], ['2026-11-07', 'v0.1.9'],
      ['2026-11-10', 'v0.1.10'], ['2026-11-12', 'v0.1.11'], ['2026-11-14', 'v0.1.12'],
-@@ -1546,7 +2279,7 @@
+@@ -1546,7 +2287,7 @@
      ['2026-12-22', 'v0.1.28'], ['2026-12-24', 'v0.1.29'], ['2026-12-26', 'v0.1.30'],
      ['2026-12-29', 'v0.1.31'], ['2026-12-31', 'v0.1.32'],
    ];
@@ -3551,7 +3649,7 @@ index 87eda8570..0666a9681 100644
    function dmVersionOf(iso) {
      if (!iso || String(STATE.snap?.repo || '').toLowerCase() !== 'openjiuwen-ai/digitalmate') return null;
      const day = scoreDay(iso);
-@@ -1568,9 +2301,9 @@
+@@ -1568,9 +2309,9 @@
    // published as digitalmate/st-history@1 by the collect-digitalmate-st workflow.
    function renderSt() {
      const d = STATE.st;
@@ -3563,7 +3661,7 @@ index 87eda8570..0666a9681 100644
      const newest = runs[0];
      const hasData = (r) => Boolean((r.st.cases || []).length || (r.st.liveWire || []).length || (r.st.component || []).length);
      const latest = runs.find(hasData) || newest;
-@@ -1602,8 +2335,8 @@
+@@ -1602,8 +2343,8 @@
      };
      const fmtMs = (ms) => (ms == null ? '—' : ms >= 60000 ? `${(ms / 60000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`);
      const stBadge = (s) => {
@@ -3574,7 +3672,7 @@ index 87eda8570..0666a9681 100644
        return badge(label, tone);
      };
      const countedRuns = runs.filter((r) => !['skipped', 'cancelled'].includes(r.conclusion));
-@@ -1628,13 +2361,13 @@
+@@ -1628,13 +2369,13 @@
      const latestSummary = runSummary(latest);
      let html = '';
      if (!hasData(newest)) {
@@ -3593,7 +3691,7 @@ index 87eda8570..0666a9681 100644
      ]);
  
      const byDay = new Map();
-@@ -1647,16 +2380,16 @@
+@@ -1647,16 +2388,16 @@
      // Runs are newest-first. Prefer the latest data-bearing run each day, but
      // keep a paused/cancelled day visible when none of its runs produced cases.
      const mruns = [...byDay.entries()].map(([day, dayRuns]) => ({ ...(dayRuns.find(hasData) || dayRuns[0]), day, dayRuns: dayRuns.length })).slice(0, 12);
@@ -3619,7 +3717,7 @@ index 87eda8570..0666a9681 100644
      // The collector publishes the full registered scenario set (catalog): direct
      // scenes run every nightly, the live-wire and boundary-injection scenes are
      // explicit-only and stay grey here so coverage gaps are visible.
-@@ -1668,12 +2401,12 @@
+@@ -1668,12 +2409,12 @@
      const verdict = (status) => (status === 'passed' ? badge('✓', 'good') : status === 'failed' ? badge('✕', 'bad') : status === 'blocked' ? badge('!', 'warn') : status === 'skipped' ? badge('−', '') : status === 'cancelled' ? badge('■', '') : badge('?', 'warn'));
      const cell = (r, name) => {
        const result = caseResult(r, name);
@@ -3635,7 +3733,7 @@ index 87eda8570..0666a9681 100644
      const matrixRowsFor = (rows) => rows.map((c) => ({
        html: `${esc(c.title || c.name)}${c.coverageId ? ` <span class="muted">${esc(c.coverageId)}</span>` : ''}${c.nightly === false ? ' ' + requirement(c) : ''}`,
        cells: mruns.map((r) => cell(r, c.name)),
-@@ -1682,20 +2415,20 @@
+@@ -1682,20 +2423,20 @@
      const componentOrder = catalog ? catalog.filter((c) => c.group === 'component') : [];
      const nightlyCount = businessOrder.filter((c) => c.nightly !== false).length;
      const explicitCount = businessOrder.length - nightlyCount;
@@ -3664,7 +3762,7 @@ index 87eda8570..0666a9681 100644
      ], cases)}</div>`;
  
      const component = latest.st.component || [];
-@@ -1706,38 +2439,38 @@
+@@ -1706,38 +2447,38 @@
        ]);
        const caseRows = rows.filter((r) => r.kind === 'case');
        const fixtureRows = rows.filter((r) => r.kind === 'fixture');
@@ -3721,7 +3819,7 @@ index 87eda8570..0666a9681 100644
        { key: 'sha', label: 'commit', render: (r) => `<code>${esc(r.headSha || '—')}</code>` },
      ], runs, { defaultSort: null })}</div>`;
      return html;
-@@ -1745,23 +2478,23 @@
+@@ -1745,23 +2486,23 @@
  
    // --- UI E2E Full (35-scenario nightly cluster) ---
    const UI_E2E_DIM_LABEL = {
@@ -3759,7 +3857,7 @@ index 87eda8570..0666a9681 100644
    const uiE2eDimName = (dim) => UI_E2E_DIM_LABEL[dim] || dim;
    const uiE2eIsDataRun = (r) => Boolean(r && ((r.counts?.executed || 0) > 0 || (Array.isArray(r.cases) && r.cases.length > 0)));
    const uiE2eReportHref = (run, item) => {
-@@ -1773,7 +2506,7 @@
+@@ -1773,7 +2514,7 @@
      if (curr == null || prev == null || !Number.isFinite(Number(curr)) || !Number.isFinite(Number(prev))) return '';
      const diff = Number(curr) - Number(prev);
      const eps = digits >= 2 ? 0.005 : 0.05;
@@ -3768,7 +3866,7 @@ index 87eda8570..0666a9681 100644
      const up = diff > 0;
      const good = invert ? !up : up;
      const sign = up ? '+' : '';
-@@ -1832,7 +2565,7 @@
+@@ -1832,7 +2573,7 @@
          else if (c.outcome === 'blocked') item.blocked += 1;
          else item.fail += 1;
          if (!item.lastReason && c.outcome !== 'pass') {
@@ -3777,7 +3875,7 @@ index 87eda8570..0666a9681 100644
          }
          hotspots.set(c.id, item);
        }
-@@ -1844,7 +2577,7 @@
+@@ -1844,7 +2585,7 @@
      return { regressed, recovered, persistent, streaks, rankedHotspots, regressedIds: new Set(regressed.map((x) => x.curr.id)), recoveredIds: new Set(recovered.map((x) => x.curr.id)) };
    }
    function uiE2ePassTrendChart(dailyAsc) {
@@ -3786,7 +3884,7 @@ index 87eda8570..0666a9681 100644
      const W = 640, H = 236, L = 44, R = 16, T = 18, B = 34;
      const plotW = W - L - R, plotH = H - T - B;
      const count = dailyAsc.length;
-@@ -1885,14 +2618,14 @@
+@@ -1885,14 +2626,14 @@
        const cx = xAt(i);
        const rate = r.counts?.passRate;
        const deployLabel = (r.deployBuilds || []).join(', ');
@@ -3807,7 +3905,7 @@ index 87eda8570..0666a9681 100644
        ].filter(Boolean).join('\n');
        if (rate != null) {
          const cy = yPct(rate);
-@@ -1917,14 +2650,14 @@
+@@ -1917,14 +2658,14 @@
        if (i !== 0 && i !== count - 1 && i % labelStep !== 0) return '';
        return `<text class="ue2e-axis-txt" x="${xAt(i).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(r.day.slice(5).replace('-', '/'))}</text>`;
      }).join('');
@@ -3826,7 +3924,7 @@ index 87eda8570..0666a9681 100644
      const W = 640, H = 236, L = 42, R = 44, T = 18, B = 34;
      const plotW = W - L - R, plotH = H - T - B;
      const count = dailyAsc.length;
-@@ -1951,11 +2684,11 @@
+@@ -1951,11 +2692,11 @@
        const aiDrop = ai != null && prevAi != null && (prevAi - ai) >= 0.5;
        const deployLabel = (r.deployBuilds || []).join(', ');
        const tipText = [
@@ -3843,7 +3941,7 @@ index 87eda8570..0666a9681 100644
        ].filter(Boolean).join('\n');
  
        if (cp != null) {
-@@ -1990,8 +2723,8 @@
+@@ -1990,8 +2731,8 @@
        return `<text class="ue2e-axis-txt" x="${xAt(i).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(r.day.slice(5).replace('-', '/'))}</text>`;
      }).join('');
  
@@ -3854,7 +3952,7 @@ index 87eda8570..0666a9681 100644
    }
    function uiE2eDimensionsStrip(currentRun, prevRun) {
      const dims = currentRun?.ai?.dimensions || {};
-@@ -2015,20 +2748,20 @@
+@@ -2015,20 +2756,20 @@
      const activeCat = STATE.uiE2eView.category;
  
      const catBar = catSummary.length
@@ -3882,7 +3980,7 @@ index 87eda8570..0666a9681 100644
          </div>`
        : '';
  
-@@ -2042,23 +2775,23 @@
+@@ -2042,23 +2783,23 @@
            ? `<div class="ue2e-issue-cps">${c.failedCheckpoints.map((cp) => `<span class="ue2e-cp-chip">${esc(cp)}</span>`).join('')}</div>`
            : '';
          const detail = isBlocked
@@ -3912,7 +4010,7 @@ index 87eda8570..0666a9681 100644
              </div>
            </div>
            ${cps}
-@@ -2069,34 +2802,34 @@
+@@ -2069,34 +2810,34 @@
  
      let body = catBar + changeStrip;
      if ((currentRun?.issues || []).length) {
@@ -3961,7 +4059,7 @@ index 87eda8570..0666a9681 100644
    }
    function uiE2eScenarioMatrix(catalog, currentRun, dailyDesc, diff) {
      const view = STATE.uiE2eView;
-@@ -2130,27 +2863,27 @@
+@@ -2130,27 +2871,27 @@
      filtered.sort((a, b) => outcomeRank(a.id) - outcomeRank(b.id) || a.id.localeCompare(b.id));
  
      const toolbar = `<div class="ue2e-matrix-bar">
@@ -3999,7 +4097,7 @@ index 87eda8570..0666a9681 100644
      }).join('');
  
      const rows = filtered.map((item) => {
-@@ -2169,13 +2902,13 @@
+@@ -2169,13 +2910,13 @@
          const href = uiE2eReportHref(r, c);
          const detail = [
            `${r.day} · ${item.name} (${item.id})`,
@@ -4020,7 +4118,7 @@ index 87eda8570..0666a9681 100644
          ].filter(Boolean).join('\n');
          const inner = `<span class="ue2e-mark ${tone}">${mark}</span>${sub ? `<small>${esc(sub)}</small>` : ''}`;
          return `<td class="ue2e-cell ${c.outcome}">${href
-@@ -2183,36 +2916,36 @@
+@@ -2183,36 +2924,36 @@
            : `<span class="ue2e-cell-link" tabindex="0"${tip(detail)}>${inner}</span>`}</td>`;
        }).join('');
        const rateBadge = winRun ? `<span class="muted">${Math.round((winPass / winRun) * 100)}% (${winPass}/${winRun})</span>` : '';
@@ -4073,7 +4171,7 @@ index 87eda8570..0666a9681 100644
      ], entries, { defaultSort: null })}</details>`;
    }
    function uiE2eFullSection() {
-@@ -2221,13 +2954,13 @@
+@@ -2221,13 +2962,13 @@
      if (!doc && !isDigitalMate) return '';
      if (!doc || !Array.isArray(doc.runs) || !doc.runs.length) {
        return `<div id="ui-e2e-full" data-ui-e2e-full class="ue2e-section">
@@ -4092,7 +4190,7 @@ index 87eda8570..0666a9681 100644
            </div>
          </div>
        </div>`;
-@@ -2279,18 +3012,18 @@
+@@ -2279,18 +3020,18 @@
      const deployText = (currentRun?.deployBuilds || []).join(', ') || '—';
  
      const statusHero = c.executed === 0
@@ -4118,7 +4216,7 @@ index 87eda8570..0666a9681 100644
            ${branches.map((b) => {
              const on = selectedBranches.has(b);
              return `<button type="button" class="ue2e-branch-chip${on ? ' on' : ''}" data-ue2e-branch-toggle="${esc(b)}" aria-pressed="${on}"><span class="ue2e-chk" aria-hidden="true">${on ? '✓' : ''}</span><code>${esc(b)}</code><span class="muted">(${n(branchCounts.get(b) || 0)})</span></button>`;
-@@ -2302,71 +3035,71 @@
+@@ -2302,71 +3043,71 @@
        <div class="ue2e-controls-left">
          <div class="ue2e-meta-line">
            ${statusHero}
@@ -4212,7 +4310,7 @@ index 87eda8570..0666a9681 100644
        ${newestBanner}
        <div class="card ue2e-hero-card">${controls}</div>
        ${kpiHtml}
-@@ -2392,22 +3125,96 @@
+@@ -2392,22 +3133,107 @@
    }
    // --- End UI E2E Full ---
  
@@ -4282,6 +4380,16 @@ index 87eda8570..0666a9681 100644
 +    { sub: 'HX and HB cases · UTC · last reported result per day. ✓ passed, ✗ failed, Retry passed on retry. Skips and missing reports (—) are excluded.' });
 +  }
 +
++  function testTaxonomyCard(tax) {
++    if (!tax || !tax.total) return '';
++    const types = ['UT', 'ST', 'E2E-server', 'E2E-client', 'DFX']
++      .map((k) => `${badge(k)} <b>${n(tax.by_type?.[k] ?? 0)}</b>`).join(' · ');
++    const tiers = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5']
++      .map((k) => `<code>${k}</code> <b>${n(tax.by_tier?.[k] ?? 0)}</b>`).join(' · ');
++    const meta = `${n(tax.total)} cataloged files${tax.mixed ? ` · ${n(tax.mixed)} mixed UT/ST` : ''}${tax.unwired ? ` · ${n(tax.unwired)} manual-only live probes` : ''}`;
++    return card('Test taxonomy (UT / ST / E2E / DFX · L0–L5)', `<div style="line-height:1.9"><div><span class="muted">By type:</span> ${types}</div><div><span class="muted">By CI tier:</span> ${tiers}</div></div>`, { sub: `Source: tests/support/test-catalog.json · ${meta}` });
++  }
++
    function renderTests(sec, line) {
      const d = sec?.data;
      const isDigitalMate = String(STATE.snap?.repo || '').toLowerCase() === 'openjiuwen-ai/digitalmate';
@@ -4308,6 +4416,7 @@ index 87eda8570..0666a9681 100644
 +    if (String(STATE.snap?.repo).toLowerCase() === 'thinkflowlab/hyperbot') {
 +      const missing = (d.executed || []).filter(r => ['gaia-100-browser-results', 'bot-basics-live-results'].includes(r.artifact) && !r.totals);
 +      for (const r of missing) html += `<div class="banner warn">Missing report for ${link(r.url, esc(r.artifact))} · run ${esc(r.run_id)}. Excluded from pass rates.</div>`;
++      html += testTaxonomyCard(d.taxonomy);
 +      html += testHistoryTable(d.test_history, 'e2e');
 +      html += nightlyScenarios(STATE.snap);
 +      return html;
@@ -4316,7 +4425,7 @@ index 87eda8570..0666a9681 100644
      const tree = d.tree;
      html += `<div id="legacy-nightly-perf">${nightlyCollectionEntry()}${performanceSection()}</div>`;
      if (STATE.e2e || !isDigitalMate) html += e2eRecordsSection();
-@@ -2420,25 +3227,15 @@
+@@ -2420,25 +3246,15 @@
        const layerSegs = Object.entries(tree.by_layer).map(([k, v]) => ({ name: LAYER_NAME[k] || k, value: v, color: LAYER_COLOR[k] || 'var(--muted)' }));
        const pkgs = tree.by_package.slice(0, 20).map((p) => ({ label: p.package, value: p.files, segments: Object.entries(p.layers).map(([k, v]) => ({ name: LAYER_NAME[k] || k, value: v, color: LAYER_COLOR[k] })) }));
        assetsHtml += `<div class="grid wide" style="margin-top:12px">
@@ -4346,7 +4455,7 @@ index 87eda8570..0666a9681 100644
      } else {
        html += assetsHtml;
      }
-@@ -2468,14 +3265,14 @@
+@@ -2468,14 +3284,14 @@
        });
        node.files.push({ name: parts[parts.length - 1], path: entry.path, totals: entry.totals, files: groups ? files : null });
      }
@@ -4364,7 +4473,7 @@ index 87eda8570..0666a9681 100644
      const row = (label, totals, files, path) => `<span class="cov-name"${tip(describe(path, totals))}>${label}</span>${cells(totals, files)}`;
      // Lowest line coverage first when asked; paths without lines go last, then by name.
      const lineRate = (item) => percent(item.totals?.lines) ?? Infinity;
-@@ -2484,22 +3281,44 @@
+@@ -2484,22 +3300,44 @@
        const key = `${language}:${dir.path}`, open = query || STATE.covOpen.has(key);
        return `<details class="cov-dir" data-cov-path="${esc(key)}"${open ? ' open' : ''} style="--depth:${depth}"><summary class="cov-row">${row(`<span class="cov-toggle" aria-hidden="true"></span>${esc(dir.name)}/`, dir.totals, dir.count, dir.path)}</summary>${branch(dir, depth + 1)}</details>`;
      }).join('') + node.files.slice().sort(order).map((file) => `<div class="cov-row cov-file${groups ? ' cov-group' : ''}" style="--depth:${depth}">${row(groups ? `${esc(file.name)}/` : esc(file.name), file.totals, file.files, file.path)}</div>`).join('');
@@ -4415,7 +4524,7 @@ index 87eda8570..0666a9681 100644
          + `<div class="card" style="margin-top:12px">${steps}</div>`;
      }
      const languages = cov.languages || {};
-@@ -2510,58 +3329,58 @@
+@@ -2510,58 +3348,58 @@
          .map((row) => [Number(row.number), row.base]),
      );
      if (!Object.keys(languages).length) {
@@ -4499,7 +4608,7 @@ index 87eda8570..0666a9681 100644
          ]))}
        </div>`;
        // Without per-file totals the tree stops at the summary's groups (directories).
-@@ -2569,27 +3388,27 @@
+@@ -2569,27 +3407,27 @@
        const byFile = sources.length > 0, entries = byFile ? sources : groups;
        // One source for the whole tree: the newest result any path took its numbers from.
        const latest = (current.groups || []).reduce((a, g) => ((g.updated_at || '') > (a?.updated_at || '') ? g : a), null);
@@ -4540,7 +4649,7 @@ index 87eda8570..0666a9681 100644
        return body;
      };
      html += renderLanguage('node', 'Node.js');
-@@ -2614,33 +3433,36 @@
+@@ -2614,33 +3452,36 @@
      for (const [name, src] of Object.entries(DIGITALMATE_TABS)) {
        const tab = document.querySelector(`[data-tab="${name}"]`);
        if (!tab) continue;
@@ -4589,7 +4698,7 @@ index 87eda8570..0666a9681 100644
      banner.className='banner '+(message?'warn':'hidden');banner.textContent=message;
      document.querySelectorAll('#tabs a').forEach(a=>{
        const active=a.dataset.tab===STATE.tab;a.classList.toggle('active',active);
-@@ -2652,12 +3474,12 @@
+@@ -2652,12 +3493,12 @@
      const snap = STATE.snap;
      const render = (id, fn) => { const el = $(`#tab-${id}`); if (el) el.innerHTML = fn(); };
      if (!snap) {
@@ -4604,7 +4713,7 @@ index 87eda8570..0666a9681 100644
      const keep = lanePositions();
      safe('overview', () => renderOverview(snap));
      safe('issues', () => renderIssues(snap.sections.issues));
-@@ -2665,8 +3487,11 @@
+@@ -2665,8 +3506,11 @@
      const line = currentLine(snap);
      safe('ci', () => lineBar(snap) + renderCI(lineSection(snap, 'ci'), line));
      safe('tests', () => lineBar(snap) + renderTests(lineSection(snap, 'tests'), line));
@@ -4613,11 +4722,11 @@ index 87eda8570..0666a9681 100644
 -    safe('st', () => renderSt());
 +    safe('st', () => String(snap.repo || '').toLowerCase() === 'openjiuwen-ai/digitalmate'
 +      ? renderSt()
-+      : lineBar(snap) + testHistoryTable(lineSection(snap, 'tests')?.data?.test_history, 'st'));
++      : lineBar(snap) + testTaxonomyCard(lineSection(snap, 'tests')?.data?.taxonomy) + testHistoryTable(lineSection(snap, 'tests')?.data?.test_history, 'st'));
      pinLanes(keep);
      try { if (window.GSBBoard) window.GSBBoard.onSnapshot(snap); } catch (err) { console.error(err); }
      mountBoard();
-@@ -2692,7 +3517,7 @@
+@@ -2692,7 +3536,7 @@
    // ------------------------------------------------------------ data flow
    // Every request has a hard timeout and every code path ends in schedulePoll(), so a hung
    // request, a proxy that drops a response, or a render exception can never freeze the page
@@ -4626,7 +4735,7 @@ index 87eda8570..0666a9681 100644
    const FETCH_TIMEOUT_MS = 20000;
    async function fetchJson(url, opts = {}) {
      const ctrl = new AbortController();
-@@ -2760,7 +3585,7 @@
+@@ -2760,7 +3604,7 @@
        // hourly snapshot updates.
        const bucket = Math.floor(Date.now()/6e5);
        const doc = await fetchSnapshotJson('./data/snapshot.json?m='+bucket);
@@ -4635,7 +4744,7 @@ index 87eda8570..0666a9681 100644
        STATE.snap=doc;STATE.status={refreshing:false};
        if ((returnFocus.pending || returnFocus.e2ePending) && (doc.lines || []).some((line) => line.key === returnFocus.line)) STATE.line = returnFocus.line;
        window.GSBLocalBoard?.setSnapshot(doc);
-@@ -2779,8 +3604,8 @@
+@@ -2779,8 +3623,8 @@
        STATE.e2eErrors.clear();
      } catch (err) {
        STATE.clientError = err.name === 'AbortError'
@@ -4646,7 +4755,7 @@ index 87eda8570..0666a9681 100644
        STATE.status = { ...(STATE.status || {}), refreshing: false };
      }
      try {
-@@ -2807,7 +3632,7 @@
+@@ -2807,7 +3651,7 @@
      const banner = $('#global-banner');
      const where = err && err.stack ? esc(err.stack.split('\n').slice(0, 3).join(' | ')) : esc(String(err));
      banner.className = 'banner error';
@@ -4655,7 +4764,7 @@ index 87eda8570..0666a9681 100644
      console.error(err);
    }
    // ------------------------------------------------------------ events
-@@ -2900,17 +3725,17 @@
+@@ -2900,17 +3744,17 @@
        const runId = manualRunId || input?.value;
        const status = $('[data-nightly-collect-status]');
        if (!runId) {
@@ -4677,7 +4786,7 @@ index 87eda8570..0666a9681 100644
        });
        return;
      }
-@@ -2939,7 +3764,26 @@
+@@ -2939,7 +3783,26 @@
        renderTabs();
        return;
      }
@@ -4705,7 +4814,7 @@ index 87eda8570..0666a9681 100644
      if (th) {
        const id = th.dataset.table, key = th.dataset.key;
        const cur = STATE.sort[id];
-@@ -2990,7 +3834,13 @@
+@@ -2990,7 +3853,13 @@
      const act = ev.target.closest('[data-action="refresh"]');
      if (act) { ev.preventDefault(); refresh(); }
    });
