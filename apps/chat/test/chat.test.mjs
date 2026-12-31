@@ -2211,11 +2211,24 @@ for (const late of [false,true]) test(
   } finally { release.resolve(); submit.resolve(); }
   assert.equal((await client.waitForRun(original.id,undefined,t.signal)).output,result);
   async function checkOrder() {
-    await final.waitFor();
-    await ack.waitFor();
-    assert.equal(await final.count(),1);
-    assert.equal(await ack.count(),1);
-    assert.ok((await final.boundingBox()).y < (await ack.boundingBox()).y);
+    // SSE can replace the timeline between two Playwright calls. Inspect
+    // both turns in the same frame and assert their order outside the wait.
+    const snapshot = await page.waitForFunction(({ original, update, result, receipt }) => {
+      const replies = [...document.querySelectorAll(".answer .message-text")];
+      function measure(id, text) {
+        const matches = replies.filter(el => el.textContent.trim() === text);
+        const el = matches.find(el => el.closest("[data-run-anchor]")?.dataset.runAnchor === id);
+        const box = el?.getBoundingClientRect();
+        if (box?.width && box.height) return { count: matches.length, top: box.top, bottom: box.bottom };
+      }
+      const answer = measure(original, result);
+      const ack = measure(update, receipt);
+      if (answer && ack) return { answer, ack };
+    }, { original:original.id, update:update.id, result, receipt });
+    const positions = await snapshot.jsonValue();
+    assert.equal(positions.answer.count,1);
+    assert.equal(positions.ack.count,1);
+    assert.ok(positions.answer.bottom <= positions.ack.top, JSON.stringify(positions));
     assert.equal(await page.getByText("Stale result",{exact:true}).count(),0);
     assert.equal(await page.getByText("Keep two free.",{exact:true}).count(),0);
     if (late) assert.equal(await page.getByText("Change submitted.",{exact:true}).count(),0);
