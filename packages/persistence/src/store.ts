@@ -5154,6 +5154,7 @@ export class Store implements MemoryStore {
     lastVisibleAt: string | null;
     activeTool: string | null;
     activeChildren: number;
+    returnedSteps: number;
     existingCount: number;
     lastMilestone: string | null;
   }[] {
@@ -5165,6 +5166,7 @@ export class Store implements MemoryStore {
       lastVisibleAt: string | null;
       activeTool: string | null;
       activeChildren: number;
+      returnedSteps: number;
     }>(`
       SELECT
         runs.id AS id,
@@ -5173,6 +5175,8 @@ export class Store implements MemoryStore {
         (SELECT MIN(e.at) FROM events e WHERE e.run_id = runs.id AND e.kind = 'run.state_changed' AND e.state = 'running') AS startedAt,
         (SELECT MAX(e.at) FROM events e WHERE e.run_id = runs.id AND (e.kind = 'run.progress_updated' OR (e.kind = 'run.output_changed' AND json_extract(e.payload, '$.delta') IS NOT NULL))) AS lastVisibleAt,
         (SELECT tc.name FROM tool_calls tc WHERE tc.run_id = runs.id AND tc.status IN ('executing', 'ready', 'pending') ORDER BY tc.rowid DESC LIMIT 1) AS activeTool,
+        (SELECT COUNT(*) FROM tool_calls tc WHERE tc.run_id = runs.id AND tc.attempt = runs.execution_attempt
+          AND tc.status = 'complete' AND tc.name != 'report_progress') AS returnedSteps,
         (SELECT COUNT(*) FROM subagent_tasks st JOIN runs cr ON cr.id = st.child_id
           WHERE st.root_id = runs.id AND cr.state IN ('queued', 'running')) AS activeChildren
       FROM runs

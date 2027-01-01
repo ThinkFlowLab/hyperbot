@@ -164,7 +164,7 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false,
           ...tool.parameters.properties,
           ...(zip && {
             workspace_zip: reusable ? { ...zipParameter,
-              description: "Start in a ZIP by its 1-based artifact_ids index, with Git initialized. Use workspace=task to keep changes between calls.",
+              description: "Start in a ZIP by its 1-based artifact_ids index, with Git initialized. On first task use, index 1 can select a sole attached ZIP. Use workspace=task to keep changes between calls.",
             } : zipParameter,
             intermediate_filename: { ...intermediateFile, description: "Save a file to $HB_OUTPUT_DIR/<this name> for reuse by ID or approval via save_text_artifact." },
           }),
@@ -236,7 +236,13 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false,
           const attempt = workspace === "task" ? state.getRun(runId)?.attempt : undefined;
           if (workspace === "task" && attempt === undefined) return sandboxFailure("invalid_workspace");
           const selection = attempt === undefined ? undefined : runner.workspaceSelection?.(runId, attempt, name === shell.name ? "bash" : "python");
-          const ids = parameters.artifact_ids === undefined ? selection?.artifactIds ?? [] : parameters.artifact_ids;
+          const attachments = state.authorizedInputArtifacts(runId);
+          // Only an explicit ZIP request on a new task workspace can select
+          // the sole attachment. Never infer from drafts or prior turns.
+          const soleZip = name === shell.name && workspace === "task" && !selection
+            && parameters.workspace_zip === 1 && attachments.length === 1 && /\.zip$/i.test(attachments[0]!.name);
+          const ids = parameters.artifact_ids === undefined
+            ? selection?.artifactIds ?? (soleZip ? [attachments[0]!.id] : []) : parameters.artifact_ids;
           if (!Array.isArray(ids) || ids.length > 8 || new Set(ids).size !== ids.length
             || ids.some(id => typeof id !== "string")) {
             return sandboxFailure("invalid_artifact_ids");
@@ -249,7 +255,7 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false,
             || typeof workspaceZip !== "number" || !Number.isInteger(workspaceZip) || workspaceZip < 1 || workspaceZip > ids.length)) {
             return sandboxFailure("invalid_workspace");
           }
-          const authorized = [...state.authorizedInputArtifacts(runId), ...state.tools.artifacts(runId, true, true)];
+          const authorized = [...attachments, ...state.tools.artifacts(runId, true, true)];
           const staged: SandboxRequest["inputs"] = [];
           let bytes = 0;
           for (const id of ids) {

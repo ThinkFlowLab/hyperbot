@@ -152,6 +152,14 @@ test("periodic check-ins fire during running and waiting_child, and stop on canc
 
   await waitFor(() => store.getRun(run.id)?.state === "running");
   assert.equal(store.getRun(run.id)?.progressUpdates, undefined);
+  const step = store.db.prepare(
+    "INSERT INTO tool_calls (id, run_id, continuation, interrupt_id, model_call_id, name, version, parameters, status, attempt, effect) VALUES (?, ?, 'c', ?, ?, ?, '1', '{}', ?, ?, 'read')");
+  const attempt = store.getRun(run.id).attempt ?? 0;
+  for (const [id, name, status, offset] of [["a", "lookup", "complete", 0], ["b", "lookup", "failed", 0],
+    ["c", "report_progress", "complete", 0], ["d", "lookup", "complete", 1]]) {
+    step.run(id, run.id, id, id, name, status, attempt + offset);
+  }
+  assert.equal(store.activeProgressCandidates().find(r => r.id === run.id).returnedSteps, 1);
 
   const milestone = store.recordRunProgress(run.id, { kind: "result", text: "Phase 1 complete", nowMs: now });
   assert.equal(milestone.recorded, true);

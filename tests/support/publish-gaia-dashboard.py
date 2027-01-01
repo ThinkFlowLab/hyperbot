@@ -38,7 +38,7 @@ def publish(summary, output, env):
     if env.get("CREDENTIALS_OUTCOME") == "failure":
         status, reason = "error", "Missing authorized GAIA evaluation credentials"
     elif env.get("SEARCH_OUTCOME") == "failure":
-        status, reason = "error", "Web search preflight failed"
+        status, reason = "error", "Web search or page extraction preflight failed"
     elif env.get("PREPARE_OUTCOME") == "failure":
         status, reason = "error", "The pinned GAIA dataset or scorer could not be prepared"
     elif env.get("BROWSER_OUTCOME") == "failure":

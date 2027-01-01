@@ -194,9 +194,10 @@ export function isCheckinDue(input: {
   lastVisibleUpdateAtMs: number | null;
   nowMs: number;
   existingCount: number;
+  userPrompt?: string;
   policy?: ProgressPolicy;
 }): boolean {
-  if (!checkinStates.has(input.state)) return false;
+  if (!checkinStates.has(input.state) || prefersFinalOnly(input.userPrompt ?? "")) return false;
   const maxUpdates = input.policy?.maxUpdates ?? defaultMaxProgressUpdates;
   if (maxUpdates <= 0) return false;
   const intervalMs = input.policy?.checkinIntervalMs ?? defaultProgressCheckinMs;
@@ -210,11 +211,20 @@ export function formatCheckinText(input: {
   state: RunState;
   activeTool?: string | null;
   activeChildren?: number;
+  returnedSteps?: number;
   lastMilestone?: string | null;
   userPrompt?: string | null;
 }): string {
   const locale = detectProgressLocale(input.userPrompt ?? input.lastMilestone);
   const milestone = input.lastMilestone ? redactProgressText(input.lastMilestone).slice(0, 120) : "";
+  // While the model is silent, report only observable activity. A tool
+  // returning data does not establish that its requested change succeeded.
+  if (!milestone && !input.activeTool && input.state === "running" && input.returnedSteps) {
+    const count = input.returnedSteps;
+    return locale === "zh"
+      ? `已收到 ${count} 个步骤的返回结果，任务仍在进行中。`
+      : `${count} ${count === 1 ? "step has" : "steps have"} returned results. I'm still working on the task.`;
+  }
   if (locale === "zh") {
     const stage = input.state === "waiting_child"
       ? "正在汇总子任务结果"

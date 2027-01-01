@@ -260,6 +260,7 @@ export class Queue {
         lastVisibleUpdateAtMs,
         nowMs,
         existingCount: candidate.existingCount,
+        userPrompt: candidate.input,
         policy: this.progressPolicy,
       })) continue;
       const text = formatCheckinText({
@@ -267,6 +268,7 @@ export class Queue {
         state: candidate.state,
         activeTool: candidate.activeTool,
         activeChildren: candidate.activeChildren,
+        returnedSteps: candidate.returnedSteps,
         lastMilestone: candidate.lastMilestone,
         userPrompt: candidate.input,
       });

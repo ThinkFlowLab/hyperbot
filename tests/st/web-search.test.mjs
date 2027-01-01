@@ -906,6 +906,26 @@ test("web benchmark preflight requires actual sources and redacts diagnostics", 
     error => error.message.includes("withheld") && !error.message.includes("private"));
 });
 
+test("web preflight checks extracted text, falls back once and withholds network diagnostics", async () => {
+  const { requirePageRead } = await import("../support/search-preflight.mjs");
+  const urls = [];
+  await requirePageRead({ async readWebpage(url, signal) {
+    assert.ok(signal instanceof AbortSignal);
+    urls.push(url);
+    if (urls.length === 1) return { status: "ok", text: "Proxy login required" };
+    return { status: "ok", text: "Python is a programming language" };
+  } });
+  assert.deepEqual(urls.map(url => new URL(url).hostname), ["docs.python.org", "en.wikipedia.org"]);
+  let calls = 0;
+  await requirePageRead({ async readWebpage() { calls++; return { status: "ok", text: "Python 3 documentation" }; } });
+  assert.equal(calls, 1);
+  await assert.rejects(requirePageRead({ async readWebpage() {
+    if (++calls === 2) throw Error("private diagnostic");
+    return { status: "unavailable", text: "Python programming language" };
+  } }), error => /withheld/.test(error.message) && !error.message.includes("private"));
+  assert.equal(calls, 3);
+});
+
 test("DSH search isolates access failures per run without exposing upstream diagnostics", async t => {
   const { dshDeepSeekSearchPlugin } = await import("../../packages/web-search/dist/index.js");
   let calls = 0;

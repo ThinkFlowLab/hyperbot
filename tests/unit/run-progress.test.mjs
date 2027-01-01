@@ -121,6 +121,13 @@ test("isCheckinDue and localized formatCheckinText cover English and Chinese fri
   const quiet = { state: "running", startedAtMs: t0, lastVisibleUpdateAtMs: null, existingCount: 0 };
   assert.equal(isCheckinDue({ ...quiet, nowMs: t0 + 89_999 }), false);
   assert.equal(isCheckinDue({ ...quiet, nowMs: t0 + 90_000 }), true);
+  for (const userPrompt of ["只输出结果", "No updates"]) {
+    assert.equal(isCheckinDue({ ...quiet, userPrompt, nowMs: t0 + 90_000 }), false);
+  }
+  const ongoing = { elapsedMs: 90_000, state: "running", returnedSteps: 4 };
+  assert.match(formatCheckinText(ongoing), /4 steps have returned results/);
+  assert.match(formatCheckinText({ ...ongoing, userPrompt: "分析" }), /已收到 4 个步骤/);
+  assert.doesNotMatch(formatCheckinText({ ...ongoing, lastMilestone: "Verified" }), /4 steps/);
   assert.doesNotMatch(formatCheckinText({ elapsedMs: 90_000, state: "running", userPrompt: "分析",
     lastMilestone: "准备重新核对", activeTool: "unfamiliar_api" }), /已完成|unfamiliar/);
   assert.doesNotMatch(zhCheckin, /长程|续跑|第.*轮|分钟/);

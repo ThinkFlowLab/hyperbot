@@ -61,7 +61,7 @@ jobs:
       - run: python -m pip install -r packages/agent-core/worker/requirements.txt -r tests/support/gaia-requirements.txt
       - uses: ./.github/actions/chromium
       - run: pnpm build && pnpm build:chat
-      - name: Verify live web search
+      - name: Verify live web search and Worker page extraction
         id: search
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}

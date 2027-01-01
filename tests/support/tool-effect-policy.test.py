@@ -28,7 +28,8 @@ def read_scope(*names):
 class BatchReadTests(unittest.TestCase):
     def test_milestone_reminder_requires_three_distinct_results_and_an_available_tool(self):
         def read(i, tool="lookup"):
-            return read_evidence.read_receipt_message("run", tool, str(i), True, f"page {i}")
+            text = '{"recorded":true}' if tool == "report_progress" else f"page {i}"
+            return read_evidence.read_receipt_message("run", tool, str(i), True, text)
 
         calls = [read(i) for i in range(3)]
         notice = read_evidence.read_progress_notice
@@ -44,17 +45,23 @@ class BatchReadTests(unittest.TestCase):
 
         batch = [read(i) for i in range(4)]
         self.assertIsNotNone(notice(batch, "run", prompt_milestone=True))
+        for ok, text in [(False, "denied"), (True, '{"recorded":false}'), (True, '{}')]:
+            rejected = read_evidence.read_receipt_message("run", "report_progress", "7", ok, text)
+            self.assertIsNone(notice([*batch, rejected], "run", prompt_milestone=True))
+            self.assertIsNotNone(notice([*calls[:2], rejected, calls[-1]], "run", prompt_milestone=True))
         report = read(7, "report_progress")
         for boundaries, interval in (([milestone], 4), ([milestone, report], 8), ([report, milestone], 4)):
             prefix = [*batch, *boundaries, *[read(i) for i in range(10, 10 + interval - 1)]]
             self.assertIsNone(notice(prefix, "run", prompt_milestone=True))
-            self.assertIsNotNone(notice([*prefix, read(17)], "run", prompt_milestone=True))
+            retry = notice([*prefix, read(17)], "run", prompt_milestone=True)
+            self.assertEqual("previous reminder" in retry.content, interval == 4)
             resumed = [*prefix, read_evidence.UserMessage(content="resume"), *batch]
             self.assertIsNotNone(notice(resumed, "run", prompt_milestone=True))
 
     def test_failed_actions_do_not_create_milestones(self):
         actions = [read_evidence.action_message("run", str(i), "Exit 0\nok") for i in range(2)]
-        for content in ('Exit 1\nerror', 'Exit -9', '{"isError":true}', '{"ok":false}', '{"status":"denied"}'):
+        for content in ('Exit 1\nerror', 'Exit -9', '{"isError":true}', '{"ok":false}', '{"status":"denied"}',
+                        '{"status":"completed","exitCode":1}', '{"status":"timed_out","exitCode":null}'):
             action = read_evidence.action_message("run", "failed", content)
             self.assertEqual(action.content, content)
             self.assertIsNone(read_evidence.read_progress_notice([*actions, action], "run", prompt_milestone=True))

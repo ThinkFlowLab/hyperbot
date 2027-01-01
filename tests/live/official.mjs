@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { writeFileSync, renameSync, appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { seed, createGrader } from "../support/long-memory.mjs";
-import { requireLiveSearch } from "../support/search-preflight.mjs";
+import { requireLiveSearch, verifyWorkerPages } from "../support/search-preflight.mjs";
 import { progressTiming } from "../support/official/adapter.mjs";
 import { Store } from "../../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
@@ -153,7 +153,10 @@ async function lane(client, db) {
           entry.searchCalls = Object.values(s).reduce((n, count) => n + count, 0);
           entry.withSources = s.distinct + s.repeated + s.partial;
           entry.failedSearches = s.unavailable + s.missing_credentials;
+          entry.searchBudgetExhausted = s.budget_exhausted;
+          entry.pageFailures = evidence.pageFailures;
           const reads = evidence.webReads.fetch_webpage;
+          entry.pageBudgetExhausted = reads?.retrieval_budget_exhausted ?? 0;
           entry.pagesRead = reads?.ok ?? 0;
           entry.pagesUnavailable = reads?.unavailable ?? 0;
           if (searchUnavailable(evidence)) {
@@ -216,6 +219,7 @@ try {
   const tokens = { worker: randomUUID(), api: randomUUID() };
   const opts = { includeDiagnostics: false, startupTimeoutMs: 120000 };
   const worker = await spawnWorker(t, tokens.worker, { name, key, url: url.href }, {}, undefined, opts);
+  if (web) await verifyWorkerPages(worker, tokens.worker);
   const api = await spawnApi(t, worker, tokens, join(dir, "db"), {
     HYPERBOT_PROFILE: track === "locomo" ? "application" : profile,
     ...(web && { DEEPSEEK_API_KEY: searchKey }),
