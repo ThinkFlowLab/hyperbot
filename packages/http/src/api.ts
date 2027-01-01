@@ -31,6 +31,7 @@ import type { EventTopic } from "@hyperbot/events";
 import { featureUnavailable, registerUnavailable } from "./features.js";
 import { field, issue, requestKey, validExpectedAttempt, value } from "./http.js";
 import { isTerminal, type AutomationDestinations, type BotModel, type HostToolCatalogReference, type RunState } from "@hyperbot/contracts";
+import { readReplyOptions } from "./reply-options.js";
 import { type IdentityProvider, type ModelCatalog, type WebhookIngress } from "@hyperbot/core";
 import { createExecutionSession, type ExecutionSessionOptions } from "@hyperbot/execution";
 
@@ -414,11 +415,11 @@ export function createApi(options: Options) {
   });
 
   function submit(reply: FastifyReply, botId: string, conversationId: string | null, input: unknown, key: unknown, principal: Principal,
-                  dispatch = false, artifactIds: string[] = [], replyToMessageId?: string) {
+                  dispatch = false, artifactIds: string[] = [], replyToMessageId?: string, replyOptions?: import("@hyperbot/contracts").ReplyOptions) {
     if (!requestKey(key) || typeof input !== "string") {
       return issue(reply, 400, "invalid_run_or_idempotency_key");
     }
-    const accepted = store.enqueue(botId, conversationId, input, key, principal, { messageScoped: dispatch, artifactIds, replyToMessageId });
+    const accepted = store.enqueue(botId, conversationId, input, key, principal, { messageScoped: dispatch, artifactIds, replyToMessageId, replyOptions });
     if (typeof accepted === "string") return issue(reply, 404, accepted);
     if (!accepted) return issue(reply, 409, "idempotency_conflict");
     queue.wake();
@@ -475,6 +476,10 @@ export function createApi(options: Options) {
       return issue(reply, 400, "invalid_action_response");
     }
     const control = value(request.body, "control");
+    const replyOptions = readReplyOptions(value(request.body, "replyOptions"));
+    if (replyOptions === null || (replyOptions && (!canonical || steerIfActive || answerId || control !== undefined))) {
+      return issue(reply, 400, "invalid_reply_options");
+    }
     if (control !== undefined) {
       if (!canonical || !requestKey(key) || (control !== "status" && control !== "cancel")
         || value(request.body, "input") !== "" || quote || files.length || steerIfActive) return issue(reply, 400, "invalid_request");
@@ -484,7 +489,7 @@ export function createApi(options: Options) {
       for (const stopped of handled.stopped) queue.cancel(stopped.runId, stopped.pause);
       return reply.code(handled.replayed ? 200 : 201).send(handled.dispatch);
     }
-    if (answerId !== null && (!steerIfActive || answerId) && input && requestKey(key) && !quote && files.length === 0 && (canonical ||
+    if (!replyOptions && answerId !== null && (!steerIfActive || answerId) && input && requestKey(key) && !quote && files.length === 0 && (canonical ||
       ["artifactIds", "mentionedBotIds", "handoffBotId"].every(name => value(request.body, name) === undefined))) {
       const answered = store.answerChatQuestion?.(conversation.botId, conversation.id, input, key, principal, answerId);
       if (answered) {
@@ -498,7 +503,7 @@ export function createApi(options: Options) {
       const steered = steerMessage(store, canSteerConversation, request, reply, conversation.id, key, input);
       if (steered) return steered;
     }
-    return submit(reply, conversation.botId, conversation.id, input, key, principal, canonical, files, quote);
+    return submit(reply, conversation.botId, conversation.id, input, key, principal, canonical, files, quote, replyOptions);
   });
   app.get<{ Params: { id: string } }>("/v1/runs/:id", async (request, reply) => {
     return store.visibleRun(request.params.id, request.principal) ?? issue(reply, 404, "run_not_found");

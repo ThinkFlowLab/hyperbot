@@ -187,6 +187,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         from openjiuwen.core.single_agent.rail.base import MODEL_VISIBLE_OUTPUT_EMITTED_KEY as visible
 
         rail = object.__new__(CacheUsageRail)
+        rail.request = SimpleNamespace(groupTextOnly=False)
+        rail.host = SimpleNamespace(opening=None)
         ctx = SimpleNamespace(extra={})
         for text, count, blocked in [("shown", 1, True), ("", 2, True), ("", 1, False)]:
             await rail.before_model_call(ctx)
@@ -282,7 +284,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_reply_opening_allows_reasoning_but_never_streams_clipped_text(self):
         from types import SimpleNamespace
         from unittest.mock import Mock, AsyncMock
-        from reply_pacing import REPLY_PACING, ReplyPacingRail
+        from reply_pacing import Opening, REPLY_PACING, ReplyPacingRail
 
         request = SimpleNamespace(input="Compare the release records and save a report.",
                                   bot=SimpleNamespace(instructions="Be concise."), triggerSource=None)
@@ -295,6 +297,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         for content, finish in [(line, "stop"), ("I’ll compare", "length"), ("", "stop"),
                                 ("one\ntwo", "stop"), ("x" * 221, "stop")]:
             progress.reset_mock()
+            host.opening = Opening(delay=0)
             rail = ReplyPacingRail(context, {"deep": True})
             with patch("model_budget.MeteredModel") as factory:
                 async def reply(*args, **kwargs):
@@ -310,6 +313,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 factory.return_value.invoke = AsyncMock(side_effect=reply)
                 await rail.before_invoke(None)
                 await rail.before_invoke(None)
+                factory.assert_not_called()
+                host.opening.start()
+                host.opening.start()
+                await host.opening.task
                 factory.return_value.invoke.assert_awaited_once()
                 self.assertEqual(factory.call_args.kwargs["admission_options"], {"auxiliary": "reply_opening"})
             if content == line:
@@ -317,7 +324,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             else:
                 progress.opening.assert_not_called()
 
-    async def test_exact_replies_suppress_opening_calls_even_for_action_requests(self):
+    async def test_only_structural_context_and_explicit_options_control_reply_pacing(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
         from reply_pacing import REPLY_PACING, ReplyPacingRail, needs_deep_reply
@@ -327,6 +334,9 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                      "按顺序接力，每人只发一行。", "接力完成后仅回一行。", "Review the draft. One line only."):
             request = SimpleNamespace(input=text, inputArtifacts=[], quotedMessage=None,
                                       bot=SimpleNamespace(instructions="Help."), triggerSource=None)
+            self.assertFalse(needs_deep_reply(request))
+            request.replyOpening = False
+            request.input = "/final\n" + text + "x" * 280
             self.assertTrue(needs_deep_reply(request))
             context = SimpleNamespace(binding=None, extras={REPLY_PACING: (request, Mock(), Mock(), Mock(), False)})
             with patch("model_budget.MeteredModel") as factory:
@@ -340,7 +350,43 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             await ReplyPacingRail(cont_ctx, {"deep": True}).before_invoke(None)
             factory.assert_not_called()
 
-    async def test_short_request_switches_to_reasoning_only_when_continuing(self):
+    async def test_opening_stops_with_main_stream_or_exception(self):
+        from asyncio import Event
+        from unittest.mock import AsyncMock
+        from reply_pacing import Opening
+        async with Opening() as fast:
+            fast.generate = AsyncMock()
+            fast.start()
+            fast.stop()
+        fast.generate.assert_not_called()
+        started = Event()
+
+        async def stalled():
+            started.set()
+            await Event().wait()
+
+        with self.assertRaises(RuntimeError):
+            async with Opening(delay=0) as slow:
+                slow.generate = stalled
+                slow.start()
+                await started.wait()
+                raise RuntimeError()
+        self.assertTrue(slow.task.cancelled())
+
+    def test_pacing_size_boundary_and_structured_inputs(self):
+        from types import SimpleNamespace
+        from reply_pacing import needs_deep_reply
+
+        for text in ("界" * 280, "x" * 280, "Fix bug.py?\n???\n\n\nhttps://example.org/", "调研后再分析"):
+            request = SimpleNamespace(input=text, inputArtifacts=[], quotedMessage=None)
+            self.assertFalse(needs_deep_reply(request))
+            request.quotedMessage = {"text": "record"}
+            self.assertTrue(needs_deep_reply(request))
+            request.quotedMessage, request.inputArtifacts = None, ["file"]
+            self.assertTrue(needs_deep_reply(request))
+        self.assertTrue(needs_deep_reply(SimpleNamespace(input="界" * 281, inputArtifacts=[], quotedMessage=None)))
+
+    async def test_short_request_uses_low_reasoning_until_continuing(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
         from reply_pacing import REPLY_PACING, ReplyPacingRail
@@ -354,11 +400,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             with patch("reply_pacing.Model") as factory:
                 await rail.before_model_call(ctx)
                 await rail.before_model_call(ctx)
-                if checkpoint:
-                    factory.assert_called_once()
-                    self.assertEqual(factory.call_args.args[1].model_dump()["thinking"], {"type": "enabled"})
-                else:
-                    factory.assert_not_called()
+                factory.assert_called_once()
+                config = factory.call_args.args[1].model_dump()
+                self.assertEqual(config["thinking"], {"type": "enabled"})
+                self.assertEqual(config.get("reasoning_effort"), None if checkpoint else "low")
 
     def test_group_equal_clock_preserves_host_sequence_only_for_the_verified_page(self):
         from types import SimpleNamespace
@@ -1458,6 +1503,16 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(legacy.system_prompt, runtime._legacy_system(request, True))
         self.assertNotEqual(prior.fingerprint(), runtime.native_spec(request, system, grant).fingerprint())
 
+    def test_compact_prompt_reserves_space_for_live_corrections(self):
+        runtime = worker.JiuwenRuntime("deepseek-v4-flash", "http://127.0.0.1:1234/v1", "fixture")
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Copy this", replyPacing="adaptive-v1",
+            nativeWindowTokens=5200, memories=[], history=[], bot=dict(id="id-a", name="bot-a", instructions="Help."),
+            tools=[dict(name=f"lookup_{i}", version="1", effect="read", description="test", discovery="auto",
+                        parameters={"type": "object"}) for i in range(5)])
+        self.assertEqual(runtime.agent_inputs(request), runtime.agent_inputs(request, prior_literal=True))
+        wider = request.model_copy(update={"nativeWindowTokens": 8192})
+        self.assertIn("Exclude execution headers", runtime.agent_inputs(wider)[0])
+
     def test_paused_dialogue_matches_only_the_original_publication(self):
         from types import SimpleNamespace
         from persistent import previous_dialogue_specs
@@ -1470,10 +1525,14 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             tools=[dict(name="publish", version="1", effect="write", description="test", parameters={"type": "object"})])
         # Saved Agent Core fingerprint at 3dea9cdc, including the retired rail and pacing mode.
         saved = "0655ac99fd826760909f210a0c63d112139ea1ff47b85ca81d5b77d196b4b089"
-        prior = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
-        self.assertIn(saved, [spec.fingerprint() for spec in previous_dialogue_specs(prior)])
-        changed = prior.model_copy(update={"tools": []})
-        self.assertNotIn(saved, [spec.fingerprint() for spec in previous_dialogue_specs(changed)])
+        previous = list(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
+        current, query = runtime.agent_inputs(request)
+        self.assertIn("Exclude execution headers", current)
+        self.assertNotIn("Exclude execution headers", previous[0].system_prompt)
+        self.assertIn(request.input, query)
+        self.assertIn(saved, [spec.fingerprint() for prior in previous for spec in previous_dialogue_specs(prior)])
+        self.assertNotIn(saved, [spec.fingerprint() for prior in previous
+                                 for spec in previous_dialogue_specs(prior.model_copy(update={"tools": []}))])
 
     def test_upgrade_requires_the_entire_previous_publication(self):
         from types import SimpleNamespace

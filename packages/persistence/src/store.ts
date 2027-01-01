@@ -3,7 +3,7 @@ import { visibleReferences } from "./visible-references.js";
 import { eraseCheckpoint } from "./host-erasure.js";
 import { checkpointWalTruncate } from "./wal-checkpoint.js";
 import { ApprovalRules } from "./approval-rules.js";
-import { groupAddresses } from "@hyperbot/contracts";
+import { groupAddresses, type ReplyOptions } from "@hyperbot/contracts";
 import type { ExpiredApprovalSummary, SavedLocation, GroupSettings, GroupSettingsEdit } from "@hyperbot/contracts";
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
@@ -28,7 +28,7 @@ import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
 import { explicitBotAddresses, quotedAddress, roomAddresses, roomMember, routingText, unconfirmedHandoff } from "./room-address.js";
-import { containsRoomProtocol, inlineRelay, namedPeers, requestsRelay, requestsTextOnly } from "./room-turn.js";
+import { containsRoomProtocol, inlineRelay, namedPeers } from "./room-turn.js";
 import { conversationMessage, GroupStore } from "./groups.js";
 import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
 import { NativeGroupPublisher, ResultDeliveries } from "./result-deliveries.js";
@@ -1054,8 +1054,8 @@ export class Store implements MemoryStore {
   }
 
   enqueue(botId: string, conversationId: string | null, input: string, key: string, principal = localAdmin,
-          { messageScoped = false, artifactIds = [], replyToMessageId }:
-          { messageScoped?: boolean; artifactIds?: string[]; replyToMessageId?: string } = {}) {
+          { messageScoped = false, artifactIds = [], replyToMessageId, replyOptions }:
+          { messageScoped?: boolean; artifactIds?: string[]; replyToMessageId?: string; replyOptions?: ReplyOptions } = {}) {
     return this.db.transaction(() => {
       if (this.db.get("SELECT 1 FROM bots WHERE id = ? AND archived_at IS NOT NULL", botId)
         || (conversationId && this.db.get("SELECT 1 FROM conversations WHERE id = ? AND archived_at IS NOT NULL", conversationId))) return undefined;
@@ -1077,7 +1077,8 @@ export class Store implements MemoryStore {
         if (existing.botId !== botId || existing.conversationId !== conversationId || existing.input !== input) return undefined;
         const message = conversationId ? this.messageForRun(conversationId, existing.id) : undefined;
         const savedFiles = message ? message.artifacts ?? [] : this.tools.inputArtifacts(existing.id);
-        if (message?.replyTo?.messageId !== replyToMessageId
+        if (JSON.stringify(this.replyOptions(existing.id)) !== JSON.stringify(replyOptions)
+          || message?.replyTo?.messageId !== replyToMessageId
           || JSON.stringify(savedFiles.map(({ id }) => id)) !== JSON.stringify(artifactIds)) return undefined;
         return { run: existing, created: false };
       }
@@ -1104,7 +1105,7 @@ export class Store implements MemoryStore {
         : [];
       return { run: this.insertRun({ botId, conversationId, input, key: scopedKey, messageKey: key,
         artifactIds: artifactIds.length ? artifactIds : recentIds,
-        attachments: artifacts.map(artifactReference), replyToMessageId, principal }), created: true };
+        attachments: artifacts.map(artifactReference), replyToMessageId, replyOptions, principal }), created: true };
     });
   }
 
@@ -1390,7 +1391,7 @@ export class Store implements MemoryStore {
 
   postGroup(groupId: string, input: string, mentionedBotIds: string[], handoffBotId: string | null,
             key: string, principal: Principal, artifactIds: string[] = [], replyToMessageId?: string,
-            replyMode?: "sequential" | "parallel"): GroupSubmission {
+            replyMode?: "sequential" | "parallel", replyOptions?: ReplyOptions): GroupSubmission {
     return this.db.transaction(() => {
       const existing = this.groups.messageForKey(groupId, principal.userId, key);
       if (existing) {
@@ -1399,7 +1400,8 @@ export class Store implements MemoryStore {
         `, existing.id);
         const handoff = rootRuns[0] && this.runRecord(rootRuns[0].id)?.handoffBotId;
         const existingArtifacts = (existing.artifacts ?? []).map(({ id }) => id);
-        if (existing.text !== input || JSON.stringify(existing.mentionedBotIds) !== JSON.stringify(mentionedBotIds)
+        if (this.messageOptions(existing.id) !== JSON.stringify(replyOptions)
+          || existing.text !== input || JSON.stringify(existing.mentionedBotIds) !== JSON.stringify(mentionedBotIds)
           || JSON.stringify(existingArtifacts) !== JSON.stringify(artifactIds)
           || (existing.mentionedBotIds.length > 1 && existing.routing?.kind === "multiple") !== (replyMode === "sequential")
           || existing.replyTo?.messageId !== replyToMessageId
@@ -1432,6 +1434,7 @@ export class Store implements MemoryStore {
       const author = this.access.getUser(principal.userId)!;
       const message = this.groups.insert(groupId, "user", author.id, author.name, input, mentionedBotIds, key, null,
         "chat", artifacts.map(artifactReference), replyToMessageId, routing || undefined);
+      this.saveReplyOptions(message.id, replyOptions);
       const runs = routed.map((botId) => this.insertRun({
         botId, input, key: `group:${message.id}:${botId}`, principal,
         groupId, originMessageId: message.id, handoffBotId, artifactIds,
@@ -1782,7 +1785,7 @@ export class Store implements MemoryStore {
     parentRunId?: string | null; handoffBotId?: string | null; handoffText?: string | null;
     handoffInstruction?: string; artifactIds?: string[];
     triggerSource?: AutomationSource | null; triggerName?: string | null; messageKey?: string;
-    attachments?: ArtifactReference[]; replyToMessageId?: string;
+    attachments?: ArtifactReference[]; replyToMessageId?: string; replyOptions?: ReplyOptions;
   }): Run {
     const id = randomUUID();
     let originMessageId = options.originMessageId ?? null;
@@ -1792,6 +1795,7 @@ export class Store implements MemoryStore {
         authorId: author.id, authorName: author.name, text: options.input,
         key: options.messageKey, artifacts: options.attachments, source: options.triggerSource ?? "chat",
         replyToMessageId: options.replyToMessageId }).id;
+      this.saveReplyOptions(originMessageId, options.replyOptions);
     }
     // A later opt-in cannot grant retroactive consent. This snapshot can
     // only disqualify a turn; the live policy is still checked at commit.
@@ -2747,24 +2751,26 @@ export class Store implements MemoryStore {
     ).map(({ id }) => id));
   }
 
-  // Audience selection needs the frozen delegate roster, even on a text-only turn.
+  private saveReplyOptions(messageId: string, options?: ReplyOptions) {
+    if (options) this.db.cached("UPDATE messages SET reply_options = ? WHERE id = ?").run(JSON.stringify(options), messageId);
+  }
+
   private messageOptions(id: string) {
     return this.db.get<{ options: string | null }>("SELECT reply_options AS options FROM messages WHERE id = ?", id)?.options ?? undefined;
   }
 
+  // The source message survives pauses and retries and is shared by scheduled room speakers.
+  replyOptions(runId: string): ReplyOptions | undefined {
+    const row = this.db.get<{ options: string | null }>(`
+      SELECT m.reply_options AS options FROM runs r JOIN messages m ON m.id = r.origin_message_id
+      WHERE r.id = ? AND r.parent_run_id IS NULL`, runId);
+    return row?.options ? JSON.parse(row.options) : undefined;
+  }
+
   canOmitGroupTools(id: string): boolean {
     const run = this.runRecord(id);
-    if (!run?.groupId || !run.originMessageId || run.originConnectionId) return false;
-    const input = routingText(run.input);
-    if (!requestsTextOnly(input) || this.automaticTeam(run.groupId)) return false;
-    const source = this.groups.message(run.groupId, run.originMessageId);
-    if (!source) return false;
-    if (source.replyTo || source.mentionedBotIds.length || source.routing?.kind === "multiple" || run.roomReply) return true;
-    const members = this.groups.members(run.groupId).filter(m => m.kind === "bot");
-    const audience = this.roomAudience(run, source, members);
-    // When the user explicitly asks the addressed speaker to invite a peer,
-    // let that public reply dispatch the next turn. Do not preselect it too.
-    return !audience || (audience.directed && requestsRelay(input) && /点名|\b(?:invite|tag)\b/iu.test(input));
+    return !!run?.groupId && !!run.originMessageId && !run.originConnectionId
+      && this.replyOptions(id)?.toolMode === "text" && !this.automaticTeam(run.groupId);
   }
 
   private roomAudience(run: RunRecord, entry: GroupMessage, members: { id: string; name: string }[]) {
@@ -5133,6 +5139,7 @@ export class Store implements MemoryStore {
         runId,
       );
       if (!run) return { recorded: false as const, reason: "missing" };
+      if (this.replyOptions(runId)?.progress?.mode === "off") return { recorded: false as const, reason: "disabled" };
       const existingRows = this.db.all<{ id: number; payload: string; dedupeKey: string | null }>(
         "SELECT id, payload, reference_id AS dedupeKey FROM events WHERE run_id = ? AND kind = 'run.progress_updated' ORDER BY id ASC",
         runId,

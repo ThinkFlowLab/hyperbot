@@ -31,6 +31,7 @@ export class RunProgressTools implements ScopedToolProvider {
     if (!scope.conversationId || scope.groupId || scope.appId || scope.hostExecution || !scope.runId) return [];
     const run = this.store.getRun(scope.runId);
     if (!run || run.groupId || run.parentRunId || !run.conversationId) return [];
+    if (this.store.replyOptions?.(scope.runId)?.progress?.mode === "off") return [];
     if (this.store.specialist(scope.runId) || this.store.privateBotSender?.(scope.runId)) return [];
     return [boundTool];
   }

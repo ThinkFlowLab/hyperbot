@@ -475,7 +475,15 @@ export function parseChatCommand(text: string): ConversationControl | undefined 
   }
 }
 
+export interface ReplyOptions {
+  reasoningEffort?: "auto" | "off" | "low" | "medium" | "high";
+  progress?: { mode?: "off" | "auto" | "detailed"; opening?: boolean; checkinIntervalMs?: number };
+  /** For native human room turns only. Does not override a file or automation grant. */
+  toolMode?: "text" | "auto";
+}
+
 export interface GroupMessageInput {
+  replyOptions?: ReplyOptions;
   /** For two to eight explicitly selected Bots. Sequential replies see prior public answers. */
   replyMode?: "parallel" | "sequential";
   input: string;
@@ -486,6 +494,7 @@ export interface GroupMessageInput {
   steerIfActive?: boolean;
 }
 export interface MessageInput extends GroupMessageInput {
+  replyOptions?: Omit<ReplyOptions, "toolMode">;
   /** Explicit private task control. Send with an empty input and no attachments. */
   control?: ConversationControl;
   /** Private dispatch only. Bind a free-text answer to this question, or use null to queue explicitly. */
@@ -974,6 +983,9 @@ export interface ExecutionRequest extends ContextModelInput {
   agentHost?: AgentHostGrant;
   steeringRevision?: string;
   replyPacing?: "adaptive-v1";
+  reasoningEffort?: ReplyOptions["reasoningEffort"];
+  replyOpening?: boolean;
+  groupTextOnly?: boolean;
   nativeWindowTokens?: number | "auto";
   hostHistory?: Turn[] | HostHistoryMessage[];
   nativeFinalization?: "final_answer";

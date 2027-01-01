@@ -115,6 +115,35 @@ test("report_progress persists redacted milestones across restart and stays sepa
   assert.deepEqual(listed[0]?.progressUpdates, done.progressUpdates);
 });
 
+test("per-turn progress uses the configured interval and honors both off switches", async t => {
+  const store = new Store(":memory:");
+  const bot = store.createBot("Worker", "Work steadily.");
+  let now = Date.now();
+  const session = createExecutionSession({
+    store, runtime: {}, compressor: new RecentTurns(), memories: store.memories,
+    retriever: stubRetriever, clock: () => now, progressPolicy: { checkinIntervalMs: 90000 },
+  });
+  t.after(async () => { await session.close(); store.close(); });
+  const turn = progress => {
+    const chat = store.createConversation(bot.id, localAdmin.userId);
+    const { run } = store.enqueue(bot.id, chat.id, "/final", chat.id, localAdmin, { replyOptions: { progress } });
+    assert.equal(store.claim().id, run.id);
+    return run.id;
+  };
+  const ids = [turn({ mode: "auto" }), turn({ mode: "detailed" }), turn({ checkinIntervalMs: 5000 }),
+    turn({ checkinIntervalMs: 0 }), turn({ mode: "off", checkinIntervalMs: 5000 })];
+  const start = Math.max(...store.activeProgressCandidates().map(c => Date.parse(c.startedAt)));
+  const visibleAt = elapsed => {
+    now = start + elapsed;
+    session.queue.emitProgressCheckins();
+    return ids.map(id => !!store.getRun(id).progressUpdates?.length);
+  };
+  assert.deepEqual(visibleAt(1000), [false, false, false, false, false]);
+  assert.deepEqual(visibleAt(5000), [false, false, true, false, false]);
+  assert.deepEqual(visibleAt(30000), [false, true, true, false, false]);
+  assert.deepEqual(visibleAt(90000), [true, true, true, false, false]);
+});
+
 test("periodic check-ins fire during running and waiting_child, and stop on cancel", async (t) => {
   const dir = await testDirectory(t, "run-progress-checkin-");
   const store = new Store(join(dir, "state.sqlite"));

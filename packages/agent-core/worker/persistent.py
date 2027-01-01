@@ -45,7 +45,7 @@ from persistent_group import automatic_coordinator, coordinator_actions, with_te
 from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, round_evidence, JOINT_TURN, OPEN_TURN, ROOM_VOICE, SCHEDULED_TURN, INVITED_TURN
 from read_evidence import action_message, read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import (ASSIGNED_ROOM_TURN, REPLY_PACING, SKIP_ROOM_OPENING, ReplyPacingRail,
-                          fast_model_config, needs_deep_reply, supports_thinking_switch)
+                          Opening, fast_model_config, needs_deep_reply, supports_thinking_switch)
 from run_hooks import RUN_HOOK, build_run_hooks
 from run_steering import RUN_STEERING, build_host_steering
 from tool_discovery import DISCOVERY_RAIL, HostToolDiscoveryRail, discovery_presentation, published_discovery
@@ -461,6 +461,9 @@ class CacheUsageRail(DeepAgentRail):
             self.prefix = None
 
     async def before_model_call(self, ctx):
+        # Agent Core also registers built-in history tools independently of host grants.
+        if getattr(self.request, "groupTextOnly", False):
+            ctx.inputs.tools = []
         recovery = ctx.extra.pop("hyperbot_tool_recovery", None)
         if recovery:
             hint = ("The last tool batch reached the output limit. For long files, use incremental writes "
@@ -479,6 +482,8 @@ class CacheUsageRail(DeepAgentRail):
             inspectors.append(self.observe_chunk)
 
     def observe_chunk(self, ctx, chunk):
+        if (chunk.content or getattr(chunk, "tool_calls", None)) and getattr(self.host, "opening", None):
+            self.host.opening.stop()
         flags = ctx.extra["_hyperbot_stream"]
         flags["chunks"] += 1
         flags["reasoning"] |= bool(chunk.reasoning_content)
@@ -583,6 +588,7 @@ class HostPorts:
         self.spec = spec
         self.pause_calls = None
         self.usage_details = {}
+        self.opening = None
 
     async def call(self, operation: str, **body):
         request = {"operation": operation, **body}
@@ -624,6 +630,8 @@ class HostPorts:
         if self.cooldown is not None:
             await self.cooldown.wait()
         admitted = await self.call("admit", modelCallId=model_call_id)
+        if admitted and self.opening:
+            self.opening.start()
         return BudgetAdmission(**InvocationRef.from_execution(execution).model_dump(), model_call_id=model_call_id,
                                **({"status": "admitted", "reservation_ref": model_call_id} if admitted else
                                   {"status": "denied", "reason": "Hyperbot model call limit reached"}))
@@ -977,8 +985,9 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         startup_scope=frozenset({request.bot.id}), source_scope=frozenset({request.runId}),
         capability_snapshot=spec.enabled_features,
     )
-    async with host_client(grant) as http:
+    async with host_client(grant) as http, Opening() as opening:
         host = HostPorts(http, grant.url, spec, cooldown)
+        host.opening = opening
         host.auxiliary_models = grant.auxiliaryModels if not grant.modelConnection else None
         host.steerable = bool(request.steeringRevision)
         window = HostWindowStore(host, request.runId)
@@ -1128,6 +1137,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         cancelled = False
         async with aclosing(invocation_events(events, context.binding)) as stream:
             async for event in stream:
+                if event.event_type in ("reply.delta", "execution.paused", "execution.final", "output.proposed"):
+                    opening.stop()
                 if (event.event_type == "reply.delta" and progress is not None
                         and not ((request.continuationRemainingRounds or 0) > 0 and finalization_state.get("finalized_at_limit"))):
                     progress.append(event.payload.text)

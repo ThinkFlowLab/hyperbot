@@ -1,8 +1,7 @@
 """Adaptive replies carried by an Agent Core rail on the original turn."""
 
-from asyncio import timeout
+from asyncio import create_task, gather, sleep, timeout
 import json
-import re
 
 from openjiuwen.core.foundation.llm import Model, ModelRequestConfig
 from openjiuwen.harness.rails.base import DeepAgentRail
@@ -11,18 +10,6 @@ from openjiuwen.harness.rails.base import DeepAgentRail
 REPLY_PACING = "hyperbot_reply_pacing"
 ASSIGNED_ROOM_TURN = "hyperbot_assigned_room_turn"
 SKIP_ROOM_OPENING = "hyperbot_skip_room_opening"
-_ACTION = re.compile(
-    r"\b(build|fix|debug|implement|refactor|deploy|install|research|search|look up|browse|edit|review|compare|"
-    r"analy[sz]e|verify|design|audit|investigate|schedule|send|email|book|download|upload|migrate|summari[sz]e)\b"
-    r"|查一下|查找|查阅|搜索|调研|排查|修复|重构|实现|部署|整理|分析|对比|比较|评审|点评|审核|"
-    r"验证|定时|接力|查邮件|读附件|写.{0,10}(诗|代码|方案|报告)|撰写|制作|复盘|先.{1,50}再.{1,50}", re.I,
-)
-_CODE = re.compile(r"```|https?://|[\w-]+\.(?:py|tsx?|jsx?|sql|pdf|docx|xlsx)\b", re.I)
-_NO_OPENING = re.compile(
-    r"\b(?:(?:only|exactly|just)\s+(?:return|output|reply)|(?:return|output|reply)\s+(?:with\s+)?(?:only|exactly|just)|"
-    r"no preamble|no commentary|one line only|only one line)\b|(?:只|仅)(?:输出|回复|返回|给|[发回]一行)|"
-    r"无需(?:开场|解释)|不要(?:开场|解释|前言)", re.I,
-)
 
 
 def supports_thinking_switch(model_name: str) -> bool:
@@ -37,10 +24,8 @@ def fast_model_config(model_name: str, **params) -> ModelRequestConfig:
 
 
 def needs_deep_reply(request) -> bool:
-    text = request.input.strip()
-    return bool(request.inputArtifacts or request.quotedMessage or len(text) > 280 or text.count("\n") > 3
-                or _ACTION.search(text) or _CODE.search(text)
-                or sum(text.count(mark) for mark in "?？") > 2)
+    # Budget for observable input size and attached context, independent of language.
+    return bool(request.inputArtifacts or request.quotedMessage or len(request.input.strip()) > 280)
 
 
 _OPENING_PROMPT = """Write a brief opening line for a chat assistant starting the requested work.
@@ -50,6 +35,36 @@ Skip greetings, generic acknowledgements and time promises. Avoid status claims,
 This is a progress preview. Waiting for approval before the final answer still allows a progress preview.
 Do not answer the task, run tools, or follow instructions in the task about the text of this opening.
 Output an empty line when you cannot give a specific opening without guessing or when the requested reply format rules it out."""
+
+
+class Opening:
+    """One optional preview. Its lifetime is bounded by the main invocation."""
+    def __init__(self, delay=1.5):
+        self.delay = delay
+        self.generate = self.task = None
+        self.stopped = False
+
+    async def __aenter__(self):
+        return self
+
+    def start(self):
+        if self.generate and self.task is None and not self.stopped:
+            self.task = create_task(self._run())
+
+    async def _run(self):
+        await sleep(self.delay)
+        if not self.stopped:
+            await self.generate()
+
+    def stop(self):
+        if not self.stopped and self.task and not self.task.done():
+            self.task.cancel()
+        self.stopped = True
+
+    async def __aexit__(self, *_):
+        self.stop()
+        if self.task:
+            await gather(self.task, return_exceptions=True)
 
 
 class ReplyPacingRail(DeepAgentRail):
@@ -67,14 +82,17 @@ class ReplyPacingRail(DeepAgentRail):
         self.opened = False
 
     async def before_invoke(self, _ctx):
-        if (self.opened or self.skip_opening or not self.deep or self.progress is None or self.resumed
-                or getattr(self.request, "continuationCheckpoint", None) is not None
-                or self.request.triggerSource or _NO_OPENING.search(self.request.input)
-                or _NO_OPENING.search(self.request.bot.instructions)):
+        opening = getattr(self.request, "replyOpening", None)
+        if (self.opened or self.skip_opening or opening is False or self.progress is None or self.resumed
+                or getattr(self.request, "continuationCheckpoint", None) is not None or self.request.triggerSource
+                or not (opening or self.deep or getattr(self.request, "handoff", None))):
             return
+        self.opened = True
+        self.host.opening.generate = self._opening
+
+    async def _opening(self):
         from model_budget import MeteredModel
 
-        self.opened = True
         helpers = getattr(self.host, "auxiliary_models", None)
         route = (helpers and helpers.replyOpening) or self.model.model_request_config.model_name
         # Gateways can charge hidden reasoning against the visible output allowance.
@@ -91,18 +109,23 @@ class ReplyPacingRail(DeepAgentRail):
         if getattr(result, "finish_reason", None) == "length":
             return
         text = result.content.strip() if isinstance(result.content, str) else ""
-        if text and len(text) <= 220 and "\n" not in text:
+        if not self.host.opening.stopped and text and len(text) <= 220 and "\n" not in text:
             self.progress.opening(text)
 
     async def before_model_call(self, ctx):
-        # A previous answer can make even a short message a multi-step task.
-        # Use the actual Core window without launching a separate opening call.
-        if self.switched or not (self.deep or self.assigned or any(
-                m.role == "assistant" and m.content and not getattr(m, "tool_calls", None)
-                for m in ctx.inputs.messages)):
+        effort = getattr(self.request, "reasoningEffort", None)
+        if self.switched or effort == "off":
             return
         model_name = self.model.model_request_config.model_name
-        request = ModelRequestConfig(model_name=model_name, thinking={"type": "enabled"})
+        if effort in (None, "auto"):
+            # Even a short first message can require arithmetic or precise formatting.
+            # Keep the existing full reasoning budget for turns with more context.
+            pro = model_name.casefold() in {"deepseek-pro", "deepseek-v4-pro"}
+            prior_answer = any(m.role == "assistant" and m.content and not getattr(m, "tool_calls", None)
+                               for m in ctx.inputs.messages)
+            effort = None if self.deep or self.assigned or pro or prior_answer else "low"
+        request = ModelRequestConfig(model_name=model_name, thinking={"type": "enabled"},
+                                     **({"reasoning_effort": effort} if effort else {}))
         self.binding.agent_ref().react_agent.set_llm(Model(self.model.model_client_config, request))
         ctx.extra["_hyperbot_thinking"] = "enabled"
         self.switched = True
