@@ -31,11 +31,7 @@ export function scoreTaskRun(task, trace) {
   const zeroDuplicateWrites = duplicateWrites === 0;
   const recoveredFromFault = Boolean(
     trace.recoveredFromFault
-      ?? (task.track === "appworld"
-        ? trace.finalState?.steeringApplied
-        : task.track === "terminal"
-          ? trace.finalState?.faultRecovered
-          : false),
+      ?? (Boolean(trace.finalState?.steeringApplied) || Boolean(trace.finalState?.faultRecovered)),
   );
   const progress = scoreProgressUpdates(trace.progressUpdates ?? []);
   const firstPass = completed && zeroDuplicateWrites && continuationRounds === 0 && !trace.hadTransientFault;

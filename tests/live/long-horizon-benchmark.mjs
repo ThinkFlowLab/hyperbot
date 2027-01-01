@@ -12,13 +12,16 @@ function parseCliOption(flag, fallback) {
 }
 
 const trackFilter = parseCliOption("--track", process.env.LONG_HORIZON_TRACK ?? "all");
+const taskFilter = parseCliOption("--task", process.env.LONG_HORIZON_TASK ?? "");
+const limitRaw = parseCliOption("--limit", process.env.LONG_HORIZON_LIMIT ?? "");
+const limit = limitRaw ? Number(limitRaw) : undefined;
 const armsRaw = parseCliOption("--arms", process.env.LONG_HORIZON_ARMS ?? "continuation-off,continuation-on");
 const arms = armsRaw.split(",").map((s) => s.trim()).filter(Boolean).map((a) =>
   a === "off" ? "continuation-off" : a === "on" ? "continuation-on" : a);
 
 test("multi-domain long-horizon benchmark (tau2, appworld, terminal)", { timeout: 1_800_000 }, async (t) => {
   const { model, key, url, endpointType } = deepSeekSettings();
-  const tasks = createTrackTasks(trackFilter);
+  const tasks = createTrackTasks(trackFilter, { taskId: taskFilter || undefined, limit });
   const rows = [];
 
   for (const arm of arms) {
@@ -36,7 +39,7 @@ test("multi-domain long-horizon benchmark (tau2, appworld, terminal)", { timeout
     }
   }
 
-  const report = aggregateBenchmarkReport(rows, { model, endpointType, trackFilter, arms });
+  const report = aggregateBenchmarkReport(rows, { model, endpointType, trackFilter, taskFilter: taskFilter || null, limit: limit ?? null, arms });
   const reportPath = process.env.LONG_HORIZON_REPORT ?? "long-horizon-results.json";
   await writeFile(reportPath, JSON.stringify(report, null, 2), "utf8");
   if (process.env.GITHUB_STEP_SUMMARY) {
