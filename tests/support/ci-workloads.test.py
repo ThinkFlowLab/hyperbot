@@ -13,6 +13,7 @@ from xml.etree import ElementTree as ET
 
 import yaml
 
+import chat_shards
 import l2_shards
 import verify_l2_skips
 import verify_private_shell
@@ -268,7 +269,7 @@ class WorkflowTests(unittest.TestCase):
                               ("reference-e2e", "reference")]:
             steps = yaml.safe_load(Path(f".github/workflows/{workflow}.yml").read_text())["jobs"][job]["steps"]
             commands = [step.get("run", "") for step in steps]
-            expected = "python tests/support/prepare-ci.py" + (" --office" if job == "desktops" else "")
+            expected = "python tests/support/prepare-ci.py" + (" --office --desktop-image" if job == "desktops" else "")
             self.assertEqual(commands.count(expected), 1, job)
             index = commands.index(expected)
             self.assertLess(commands.index("pnpm install --frozen-lockfile"), index)
@@ -278,14 +279,17 @@ class WorkflowTests(unittest.TestCase):
             if job == "sandbox":
                 self.assertEqual(steps[index]["id"], "build")
 
-    def test_preparation_joins_both_commands_and_propagates_either_failure(self):
+    def test_preparation_joins_every_command_and_propagates_each_failure(self):
         prepare = runpy.run_path("tests/support/prepare-ci.py")["prepare"]
-        for office in (False, True):
+        for office, desktop_image in ((False, False), (True, False), (True, True)):
             pip = [sys.executable, "-m", "pip", "install", "-r", "packages/agent-core/worker/requirements.txt"]
             if office:
                 pip.extend(["-r", "tests/support/nightly-office-requirements.txt"])
-            for failing in (None, pip, ["pnpm", "build"]):
-                ready = Barrier(2)
+            expected = [pip, ["pnpm", "build"]]
+            if desktop_image:
+                expected.append(["docker", "build", "-t", "hyperbot-desktop:test", "apps/computer-image"])
+            for failing in (None, *expected):
+                ready = Barrier(len(expected))
                 finished = []
 
                 def run(command):
@@ -294,8 +298,79 @@ class WorkflowTests(unittest.TestCase):
                     return subprocess.CompletedProcess(command, int(command == failing))
 
                 with patch("subprocess.run", side_effect=run), patch("builtins.print"):
-                    self.assertEqual(prepare(office), failing is None)
-                self.assertCountEqual(finished, [pip, ["pnpm", "build"]])
+                    self.assertEqual(prepare(office, desktop_image), failing is None)
+                self.assertCountEqual(finished, expected)
+
+    def test_desktop_suites_run_on_independent_docker_hosts(self):
+        jobs = yaml.safe_load(Path(".github/workflows/desktops.yml").read_text())["jobs"]
+        job = jobs["desktops"]
+        self.assertEqual(job["strategy"]["matrix"]["suite"], ["system", "advanced"])
+        self.assertFalse(job["strategy"]["fail-fast"])
+        for file, suite, count in [("tests/live/desktops.test.mjs", "system", 2),
+                                   ("tests/live/advanced-desktops.test.mjs", "advanced", 1)]:
+            matches = [step for step in job["steps"] if file in step.get("run", "")]
+            self.assertEqual(len(matches), count)
+            for step in matches:
+                self.assertIn(f"matrix.suite == '{suite}'", step["if"])
+                self.assertFalse(step.get("continue-on-error"))
+        availability, = [s for s in job["steps"] if s.get("id") == "availability"]
+        self.assertIn("matrix.suite == 'system'", availability["if"])
+        self.assertIn("inputs.run_gaia100", availability["if"])
+        report = jobs["report"]
+        self.assertEqual(report["needs"], "desktops")
+        self.assertEqual({s["with"]["name"] for s in report["steps"]
+                          if s.get("uses", "").startswith("actions/download-artifact@")},
+                         {"desktop-st-results", "desktop-e2e-results", "advanced-desktop-e2e-results",
+                          "desktop-run-files"})
+        self.assertIn("needs.desktops.result", report["steps"][-1]["env"]["SUITES"])
+
+    def test_chat_files_and_task_evidence_survive_sharding(self):
+        jobs = yaml.safe_load(Path(".github/workflows/reference-e2e.yml").read_text())["jobs"]
+        strategy = jobs["reference"]["strategy"]
+        self.assertFalse(strategy["fail-fast"])
+        self.assertEqual(tuple(strategy["matrix"]["shard"]), chat_shards.SHARDS)
+        self.assertEqual(jobs["report"]["needs"], "reference")
+        self.assertIn("needs.reference.result", jobs["report"]["steps"][-1]["env"]["SHARDS"])
+        files = [path.as_posix() for path in Path("apps/chat/test").glob("*.test.mjs")]
+        groups = chat_shards.partition(files)
+        self.assertCountEqual(groups[1] + groups[2], files)
+        self.assertIn("apps/chat/test/chat.test.mjs", groups[1])
+        self.assertIn("apps/chat/test/gaia.test.mjs", groups[2])
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            parts = out / "parts"
+            for i, selected in groups.items():
+                part = parts / f"chat-part-{i}"
+                part.mkdir(parents=True)
+                suite = ET.Element("testsuites")
+                for path in selected:
+                    ET.SubElement(suite, "testcase", name="case", file=str(Path.cwd() / path))
+                ET.ElementTree(suite).write(part / "chat.part")
+                (part / "duration.part").write_text(str(10 * i))
+            (parts / "chat-part-2/task.part").write_text("<testsuites/>")
+            (parts / "chat-part-2/task-time.part").write_text("{}")
+            chat_shards.combine(files, parts, out)
+            self.assertEqual((out / "chat-e2e-timing.json").read_text().strip(), '{"duration_ms": 20}')
+            self.assertEqual(len(list(ET.parse(out / "chat-results.xml").iter("testcase"))), len(files))
+            self.assertTrue((out / "task-results.xml").is_file())
+            report = parts / "chat-part-1/chat.part"
+            original = report.read_bytes()
+            for issue in ("skip", "missing", "duplicate", "wrong"):
+                suite = ET.fromstring(original)
+                if issue == "skip":
+                    ET.SubElement(suite[0], "skipped")
+                elif issue == "missing":
+                    suite.remove(suite[0])
+                elif issue == "duplicate":
+                    suite.append(suite[0])
+                else:
+                    suite[0].set("file", str(Path.cwd() / groups[2][0]))
+                ET.ElementTree(suite).write(report)
+                with self.assertRaises(ValueError):
+                    chat_shards.combine(files, parts, out)
+            (parts / "chat-part-1").rename(out / "missing")
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                chat_shards.combine(files, parts, out)
 
     def test_performance_runs_once_before_docker_and_keeps_its_artifact(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]

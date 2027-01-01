@@ -22,7 +22,12 @@ jobs:
       HYPERBOT_LIVE_GROUP_ACCEPTANCE: "0"
       HYPERBOT_LIVE_GROUP_CONNECTOR_READ: "0"
       HYPERBOT_LIVE_GROUP_MODEL: "0"
-    name: Isolation, persistence and group delivery
+    name: Desktop ${{ matrix.suite }}
+    # The Docker backend counts active desktops across the entire daemon.
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [system, advanced]
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.run_gaia100 && 65 || 17 }}
     steps:
@@ -41,16 +46,16 @@ jobs:
             tests/support/nightly-office-requirements.txt
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
-      - name: Build TypeScript and install Worker dependencies
-        run: python tests/support/prepare-ci.py --office
+      - name: Build TypeScript, install Worker dependencies and build the desktop image
+        run: python tests/support/prepare-ci.py --office --desktop-image
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libreoffice-calc-nogui libreoffice-impress-nogui
       - uses: ./.github/actions/chromium
-      - run: docker build -t hyperbot-desktop:test apps/computer-image
       - run: pnpm build:chat
         id: build_chat
       - name: Run Linux desktop system tests
+        if: matrix.suite == 'system'
         run: |
           node --test --test-skip-pattern='^HX-55 ' --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=desktop-results.xml tests/live/desktops.test.mjs
@@ -58,7 +63,7 @@ jobs:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_BROWSER_RECORDINGS: test-results/desktops
       - name: Verify the SDK and Chromium handback on a real Linux desktop
-        if: ${{ !cancelled() && steps.build_chat.outcome == 'success' }}
+        if: ${{ matrix.suite == 'system' && !cancelled() && steps.build_chat.outcome == 'success' }}
         run: |
           started=$(date +%s%3N)
           trap 'printf "{\"duration_ms\":%d}\n" "$(( $(date +%s%3N) - started ))" > desktop-e2e-timing.json' EXIT
@@ -67,17 +72,17 @@ jobs:
         env:
           HYPERBOT_BROWSER_RECORDINGS: test-results/desktop-e2e
       - name: Record Computer Use integration evidence
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.suite == 'system' && !cancelled() }}
         run: python tests/support/report-integration-evidence.py desktop --output test-results/integration-desktop.json
       - name: Upload Computer Use integration evidence
-        if: always()
+        if: always() && matrix.suite == 'system'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: computer-use-integration-evidence
           path: test-results/integration-desktop.json
           if-no-files-found: warn
       - name: Upload desktop E2E results for Dashboard
-        if: always()
+        if: always() && matrix.suite == 'system'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-e2e-results
@@ -86,7 +91,7 @@ jobs:
             desktop-e2e-timing.json
           if-no-files-found: warn
       - name: Verify the advanced product cases on Linux desktops
-        if: ${{ !cancelled() && steps.build_chat.outcome == 'success' }}
+        if: ${{ matrix.suite == 'advanced' && !cancelled() && steps.build_chat.outcome == 'success' }}
         run: |
           started=$(date +%s%3N)
           trap 'printf "{\"duration_ms\":%d}\n" "$(( $(date +%s%3N) - started ))" > advanced-desktop-e2e-timing.json' EXIT
@@ -97,11 +102,8 @@ jobs:
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_BROWSER_RECORDINGS: test-results/advanced-desktop-e2e
-      - name: Verify GAIA Computer Use ST evidence
-        if: ${{ !cancelled() }}
-        run: python tests/support/report-gaia-capabilities.py desktop --output test-results/gaia-capabilities-desktop.json --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload advanced desktop results for Dashboard
-        if: always()
+        if: always() && matrix.suite == 'advanced'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: advanced-desktop-e2e-results
@@ -110,7 +112,7 @@ jobs:
             advanced-desktop-e2e-timing.json
           if-no-files-found: warn
       - name: Upload advanced desktop Chromium recordings
-        if: always()
+        if: always() && matrix.suite == 'advanced'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: advanced-desktop-recordings
@@ -121,7 +123,7 @@ jobs:
         if: >-
           ${{ !cancelled() && github.ref == 'refs/heads/main' &&
               (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-              inputs.run_gaia100 && steps.build_chat.outcome == 'success' }}
+              matrix.suite == 'system' && inputs.run_gaia100 && steps.build_chat.outcome == 'success' }}
         env:
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
@@ -163,19 +165,6 @@ jobs:
           HYPERBOT_GAIA_MODEL: ${{ vars.HYPERBOT_GAIA_MODEL }}
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: ${{ always() }}
-        with:
-          name: desktop-test-results
-          path: |
-            desktop-results.xml
-            test-results/desktops/
-            test-results/desktop-e2e/
-            test-results/performance/desktops.json
-            test-results/diagnostics/desktop-isolation.json
-            test-results/diagnostics/desktop-group-fixture.json
-            test-results/gaia-capabilities-desktop.json
-          if-no-files-found: ignore
       - name: Upload GAIA browser JUnit for Dashboard
         if: ${{ always() && steps.availability.outputs.available == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -191,19 +180,85 @@ jobs:
           path: test-results/gaia-100/cases/
           if-no-files-found: warn
       - name: Upload desktop ST results for Dashboard
-        if: always()
+        if: always() && matrix.suite == 'system'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-st-results
           path: desktop-results.xml
           if-no-files-found: ignore
       - name: Verify real desktop release acceptance evidence
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.suite == 'system' && !cancelled() }}
         run: python tests/support/report-release-acceptance.py desktop --output test-results/acceptance-desktop.json --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload real desktop release acceptance evidence
-        if: always()
+        if: always() && matrix.suite == 'system'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-release-acceptance
           path: test-results/acceptance-desktop.json
           if-no-files-found: warn
+      - name: Collect system recordings and diagnostics
+        if: always() && matrix.suite == 'system'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-run-files
+          path: |
+            test-results/desktops/
+            test-results/desktop-e2e/
+            test-results/performance/desktops.json
+            test-results/diagnostics/desktop-isolation.json
+            test-results/diagnostics/desktop-group-fixture.json
+          if-no-files-found: warn
+          retention-days: 3
+          overwrite: true
+
+  report:
+    name: Isolation, persistence and group delivery
+    needs: desktops
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ !cancelled() }}
+        with:
+          name: desktop-st-results
+          path: .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ !cancelled() }}
+        with:
+          name: desktop-e2e-results
+          path: .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ !cancelled() }}
+        with:
+          name: advanced-desktop-e2e-results
+          path: .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ !cancelled() }}
+        with:
+          name: desktop-run-files
+          path: test-results
+      - name: Verify GAIA Computer Use ST evidence
+        if: ${{ !cancelled() }}
+        run: python3 tests/support/report-gaia-capabilities.py desktop --output test-results/gaia-capabilities-desktop.json --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ always() }}
+        with:
+          name: desktop-test-results
+          path: |
+            desktop-results.xml
+            test-results/desktops/
+            test-results/desktop-e2e/
+            test-results/performance/desktops.json
+            test-results/diagnostics/desktop-isolation.json
+            test-results/diagnostics/desktop-group-fixture.json
+            test-results/gaia-capabilities-desktop.json
+          if-no-files-found: ignore
+      - name: Require both desktop suites
+        if: always()
+        env:
+          SUITES: ${{ needs.desktops.result }}
+        run: test "$SUITES" = success

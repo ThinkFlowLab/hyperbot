@@ -10,7 +10,11 @@ jobs:
   reference:
     env:
       HYPERBOT_GAIA_LIVE_BROWSER_SEARCH: "0"
-    name: Reference application browser flows
+    name: Reference application browser shard ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -32,31 +36,74 @@ jobs:
       - uses: ./.github/actions/chromium
       - run: pnpm build:chat
       - run: pnpm build:task
+        if: matrix.shard == 2
         id: build-task
       - name: Record Chat system tests
         run: |
-          started=$SECONDS
-          trap 'printf "{\"duration_ms\":%d}\n" "$(((SECONDS - started) * 1000))" > chat-e2e-timing.json' EXIT
+          python tests/support/chat_shards.py --select ${{ matrix.shard }} apps/chat/test/*.test.mjs > selected.txt
+          mapfile -t files < selected.txt
+          started=$(date +%s%3N)
+          trap 'echo "$(( $(date +%s%3N) - started ))" > duration.part' EXIT
           node --test --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=chat-results.xml apps/chat/test/*.test.mjs
+            --test-reporter=junit --test-reporter-destination=chat.part "${files[@]}"
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_BROWSER_RECORDINGS: test-results/chat/recorded
       - name: Verify tool discovery and approval in the HX-08 release report
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: matrix.shard == 2 && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         run: node --test --test-name-pattern='^HX-08 ' apps/chat/test/advanced-product-sources.e2e.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
       - name: Check truncated SDK streams and paginated PDF export
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
+        if: matrix.shard == 2 && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push')
         run: node --test --test-name-pattern='^HX-(36|50) ' apps/chat/test/advanced-sdk.e2e.mjs apps/chat/test/advanced-product-office.e2e.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_BROWSER_RECORDINGS: test-results/chat/recorded
+      - name: Run reference Task application system tests
+        if: ${{ !cancelled() && steps.build-task.outcome == 'success' }}
+        run: |
+          started=$SECONDS
+          trap 'printf "{\"duration_ms\":%d}\n" "$(((SECONDS - started) * 1000))" > task-time.part' EXIT
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=task.part examples/task-app/test/*.test.mjs
+        env:
+          HYPERBOT_TEST_PYTHON: python
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: chat-part-${{ matrix.shard }}
+          path: |
+            chat.part
+            duration.part
+            task.part
+            task-time.part
+            test-results/chat/
+            test-results/task/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  report:
+    name: Reference application browser flows
+    needs: reference
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: chat-part-*
+          path: parts
+      - name: Reconcile browser cases and rebuild shared reports
+        run: python3 tests/support/chat_shards.py --merge parts apps/chat/test/*.test.mjs
       - name: Record simulated Gmail integration evidence
         if: ${{ !cancelled() }}
         run: |
-          python tests/support/report-integration-evidence.py gmail --output test-results/integration-gmail.json
+          python3 tests/support/report-integration-evidence.py gmail --output test-results/integration-gmail.json
       - name: Upload simulated Gmail integration evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -64,21 +111,12 @@ jobs:
           name: composio-gmail-integration-evidence
           path: test-results/integration-gmail.json
           if-no-files-found: warn
-      - name: Run reference Task application system tests
-        if: ${{ !cancelled() && steps.build-task.outcome == 'success' }}
-        run: |
-          started=$SECONDS
-          trap 'printf "{\"duration_ms\":%d}\n" "$(((SECONDS - started) * 1000))" > task-e2e-timing.json' EXIT
-          node --test --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=task-results.xml examples/task-app/test/*.test.mjs
-        env:
-          HYPERBOT_TEST_PYTHON: python
       - name: Verify reference application release acceptance evidence
         if: ${{ !cancelled() }}
-        run: python tests/support/report-release-acceptance.py chat --output test-results/acceptance-chat.json --summary "$GITHUB_STEP_SUMMARY"
+        run: python3 tests/support/report-release-acceptance.py chat --output test-results/acceptance-chat.json --summary "$GITHUB_STEP_SUMMARY"
       - name: Verify GAIA Chromium ST evidence
         if: ${{ !cancelled() }}
-        run: python tests/support/report-gaia-capabilities.py chat --output test-results/gaia-capabilities-chat.json --summary "$GITHUB_STEP_SUMMARY"
+        run: python3 tests/support/report-gaia-capabilities.py chat --output test-results/gaia-capabilities-chat.json --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload Chat E2E results for Dashboard
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -97,8 +135,13 @@ jobs:
             task-results.xml
             task-e2e-timing.json
           if-no-files-found: ignore
-        env:
-          HYPERBOT_TEST_PYTHON: python
+      - name: Restore recordings and diagnostics from both shards
+        if: always()
+        run: |
+          mkdir -p test-results
+          for source in parts/chat-part-*/test-results; do
+            if [ -d "$source" ]; then cp -R "$source/." test-results/; fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -111,3 +154,8 @@ jobs:
             test-results/acceptance-chat.json
             test-results/gaia-capabilities-chat.json
           if-no-files-found: ignore
+      - name: Require both shards including SDK and Task checks
+        if: always()
+        env:
+          SHARDS: ${{ needs.reference.result }}
+        run: test "$SHARDS" = success

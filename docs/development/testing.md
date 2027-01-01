@@ -107,6 +107,30 @@ the two L3 Docker reports. Each skipped L2 case must have exactly one L3 pass
 under the same source file and test name. This covers the sandbox, GAIA SDK
 and repository patch delivery cases. A new skip without a match blocks merge.
 
+## L3 desktop and reference application checks
+
+The system and advanced desktop suites need independent Docker hosts because
+the backend counts active desktop containers across the daemon. Each runner
+builds its image while compiling TypeScript and installing the Worker. HX-55
+runs on the system runner with its own timing and JUnit report. The report job
+checks the GAIA results from both runners. Both suites must pass.
+
+Two runners share the Chat files. The longest suite runs separately from
+GAIA and scenarios. The other files alternate between runners. To list the
+first selection, run the following command and substitute 2 for the second.
+
+```sh
+python tests/support/chat_shards.py --select 1 apps/chat/test/*.test.mjs
+```
+
+The second runner also runs Task and the event-specific HX checks once.
+The report job compares each shard's JUnit file set with the checkout,
+rejects duplicate, failed or skipped cases and restores the dashboard and
+release artifacts. The Chat timing records the longer of the two test
+durations. For end-to-end elapsed time, measure from the first runner start
+through report completion. Inspect `chat-part-1` and `chat-part-2` for
+individual results and recordings.
+
 ## Test catalog rules
 
 [`tests/support/test-catalog.json`](../../tests/support/test-catalog.json) is the authoritative registry of every test file:

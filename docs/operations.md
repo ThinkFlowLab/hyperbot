@@ -289,8 +289,9 @@ headless Node suite records `worker-readers.test.py` in JUnit.
 After the frozen pnpm install, each L2 shard and L3 test job runs
 `python tests/support/prepare-ci.py`. TypeScript compilation and Worker
 installation run concurrently on the same runner. The desktop job passes
-`--office` to include the document fixtures. Both commands must finish
-successfully before the tests start. Check the preparation log for the
+`--office --desktop-image` to include the document fixtures and build the
+Docker image alongside compilation and installation. All commands must
+finish successfully before the tests start. Check the preparation log for the
 elapsed time and exit status of each command.
 
 **Headless base** collects [three L2 shards](development/testing.md#l2-parallel-execution).
