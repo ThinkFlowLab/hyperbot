@@ -24,6 +24,26 @@ function completedCall(content, extra = {}) {
   };
 }
 
+test("inline results require both a current receipt and the latest checkpoint reference", async t => {
+  const call = completedCall("detail".repeat(80));
+  let current = call, checkpoint;
+  const pages = new ToolResultPages({
+    tools: { completedCall: () => current, completedResult: () => undefined },
+    latestContinuationCheckpoint: () => checkpoint,
+  });
+  const read = async () => JSON.parse((await pages.execute(undefined,
+    { result_id: call.id, offset: 0 }, { runId: "r", signal: t.signal })).content);
+  assert.equal((await read()).error, "tool_result_unavailable");
+  for (const receipt of [{ ok: true }, { ok: false, resultId: call.id }, { ok: true, resultId: "other" }]) {
+    checkpoint = { completedTools: [receipt] };
+    assert.equal((await read()).error, "tool_result_unavailable");
+  }
+  checkpoint = { completedTools: [{ ok: true, resultId: call.id }] };
+  assert.deepEqual(await read(), { result_id: call.id, next_offset: null, text: call.content });
+  current = undefined;
+  assert.equal((await read()).error, "tool_result_unavailable");
+});
+
 test("literal find jumps to a bounded page without altering sequential reads or result scope", async () => {
   const id = completedCall("").id;
   const key = "站点 A[3].* (v2) $5 +? \\path";

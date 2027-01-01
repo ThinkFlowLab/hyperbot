@@ -30,7 +30,7 @@ def fixed_cost(request, system, query, *, capacity=None):
     from tool_discovery import DISCOVERY_GUIDANCE, SMALL_WINDOW_GUIDANCE, DeferredToolCatalog, pressure_deferred
     pressure = pressure_deferred(request, capacity)
     optional = {} if pressure else optional_tools(request)
-    deferred = pressure or optional.keys() - set(preloaded_names(request, optional))
+    deferred = pressure or optional.keys() - set(preloaded_names(optional, has_files=bool(request.inputArtifacts)))
     denied = set(request.runHooks.deniedTools) if request.runHooks else set()
     tools = [{"type": "function", "function": {
         "name": tool.name, "description": tool.description, "parameters": tool.parameters,
@@ -59,9 +59,8 @@ def layout_key(request):
         return None
     # Keep neither the grant nor user turns in the declaration cache. A change
     # in instructions, hooks, tool order or schema creates a different key.
-    # Only the selected names affect the declaration prefix. Never cache the
-    # request text used to select them.
-    preload = preloaded_names(request, optional_tools(request))
+    # Include the granted, preloaded names in the prefix independently of prose.
+    preload = preloaded_names(optional_tools(request))
     static = request.model_dump_json(exclude={"runId", "history", "historySummaries", "memories", "input", "agentHost"})
     return sha256(static.encode() + json.dumps(preload).encode()).digest()
 

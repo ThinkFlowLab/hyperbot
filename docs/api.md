@@ -103,7 +103,7 @@ Use `Idempotency-Key` for task submissions and mutations that support replay. Re
 
 ### Bot creation without instructions
 
-`POST /v1/bots` requires `name`. `instructions` is optional: when it is omitted, `null`, empty or blank, the Bot stores the default instructions `Help the user with their requests. Ask a short question when an important detail is missing.` (`defaultBotInstructions` in `@hyperbot/contracts`). The default is applied before idempotency hashing, so retrying one `Idempotency-Key` with omitted, blank or explicitly default instructions returns the same Bot. Supplied instructions are trimmed and stored as before, and non-string or over-long values still return `400 invalid_bot`. In the SDK, `client.createBot(name)` omits `instructions`. Creating a Bot does not call a model. Chat uses this to let **New Bot** take only a name; a new private chat with a Bot that still has the default instructions then shows a local onboarding greeting with suggested starting points. Choosing one sends it as the first user message and does not change the Bot profile.
+`POST /v1/bots` requires `name`. `instructions` is optional: when it is omitted, `null`, empty or blank, the Bot stores the default instructions `Help the user with their requests. Ask a short question when an important detail is missing.` (`defaultBotInstructions` in `@hyperbot/contracts`). The default is applied before idempotency hashing, so retrying one `Idempotency-Key` with omitted, blank or explicitly default instructions returns the same Bot. Supplied instructions are trimmed and stored as before, and non-string or over-long values still return `400 invalid_bot`. In the SDK, `client.createBot(name)` omits `instructions`. Creating a Bot does not call a model. Chat uses this to let **New Bot** take only a name; a new private chat with a Bot that still has the default instructions then shows a local onboarding greeting with suggested starting points. Connected apps and fixed defaults determine the suggestions. Choosing one sends it as the first user message and leaves the Bot profile unchanged.
 
 For a built-in Bot, omitting `enabledTools` uses the server's current default tools. Pass `enabledTools: []` to start without tools. New creation receipts distinguish an omitted list from an explicit one. Retrying an omitted list with the same idempotency key returns the existing Bot without changing its grants, even when the server's plugins have changed. Older receipts can match only their recorded tool list.
 
@@ -442,6 +442,28 @@ to reconcile execution before reporting a result. Tool arguments are available t
 
 Set `steerIfActive: true` on an eligible text dispatch to adjust the active task. During generation, the Worker interrupts the current reply and requests a revision on the same run and attempt. Steering alone leaves pending questions and approvals open. Omit the flag or use `false` for a normal message. Runs for the same Bot and conversation queue in order. To withdraw a queued task safely, send `onlyIfQueued: true` and `expectedAttempt` to `POST /v1/runs/:id/cancel`. If work has started, the endpoint returns the current run unchanged.
 
+Private task controls use a structured dispatch. Send `{ "input": "", "control": "status" }` for progress or `{ "input": "", "control": "cancel" }` to stop active work. These operations require a human owner, an idempotency key and no quote, attachment, steering or reply options. A stop leaves queued work intact. With no eligible task the server returns `409 steering_unavailable`. Replaying a key returns the stored reply even after another task starts. Use the run-specific cancel endpoint to target a particular attempt.
+
+```ts
+await client.controlConversation(chatId, "status", crypto.randomUUID())
+await client.postMessage(chatId, {
+  input: "Review this draft",
+  replyOptions: { reasoningEffort: "high", progress: { mode: "off" } },
+}, crypto.randomUUID())
+```
+
+The SDK exports an optional `parseChatCommand(text)` for clients with a command composer. Chat translates standalone `/status`, `/stop` and `/cancel` in private Steer mode. The HTTP handler treats every input string as content, including those three strings. A client can also use buttons or its own interaction layer. A plain message can answer an open question, steer the current run or start a separate turn.
+
+Private and group message dispatches accept `replyOptions` for a new turn. The settings stay with the original message across retries and scheduled group replies. Reusing a key with different options conflicts. Omit steering and any question ID when setting options. Unknown fields and invalid values return `400 invalid_reply_options`.
+
+| Field | Values and behavior |
+| --- | --- |
+| `reasoningEffort` | `auto` uses the adaptive policy. `off` disables thinking on supported routes. `low`, `medium` and `high` enable it and request the given effort. Provider support varies. |
+| `progress.mode` | `auto` uses the server policy. `off` suppresses opening lines, check-ins and progress notices. `detailed` uses a check-in interval of at most 30 seconds by default. Approvals and questions remain visible. |
+| `progress.opening` | `false` suppresses previews. `true` also allows previews on short turns. The profile, room policy, progress mode and budget still apply. |
+| `progress.checkinIntervalMs` | Use 0 to disable check-ins or an integer from 5000 to 86400000. A global check-in disable still applies. |
+| `toolMode` | Group only. Defaults to `auto`. Use `text` for a native text round as described below. |
+
 ## Native skill discovery
 
 Use `client.listBotSkills(botId, { conversationId })` or pass `{ groupId }` for a group.
@@ -594,7 +616,7 @@ await client.postGroupMessage(group.id, {
 }, randomUUID());
 ```
 
-In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Text addresses accept `@Name` and `＠Name` when the name identifies a single active Bot. Exact spelling takes precedence. If both `Codex` and `codex` belong to the room, `@Codex` addresses the first and `@codex` the second. An ambiguous spelling such as `@CODEX` does not establish a recipient. Use `@everyone` to ask the room to take turns. The default router also recognizes a Bot name followed by a Chinese comma and a question. In eligible rooms, Agent Core can interpret a request for everyone to share their views, including requests written in Chinese. The standard router rejects a text address to more than eight distinct Bots with `400 too_many_recipients` before storing the message or starting any work. Select a smaller audience and resend. Initial group chat pages report `standardAddresses` so clients can preview this grammar when available.
+In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Place `@Name` or `＠Name` at the start of a line, after a supported separator such as a comma or after another address. Each name must identify a single active Bot. Exact spelling takes precedence. If both `Codex` and `codex` belong to the room, `@Codex` addresses the first and `@codex` the second. An ambiguous spelling such as `@CODEX` does not establish a recipient. A standalone `@everyone` can select the entire room even after introductory words. Put examples in quotes or backticks to keep them out of routing. Bare names followed by punctuation do not establish a recipient. In eligible rooms, Agent Core can interpret a request for everyone to share their views, including requests written in Chinese. The standard router rejects a text address to more than eight distinct Bots with `400 too_many_recipients` before storing the message or starting any work. Select a smaller audience and resend. Initial group chat pages report `standardAddresses` so clients can preview this grammar when available.
 
 For a sequence of named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` Agent Core can select those speakers in one metered routing call before the first reply. The host checks the original roster, names and handoff policy. A directed turn cannot expand to everyone implicitly. Each receives the preceding public work when their turn starts. Omit explicit IDs for model-assisted speaker selection. Supply ordered IDs and `replyMode: "sequential"` for a predetermined sequence. Names in examples and ambiguous names do not establish assignments.
 
@@ -616,11 +638,13 @@ A four-second timeout, an invalid decision, low confidence or insufficient model
 
 The initial dispatch does not include subsequent turns. Observe the room to see who actually responded. For turns started by a published Bot reply, entries in `groupChat().runs` and `group.run.state_changed` events can include `invitationMessageId`. Use it to display progress below that reply. Keep `sourceMessageId` for the original request and as a fallback when the reply is unavailable.
 
-A Bot can ask a teammate to join by starting a new line in its public reply with `@Name` and a question. The default router also accepts direct invitations in Chinese that ask `@Name` to reply, including invitations after Chinese sentence punctuation. The host checks group membership and handoff policy. In a single-speaker exchange a direct `@Name` can invite a previous speaker back after their turn finishes. Each published invitation can schedule that recipient once. A repeated identical invitation from the same sender to the same recipient cannot restart work on the same human message. The host stops adding public invitations once the round has 32 runs, including the initial assignments. Each turn consumes the usual model budget. A Bot cannot invite itself or queue a second response for a teammate already answering that request. Broadcasts, parallel assignments and preselected schedules retain their original participation rules. Bot broadcasts, code blocks, quoted lines and echoes of addresses found only inside the human’s quoted material do not start a relay. Speakers see public replies to that same message, without importing unrelated later turns. An invitation conveys no private notes, file grants or approvals. Use `groupChat` or the group event stream to observe these later turns. Replaying a submission returns only the initial runs.
+The native `invite_speakers` tool publishes a Bot’s contribution and requests a public response from one or more eligible members. It accepts `public_reply` and an array of unique roster IDs in `bot_ids`. A plain message containing `@Name` never schedules a reply. The host verifies the tool receipt, publication, current membership and handoff policy. Use `delegate` to transfer a task or share selected files. Clients that require a fixed order can supply `mentionedBotIds` and `replyMode` up front, including when using a local CLI.
 
-When the user requests a relay and names the next speaker, a single inline request such as `result | @Reviewer take over` or `结果，@Reviewer 请复核` can also invite that speaker for the first time. Prefer a new line for general questions. Chat shows the linked run status under the invitation. A dotted mention alone has no linked assignment. Parallel replies appear as ready. Late replies to an earlier request retain their original reference and leave the sidebar preview on the latest request.
+In a single-speaker exchange a requested speaker can return after completing a turn. The same invitation from the same speaker to the same recipient cannot restart work on that human message. The host stops at 32 runs, including initial assignments. It skips self-invitations and teammates already answering. Broadcasts, parallel assignments and preselected schedules keep their participation limits. Speakers see public replies to that message. An invitation conveys no private notes, file grants or approvals. Observe subsequent runs through `groupChat` or group events. Replaying a submission returns only the initial runs.
 
-For a text exercise, end the group message with a separate sentence such as `No tools.` or `不用工具，不访问文件。` to omit the host tool catalog for that turn. Native room context remains available. In a directed text-only relay that explicitly asks the first Bot to tag the next speaker, its public reply starts the next step. This optimization preserves tools for model-based audience selection, attached files, private delegation, triggers, hosted execution and automatic teams. It does not change permissions. To resume an incomplete relay, quote the last verified result and explicitly address the next Bot in a new message.
+Chat shows the linked run status under the public invitation. Highlighted mentions alone do not prove delivery. Parallel replies appear as ready. Late replies retain their original reference.
+
+For a text exercise, send `replyOptions: { toolMode: "text" }`. Eligible native room turns omit the host tool catalog and the built-in history search tools. Attachments, delegated child work, triggers, hosted execution and automatic teams retain their normal tools. Use explicit sequential recipients for a text-only relay. The strings `/room-text` and `/final` have no special meaning to the API.
 
 When the human explicitly requests a single teammate to speak without a proxy response, the host can use the authorized handoff path to deliver that turn under the teammate’s identity. Check the child run and its delivery receipt before treating a transfer as complete. A model-generated tool envelope cannot start a task.
 
@@ -704,8 +728,8 @@ In private chats a plain message from the task owner answers a single pending
 `ask_user` that accepts custom text. The dispatch returns the existing run
 and a new user message. Replaying the same key returns the same receipt.
 To bind the answer to the displayed question, pass its `answerToActionId` on
-the private dispatch. This also works with `steerIfActive: true`, where
-short status or stop commands still take priority. A stale ID returns
+the private dispatch. This also works with `steerIfActive: true`. A structured
+control can carry the question ID to guard against stale actions. A stale ID returns
 `409 action_unavailable`. To queue a separate message while a question is
 pending, set `answerToActionId: null` and omit steering. Ordinary steering,
 quotes, attachments, closed choices and authorization prompts keep their usual behavior.

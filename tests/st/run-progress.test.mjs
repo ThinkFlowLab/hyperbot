@@ -8,12 +8,13 @@ import { createExecutionSession } from "../../packages/execution/dist/session.js
 import { RunProgressTools } from "../../packages/execution/dist/run-progress-tool.js";
 import { testDirectory } from "../support/process.mjs";
 
-test("search access blockers use only the status from failed searches and respect final-only requests", () => {
+test("search access blockers use only the status from failed searches independently of user wording", () => {
   const failed = { status: "unavailable", httpStatus: 402, untrustedSources: [], detail: "private" };
   const content = JSON.stringify(failed);
   assert.match(searchAccessBlocker("帮我查一下", content), /搜索服务.*402/);
   assert.doesNotMatch(searchAccessBlocker("Research it", content), /private/);
-  assert.equal(searchAccessBlocker("只输出答案", content), undefined);
+  assert.equal(searchAccessBlocker("/final\n只输出答案", content), searchAccessBlocker("查找", content));
+  assert.match(searchAccessBlocker("翻译‘只输出答案’", content), /402/);
   for (const fields of [{ status: "ok" }, { httpStatus: 503 }, { untrustedSources: ["source"] }]) {
     assert.equal(searchAccessBlocker("Research it", JSON.stringify({ ...failed, ...fields })), undefined);
   }
@@ -112,6 +113,35 @@ test("report_progress persists redacted milestones across restart and stays sepa
   assert.deepEqual(reloaded?.progressUpdates, done.progressUpdates);
   const listed = reopened.listRuns(conv.id);
   assert.deepEqual(listed[0]?.progressUpdates, done.progressUpdates);
+});
+
+test("per-turn progress uses the configured interval and honors both off switches", async t => {
+  const store = new Store(":memory:");
+  const bot = store.createBot("Worker", "Work steadily.");
+  let now = Date.now();
+  const session = createExecutionSession({
+    store, runtime: {}, compressor: new RecentTurns(), memories: store.memories,
+    retriever: stubRetriever, clock: () => now, progressPolicy: { checkinIntervalMs: 90000 },
+  });
+  t.after(async () => { await session.close(); store.close(); });
+  const turn = progress => {
+    const chat = store.createConversation(bot.id, localAdmin.userId);
+    const { run } = store.enqueue(bot.id, chat.id, "/final", chat.id, localAdmin, { replyOptions: { progress } });
+    assert.equal(store.claim().id, run.id);
+    return run.id;
+  };
+  const ids = [turn({ mode: "auto" }), turn({ mode: "detailed" }), turn({ checkinIntervalMs: 5000 }),
+    turn({ checkinIntervalMs: 0 }), turn({ mode: "off", checkinIntervalMs: 5000 })];
+  const start = Math.max(...store.activeProgressCandidates().map(c => Date.parse(c.startedAt)));
+  const visibleAt = elapsed => {
+    now = start + elapsed;
+    session.queue.emitProgressCheckins();
+    return ids.map(id => !!store.getRun(id).progressUpdates?.length);
+  };
+  assert.deepEqual(visibleAt(1000), [false, false, false, false, false]);
+  assert.deepEqual(visibleAt(5000), [false, false, true, false, false]);
+  assert.deepEqual(visibleAt(30000), [false, true, true, false, false]);
+  assert.deepEqual(visibleAt(90000), [true, true, true, false, false]);
 });
 
 test("periodic check-ins fire during running and waiting_child, and stop on cancel", async (t) => {
@@ -278,4 +308,40 @@ test("two hours of check-ins leave room for fresh findings and preserve blockers
   const updates = store.getRun(run.id).progressUpdates;
   assert.deepEqual(updates.map(u => u.kind), ["blocker", "checkin", "checkin", "result"]);
   assert.equal(updates.at(-1).sequence, 82);
+});
+
+test("failed stop receipt rolls back cancellation and a replay never targets the next run", async t => {
+  const path = join(await testDirectory(t, "stop-rollback-"), "state.sqlite");
+  let store = new Store(path);
+  t.after(() => store.close());
+  const bot = store.createBot("Planner", "Help.");
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  const first = store.enqueue(bot.id, chat.id, "First", "first").run;
+  const lease = store.claim();
+  assert.equal(lease.id, first.id);
+  const next = store.enqueue(bot.id, chat.id, "Next", "next").run;
+  const cancel = () => store.handleActiveFollowUp(chat.id, bot.id, localAdmin, "same-key", "cancel");
+  const insert = t.mock.method(store.conversations, "insert", () => { throw new Error("receipt unavailable"); });
+  assert.throws(cancel, /receipt unavailable/);
+  insert.mock.restore();
+  assert.equal(store.getRun(first.id).state, "running");
+  const receipt = cancel();
+  assert.equal(receipt.dispatch.runs[0].id, first.id);
+  assert.equal(store.getRun(first.id).state, "cancelled");
+  store.releaseRunLease(lease);
+  store.close();
+  store = new Store(path);
+  assert.equal(cancel().dispatch.reply.id, receipt.dispatch.reply.id);
+  assert.equal(store.handleActiveFollowUp(chat.id, bot.id, localAdmin, "late", "cancel"), undefined);
+  assert.equal(store.handleActiveFollowUp(chat.id, bot.id, localAdmin, "same-key", "status"),
+    "idempotency_conflict");
+  assert.equal(store.getRun(next.id).state, "queued");
+  assert.equal(store.claim().id, next.id);
+  store.db.prepare(`INSERT INTO tool_calls
+    (id, run_id, continuation, interrupt_id, model_call_id, name, version, parameters, status, attempt, effect)
+    VALUES ('write', ?, 'step', 'pause', 'call', 'save_text_artifact', '1', '{}', 'executing', ?, 'write')`
+  ).run(next.id, store.getRun(next.id).attempt ?? 0);
+  const uncertain = store.handleActiveFollowUp(chat.id, bot.id, localAdmin, "another-key", "cancel");
+  assert.equal(uncertain.dispatch.runs[0].error, "tool_outcome_unknown");
+  assert.match(uncertain.dispatch.reply.text, /outcome is unknown/);
 });

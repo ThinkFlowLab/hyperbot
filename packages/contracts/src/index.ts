@@ -319,7 +319,10 @@ export interface ScheduleOccurrence {
 export interface Group { id: string; name: string; ownerId: string }
 export type MemberKind = "user" | "bot";
 const separator = /^(?:$|[\s,，、:：!?！？。.;；])/u;
-const invitationStart = /(?:^|[。！？!?；;])\s*(?:(?:有请|请|麻烦|please)\s*)?$/iu;
+// Only structural address positions dispatch. Prose around an @mention
+// is never classified as an invitation, a negation or an example.
+const invitationStart = /(?:^|[。！？!?；;])\s*$/u;
+const addressStart = /(?:^|[。！？!?；;，、,])\s*$/u;
 const broadcast = /^(?:everyone|all|所有人|全体成员)(?=$|[\s,，、:：!?！？。.;；])/iu;
 
 // Prefer a unique exact spelling. A case-insensitive fallback is safe only
@@ -331,7 +334,7 @@ export function roomMember<T extends { name: string }>(members: readonly T[], na
   return folded.length === 1 ? folded[0] : undefined;
 }
 
-/** Resolve the entire audience before enforcing limits. With explicit addresses, skip bare names. */
+/** Resolve the entire audience before enforcing limits. Bot address highlighting is independent of invitation receipts. */
 export function groupAddresses(text: string, members: readonly { id: string; name: string }[], author: "bot" | "user", explicit = false) {
   const ids = new Set<string>();
   const names = members.map(({ id, name }) => ({ id, name: name.trim() }))
@@ -355,29 +358,29 @@ export function groupAddresses(text: string, members: readonly { id: string; nam
         }
       }
     }
+    let addressedThrough = 0;
     for (const match of input.matchAll(/(?:^|[\s，、,：:。！？；;!?])([@＠])/gu)) {
-      const prefix = input.slice(Math.max(0, match.index - 16), match.index).trim();
-      if (author === "bot" && !invitationStart.test(input.slice(0, match.index + match[0].length - 1))) continue;
-      if (author === "user" && /(?:用|提及|输入|写出|示例|type|write|example)$/iu.test(prefix)) continue;
+      const addressIndex = match.index + match[0].length - 1;
+      const prefix = input.slice(addressedThrough, addressIndex);
       const tail = input.slice(match.index + match[0].length);
+      // A standalone broadcast is an explicit audience token. Keep the
+      // recipient limit active even when the first token follows prose.
       if (broadcast.test(tail)) {
-        if (author === "user") return members.map(({ id }) => id);
+        if (author === "user" && (!ids.size || addressStart.test(prefix))) return members.map(({ id }) => id);
         continue;
       }
+      if (!(author === "bot" ? invitationStart : addressStart).test(prefix)) continue;
       // An explicit roster ID already resolved this leading address.
       if (identified && match.index === 0) continue;
       const folded = tail.toLowerCase();
       const found = names.find(({ name }) => folded.startsWith(name.toLowerCase()) && separator.test(tail.slice(name.length)));
-      const member = found && roomMember(names, tail.slice(0, found.name.length));
-      if (member) ids.add(member.id);
+      if (!found) continue;
+      const member = roomMember(names, tail.slice(0, found.name.length));
+      if (member) {
+        ids.add(member.id);
+        if (author === "user") addressedThrough = addressIndex + 1 + found.name.length;
+      }
     }
-  }
-  if (author === "user" && !explicit && !ids.size) {
-    // A vocative is different from talking about another member in a sentence.
-    const input = text.trim();
-    const found = names.find(({ name }) => input.toLowerCase().startsWith(name.toLowerCase()) && /^[,，:：]/u.test(input.slice(name.length)));
-    const member = found && roomMember(names, input.slice(0, found.name.length));
-    if (member) ids.add(member.id);
   }
   return [...ids];
 }
@@ -463,7 +466,27 @@ export interface MessageEvent {
   id: number; at: string; conversationId: string; type: "conversation.message.created"; message: Message;
 }
 export interface GroupDispatch { message: GroupMessage; runs: Run[]; steering?: RunSteeringReceipt }
+export type ConversationControl = "status" | "cancel";
+
+/** Optional client-side shortcuts. The message API treats plain input as data. */
+export function parseChatCommand(text: string): ConversationControl | undefined {
+  switch (text.trim()) {
+    case "/status": return "status";
+    case "/stop":
+    case "/cancel": return "cancel";
+    default: return undefined;
+  }
+}
+
+export interface ReplyOptions {
+  reasoningEffort?: "auto" | "off" | "low" | "medium" | "high";
+  progress?: { mode?: "off" | "auto" | "detailed"; opening?: boolean; checkinIntervalMs?: number };
+  /** For native human room turns only. Does not override a file or automation grant. */
+  toolMode?: "text" | "auto";
+}
+
 export interface GroupMessageInput {
+  replyOptions?: ReplyOptions;
   /** For two to eight explicitly selected Bots. Sequential replies see prior public answers. */
   replyMode?: "parallel" | "sequential";
   input: string;
@@ -474,6 +497,9 @@ export interface GroupMessageInput {
   steerIfActive?: boolean;
 }
 export interface MessageInput extends GroupMessageInput {
+  replyOptions?: Omit<ReplyOptions, "toolMode">;
+  /** Explicit private task control. Send with an empty input and no attachments. */
+  control?: ConversationControl;
   /** Private dispatch only. Bind a free-text answer to this question, or use null to queue explicitly. */
   answerToActionId?: string | null;
 }
@@ -921,6 +947,8 @@ export interface RunHooks {
 }
 
 export interface ContinuationToolReceipt {
+  /** Same-attempt handle for revisiting a truncated result through read_tool_result. */
+  resultId?: string;
   name: string;
   effect?: ToolDefinition["effect"];
   ok: boolean;
@@ -958,6 +986,9 @@ export interface ExecutionRequest extends ContextModelInput {
   agentHost?: AgentHostGrant;
   steeringRevision?: string;
   replyPacing?: "adaptive-v1";
+  reasoningEffort?: ReplyOptions["reasoningEffort"];
+  replyOpening?: boolean;
+  groupTextOnly?: boolean;
   nativeWindowTokens?: number | "auto";
   hostHistory?: Turn[] | HostHistoryMessage[];
   nativeFinalization?: "final_answer";

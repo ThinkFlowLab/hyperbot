@@ -76,15 +76,11 @@ test("local group speakers follow the collective schedule and use isolated publi
   assert.deepEqual(answers.map(a => a.turn.room.invitation), [undefined, undefined, undefined]);
 });
 
-test("local public invitations use exact case and pass the inviting message as the task", async t => {
+test("local public replies cannot turn an exact address into an invitation", async t => {
   const { ask, turns, bots } = await room(t);
   const invite = "@Codex 哈喽，能收到我的消息吗？";
-  assert.deepEqual(await ask("你们可以互相@", all, { ...replies, codex: invite }, [bots[1].id]), [invite, "One"]);
-  const calls = await turns();
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1].turn.room.invitation, { from: "codex", text: invite });
-  assert.equal(calls[1].turn.bot.name, "Codex");
-  assert.doesNotMatch(JSON.stringify(calls[1].turn), /private-role-codex/);
+  assert.deepEqual(await ask("你们可以互相@", all, { ...replies, codex: invite }, [bots[1].id]), [invite]);
+  assert.equal((await turns()).length, 1);
 });
 
 test("local ordered selection preserves the addressed speaker, explicit scope and safe fallback", async t => {
@@ -95,22 +91,26 @@ test("local ordered selection preserves the addressed speaker, explicit scope an
   assert.equal((await turns()).filter(t => t.turn.new_message).length, 2);
 });
 
-test("mixed groups deliver invitations in both directions across the Worker and local CLI", async t => {
+test("mixed groups deliver tool invitations to a local CLI and leave plaintext mentions inert", async t => {
   const toLocal = "@codex Please check the numbers.";
   const toWorker = "@Reviewer Can you check this?";
-  let reply = toLocal;
+  let reply = toLocal, recipient;
   const model = await startFakeModel(t, (body, response) => {
     const system = body.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
     const content = system.startsWith("Write a brief opening line") ? ""
       : JSON.stringify(body.messages).includes('"decision":"ignore|respond|intervene"')
         ? JSON.stringify({ decision: "respond", effort: "quick", reason: "addressed" }) : reply;
-    modelReply(response, body, { role: "assistant", content }, { id: randomUUID(), model: "room-fixture" });
+    const message = content === toLocal ? { role: "assistant", content: null, tool_calls: [{ id: "invite",
+      type: "function", function: { name: "invite_speakers", arguments: JSON.stringify({ bot_ids: [recipient], public_reply: content }) } }] }
+      : { role: "assistant", content };
+    modelReply(response, body, message, { id: randomUUID(), model: "room-fixture" });
   });
   const { ask, turns, bots } = await room(t, { name: "room-fixture", url: model.url });
+  recipient = bots[1].id;
   assert.deepEqual(await ask("Invite a teammate", all, replies, [bots[2].id]), [toLocal, "Two"]);
   assert.deepEqual((await turns())[0].turn.room.invitation, { from: "Reviewer", text: toLocal });
   reply = "Checked.";
-  assert.deepEqual(await ask("Request review", all, { ...replies, Codex: toWorker }, [bots[0].id]), [toWorker, reply]);
+  assert.deepEqual(await ask("Request review", all, { ...replies, Codex: toWorker }, [bots[0].id]), [toWorker]);
 });
 
 test("local scheduling cannot expand a directed request or duplicate an explicit broadcast", async t => {

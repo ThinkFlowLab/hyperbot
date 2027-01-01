@@ -709,3 +709,24 @@ an independent read in the resumed run. Run
 `node --test tests/st/run-continuation.test.mjs` and
 `.venv/bin/python tests/support/worker-stream.test.py` to check the final
 round, missing progress tools and denied capabilities as well.
+
+## Keep evidence accessible when a task continues
+
+Two independent AppWorld trajectories repeated unchanged operations after
+the first checkpoint. The checkpoint retained a short summary but lacked a
+way to revisit the rest of an inline result. Exercise the
+[restart path](../../tests/st/run-continuation.test.mjs) and
+[page reader](../../tests/unit/tool-results.test.mjs) with
+`node --test tests/st/run-continuation.test.mjs tests/unit/tool-results.test.mjs`.
+Retrieve a detail beyond the summary without replaying the operation.
+Reject a reference without a current attempt receipt or a matching checkpoint
+when the original result fit inline.
+
+## Leave the last action available before native finalization
+
+Two isolated AppWorld tasks reached the final continuation round without
+satisfying the simulator. The budget notice reserved an answer slot even
+though Agent Core already supplies a separate tool-free call at the limit.
+Exercise [the native continuation test](../../tests/st/run-continuation.test.mjs)
+with `node --test tests/st/run-continuation.test.mjs`. Require the final
+verification result to reach the answer and keep the same iteration cap.

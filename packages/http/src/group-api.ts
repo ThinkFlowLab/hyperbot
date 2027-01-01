@@ -3,6 +3,7 @@ import { hostExecutionInputLimit, type MemberKind } from "@hyperbot/contracts";
 import type { Principal } from "@hyperbot/persistence/access";
 import { serveEvents } from "./events.js";
 import { sendBotAvatar } from "./bot-api.js";
+import { readReplyOptions } from "./reply-options.js";
 import { steerMessage } from "./steering-api.js";
 import { field, issue, requestKey, value } from "./http.js";
 import type { RuntimeStore } from "@hyperbot/persistence";
@@ -225,11 +226,14 @@ export function submitGroupMessage(store: RuntimeStore, wake: () => void, id: st
   if (value(request.body, "answerToActionId") !== undefined) return issue(reply, 400, "invalid_action_response");
   const steerIfActive = value(request.body, "steerIfActive");
   if (steerIfActive !== undefined && typeof steerIfActive !== "boolean") return issue(reply, 400, "invalid_request");
+  if (value(request.body, "control") !== undefined) return issue(reply, 400, "invalid_request");
+  const replyOptions = readReplyOptions(value(request.body, "replyOptions"), true);
+  if (replyOptions === null || (replyOptions && steerIfActive)) return issue(reply, 400, "invalid_reply_options");
   if (steerIfActive && canSteer && !handoff && !quote && files.length === 0) {
     const steered = steerMessage(store, canSteer, request, reply, id, key, input, true, mentionedBotIds, canonical);
     if (steered) return steered;
   }
-  const result = store.postGroup(id, input, mentionedBotIds, handoff ?? null, key, request.principal, files, quote, mode);
+  const result = store.postGroup(id, input, mentionedBotIds, handoff ?? null, key, request.principal, files, quote, mode, replyOptions);
   if ("error" in result && (result.error === "too_many_recipients" || result.error === "invalid_mentions")) return issue(reply, 400, result.error);
   if ("error" in result && result.error === "group_routing_unavailable") return issue(reply, 503, result.error);
   if ("error" in result && result.error === "handoff_policy_denied") return issue(reply, 403, result.error);

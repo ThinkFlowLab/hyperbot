@@ -349,6 +349,7 @@ class RunHooks(ProtocolModel):
 
 
 class ContinuationToolReceipt(ProtocolModel):
+    resultId: str | None = Field(default=None, min_length=36, max_length=36)
     name: ToolName
     effect: Literal["read", "write", "user_input", "desktop", "handoff"] | None = None
     ok: bool
@@ -392,6 +393,9 @@ class ExecutionRequest(RunRequest):
     toolCatalog: ToolCatalog | None = None
     agentHost: AgentHostGrant | None = None
     replyPacing: Literal["adaptive-v1"] | None = None
+    reasoningEffort: Literal["auto", "off", "low", "medium", "high"] | None = None
+    replyOpening: bool | None = None
+    groupTextOnly: bool | None = None
     steeringRevision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     nativeFinalization: Literal["final_answer"] | None = None
     nativeToolIterations: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | None = None

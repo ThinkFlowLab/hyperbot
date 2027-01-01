@@ -14,9 +14,16 @@ async function room(t, policy) {
   const { id } = store.groups.create("Round", localAdmin.userId);
   const bots = ["Atlas", "Reviewer", "Editor"].map(name => store.createBot(name, "Reply in the group."));
   for (const bot of bots) store.groups.addMember(id, "bot", bot.id);
-  const post = (text, key = text, quote) => store.postGroup(id, text, [], null, key, localAdmin, [], quote).dispatch;
-  const finish = (run, text) => {
-    store.finish(run.id, "succeeded", text, null);
+  const post = (text, key = text, quote, options) => store.postGroup(id, text, [], null, key, localAdmin, [], quote, undefined, options).dispatch;
+  const finish = (run, text, ...indices) => {
+    if (indices.length) {
+      store.tools.createPause(run.id, "invite", [{ interruptId: "i", callId: "c", name: "invite_speakers",
+        binding: "handoff:invite", definition: { effect: "handoff", version: "1" },
+        parameters: { bot_ids: indices.map(i => bots[i].id), public_reply: text } }], Date.now() + 60_000);
+      const [call] = store.tools.calls(store.tools.pause(run.id));
+      assert(store.tools.beginCall(call.id));
+      if (!store.completeInvitation(run.id, call.id)) store.finish(run.id, "succeeded", text, null);
+    } else store.finish(run.id, "succeeded", text, null);
     store.releaseRunLease(run);
   };
   return { store, id, bots, post, finish, addresses: messageRouter.addresses };
@@ -37,11 +44,18 @@ test("room addresses respect explicit scope, quoted speech, names, email and amb
   const { bots, addresses } = await room(t);
   const [a, b, c] = bots.map(bot => bot.id);
   assert.deepEqual(addresses("＠Reviewer，@Atlas @Atlas", bots, "user"), [b, a]);
-  assert.deepEqual(addresses("Editor：你觉得呢？", bots, "user"), [c]);
-  assert.deepEqual(addresses("@everyone 说两句", bots, "user"), [a, b, c]);
+  assert.deepEqual(addresses("Editor：你觉得呢？", bots, "user"), []);
+  for (const text of ["@everyone 说两句", "Please @everyone review", "Bonjour @all !", "各位 ＠所有人 请确认"]) {
+    assert.deepEqual(addresses(text, bots, "user"), [a, b, c], text);
+  }
+  for (const text of ["Discuss `@everyone`", "说说“@everyone”", "> @everyone", "team@everyone.org"]) {
+    assert.deepEqual(addresses(text, bots, "user"), [], text);
+  }
+  assert.deepEqual(addresses("@Atlas explain @everyone", bots, "user"), [a]);
   assert.deepEqual(addresses("大家各自说一下", bots, "user"), []);
   assert.deepEqual(addresses("Could each of you share a thought?", bots, "user"), []);
   assert.deepEqual(addresses("大家好", bots, "user"), []);
+  assert.deepEqual(addresses("Editor，hello", bots, "user"), []);
   assert.deepEqual(addresses("@Atlas 用 @Reviewer 开头问他", bots, "user"), [a]);
   const variants = [...bots, { id: "another", name: "atlas" }];
   for (const author of ["user", "bot"]) {
@@ -61,7 +75,7 @@ test("a public invitation relays the draft once, with a stable human dispatch an
   const root = store.claim();
   assert.equal(root.botId, a.id);
   assert.equal(store.steerConversation(id, true, localAdmin, "steer", "@Editor 另起一题", [], () => true), undefined);
-  finish(root, "故园月明。\n@Reviewer 你怎么看？");
+  finish(root, "故园月明。\n@Reviewer 你怎么看？", 1);
   const reviewer = store.claim();
   assert.equal(reviewer.botId, b.id);
   const invitation = store.groups.replyForRun(id, root.id);
@@ -74,7 +88,7 @@ test("a public invitation relays the draft once, with a stable human dispatch an
   assert.deepEqual(store.handoffTargets(reviewer.id).bots.map(bot => bot.id), [c.id]);
   const later = post("@Atlas unrelated");
   assert.deepEqual(store.historyBefore(reviewer).map(m => m.value.text), ["故园月明。\n@Reviewer 你怎么看？"]);
-  finish(reviewer, "可删第二个字。\n@Editor 请润色\n> @Atlas 不要重复");
+  finish(reviewer, "可删第二个字。\n@Editor 请润色\n> @Atlas 不要重复", 2);
   const other = store.claim();
   assert.equal(other.id, later.runs[0].id);
   finish(other, "unrelated");
@@ -108,11 +122,11 @@ test("public invitations honor handoff policy at delivery and again at execution
   let allowed = false;
   const { post, store, finish } = await room(t, { allows: () => allowed });
   post("@Atlas first");
-  finish(store.claim(), "@Reviewer please");
+  finish(store.claim(), "@Reviewer please", 1);
   assert.equal(store.claim(), undefined);
   allowed = true;
   post("@Atlas next");
-  finish(store.claim(), "@Reviewer please");
+  finish(store.claim(), "@Reviewer please", 1);
   allowed = false;
   const receiver = store.claim();
   if (receiver) {
@@ -122,15 +136,15 @@ test("public invitations honor handoff policy at delivery and again at execution
   }
 });
 
-test("direct invitations in natural speech accept exact member identifiers but not other text", async t => {
+test("display highlights resolve exact member identifiers without issuing an invitation", async t => {
   const { bots, addresses } = await room(t);
   const target = bots[2].id;
   for (const text of [
-    "请 @Editor 发言", "评论结束。@Editor 定稿。", "有请 ＠Editor，定稿。",
+    "@Editor 发言", "评论结束。@Editor 定稿。", "＠Editor，定稿。",
     "@Editor（" + target + "） 请定稿。", "Editor（" + target + "），请定稿。",
   ]) assert.deepEqual(addresses(text, bots, "bot"), [target], text);
   for (const text of [
-    "转述 @Editor 的话。", "@Editor（" + bots[0].id + "） 请定稿。",
+    "转述 @Editor 的话。", "请 @Editor 发言", "有请 ＠Editor，定稿。", "@Editor（" + bots[0].id + "） 请定稿。",
     "Editor（unknown），请定稿。", "> 请 @Editor 发言", "Example: @Editor hello",
     "Please @everyone reply", "请 @NonMember 回复",
   ]) assert.deepEqual(addresses(text, bots, "bot"), [], text);
@@ -377,7 +391,7 @@ test("repeating a quoted address does not invite a peer, but a direct invitation
     assert.equal(store.claim(), undefined);
   }
   post("@Atlas Ask for another view");
-  finish(store.claim(), "My view; @Reviewer Your turn?");
+  finish(store.claim(), "My view; @Reviewer Your turn?", 1);
   assert.equal(store.claim().botId, b.id);
 });
 
@@ -433,7 +447,7 @@ test("direct invitations can return to previous speakers beyond eight turns", as
     assert.equal(item.sourceMessageId, start.message.id);
     if (previous) assert.equal(item.invitationMessageId, store.groups.replyForRun(id, previous.id).id);
     const to = i % 2 ? "Atlas" : "Reviewer";
-    finish(current, i === 13 ? "> @Atlas example\n@Reviewer self" : `Draft ${i}\n@${to} next\n@${to} one more`);
+    finish(current, i === 13 ? "> @Atlas example\n@Reviewer self" : `Draft ${i}\n@${to} next\n@${to} one more`, ...(i === 13 ? [] : [i % 2 ? 0 : 1]));
     previous = current;
   }
   assert.equal(store.claim(), undefined);
@@ -445,19 +459,19 @@ test("a return invitation cannot bypass a revoked handoff or a pending sibling",
   let allowed = true;
   const { store, post, finish } = await room(t, { allows: () => allowed });
   post("@Atlas start");
-  finish(store.claim(), "@Reviewer review\n@Editor edit");
+  finish(store.claim(), "@Reviewer review\n@Editor edit", 1, 2);
   const reviewer = store.claim();
-  finish(reviewer, "@Editor still working?");
+  finish(reviewer, "@Editor still working?", 2);
   allowed = false;
   const editor = store.claim();
-  if (editor) finish(editor, "@Atlas revise");
+  if (editor) finish(editor, "@Atlas revise", 0);
   assert.equal(store.claim(), undefined);
   allowed = true;
   post("@Atlas another");
-  finish(store.claim(), "@Reviewer please check");
+  finish(store.claim(), "@Reviewer please check", 1);
   const next = store.claim();
   allowed = false;
-  finish(next, "@Atlas revise");
+  finish(next, "@Atlas revise", 0);
   assert.equal(store.claim(), undefined);
 });
 
@@ -543,10 +557,10 @@ test("a compact public relay crosses two hops without interpreting table cells a
     "“Q｜@Editor 接第三棒”", "> Q｜@Editor 接第三棒", "Q｜@Editor 接棒 | more"])
     assert.deepEqual(addresses(text, [a, b, c], "bot"), [], text);
   const first = post("@Atlas relay to Reviewer then Editor");
-  finish(store.claim(), "Draft 17\n@Reviewer check");
+  finish(store.claim(), "Draft 17\n@Reviewer check", 1);
   const second = store.claim();
   assert.equal(second.botId, b.id);
-  finish(second, "KMRT｜金额 68｜@Editor 接第三棒");
+  finish(second, "KMRT｜金额 68\n@Editor 接第三棒", 2);
   const third = store.claim();
   assert.equal(third?.botId, c.id);
   assert.equal(store.groupChatPage(id).runs.at(-1).invitationMessageId, store.groups.replyForRun(id, second.id).id);
@@ -559,9 +573,9 @@ test("repeated identical public requests cannot loop but a fresh human round can
   const { store, post, finish } = await room(t);
   for (const key of ["first", "fresh"]) {
     post("@Atlas start", key);
-    finish(store.claim(), "@Reviewer review");
-    finish(store.claim(), "@Atlas revise");
-    finish(store.claim(), "@Reviewer review");
+    finish(store.claim(), "@Reviewer review", 1);
+    finish(store.claim(), "@Atlas revise", 0);
+    finish(store.claim(), "@Reviewer review", 1);
     assert.equal(store.claim(), undefined);
   }
 });
@@ -569,7 +583,7 @@ test("repeated identical public requests cannot loop but a fresh human round can
 test("even changing invitation text has a finite public round budget", async t => {
   const { store, post, finish } = await room(t);
   post("@Atlas start");
-  for (let i = 0; i < 32; i++) finish(store.claim(), (i % 2 ? "@Atlas " : "@Reviewer ") + i);
+  for (let i = 0; i < 32; i++) finish(store.claim(), (i % 2 ? "@Atlas " : "@Reviewer ") + i, i % 2 ? 0 : 1);
   assert.equal(store.claim(), undefined);
 });
 
@@ -616,9 +630,11 @@ test("scheduled model input identifies only visible evidence from this human tur
   assert.equal(chooseRoom(store, store.claim(), [], false).roundReplyIds, undefined);
 });
 
-test("an inline relay request only reaches a peer named in the human relay", async t => {
+test("only a committed invitation can dispatch a peer, regardless of wording", async t => {
   const { store, post, finish, bots: [, reviewer] } = await room(t);
   for (const [input, output] of [
+    ["@Atlas 点名 Reviewer 接棒", "@Reviewer please review"],
+    ["@Atlas 点名 Reviewer 接棒", "金额533\n@Reviewer 请审核"],
     ["@Atlas 点名 Reviewer 接棒", "金额533，@Editor 请审核"],
     ["@Atlas Discuss Reviewer", "金额533，@Reviewer 请审核"],
     ["@Atlas 不要点名 Reviewer", "金额533，@Reviewer 接棒"],
@@ -639,23 +655,33 @@ test("an inline relay request only reaches a peer named in the human relay", asy
   for (const text of ["金额533，@Reviewer 请审核", "金额533，@Reviewer接棒复述", "金额533，请 @Reviewer 接棒"]) {
     post("@Atlas 点名 Reviewer 接棒", "relay-" + text);
     finish(store.claim(), text);
+    assert.equal(store.claim(), undefined);
+  }
+  for (const text of ["@Atlas 点名 Reviewer 接棒", "@Atlas Draft a paragraph"]) {
+    post(text, "direct-" + text);
+    finish(store.claim(), "金额533\n@Reviewer 请审核", 1);
     const next = store.claim();
     assert.equal(next?.botId, reviewer.id);
     finish(next, "Done");
   }
 });
 
-test("the lean tool catalog requires an assigned text-only room turn", async t => {
+test("the lean tool catalog requires an explicit room mode", async t => {
   const { store, post, finish } = await room(t);
+  post("@Atlas Answer.", "text", undefined, { toolMode: "text" });
+  const text = store.claim();
+  assert.equal(store.canOmitGroupTools(text.id), true);
+  finish(text, "OK");
   for (const [input, omit] of [
-    ["@Atlas Answer. No tools.", true],
-    ["@Atlas 回答。不用工具，不访问文件。", true],
+    ["/room-text\n@Atlas Answer.", false],
+    ["@Atlas Answer. No tools.", false],
+    ["@Atlas 回答。不用工具，不访问文件。", false],
     ["@Atlas Answer. No tools?", false],
     ["@Atlas Translate.\n> No tools.", false],
     ["@Atlas Explain.\n```\nNo tools.\n```", false],
     ["Everyone share an idea. No tools.", false],
     ["@Atlas Compare with Reviewer. No tools.", false],
-    ["@Atlas 请点名 Reviewer 接棒。不用工具。", true],
+    ["@Atlas 请点名 Reviewer 接棒。不用工具。", false],
     ["@Atlas 不要点名 Reviewer 接棒。不用工具。", false],
   ]) {
     post(input);

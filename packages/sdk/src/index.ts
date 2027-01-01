@@ -1,3 +1,4 @@
+export { parseChatCommand, type ConversationControl, type ReplyOptions } from "@hyperbot/contracts";
 import type { LocalHarness, LocalHarnessCheck, ChatArchive, McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
 import type { VaultInput, VaultMetadata, VaultRevision, OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,
@@ -710,6 +711,10 @@ export class HyperbotClient {
   conversationMessages(conversationId: string, after?: string): Promise<Message[]> {
     const query = after ? `?after=${encodeURIComponent(after)}` : "";
     return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}/messages${query}`);
+  }
+
+  controlConversation(conversationId: string, control: "status" | "cancel", key: string, signal?: AbortSignal): Promise<MessageDispatch> {
+    return this.postMessage(conversationId, { input: "", control }, key, signal);
   }
 
   postMessage(conversationId: string, message: MessageInput, key: string, signal?: AbortSignal): Promise<MessageDispatch> {

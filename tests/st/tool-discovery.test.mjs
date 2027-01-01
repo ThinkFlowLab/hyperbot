@@ -163,7 +163,7 @@ test("one Agent Core search selects MCP, app and local schemas in a mixed catalo
   assert.deepEqual(requests.map(offered), [[eager], [eager, ...selected].sort()]);
 });
 
-test("broad native menus preload the requested app without a model routing turn", { timeout: 40_000 }, async t => {
+test("only model tool calls select apps even when the prompt contains an exact tool name", { timeout: 40_000 }, async t => {
   const directory = await testDirectory(t, "hyperbot-tool-menu-");
   const extension = join(directory, "apps.mjs");
   const actions = ["inbox", "calendar"].flatMap(app =>
@@ -189,9 +189,12 @@ test("broad native menus preload the requested app without a model routing turn"
     }] };
   `);
   const { url, requests } = await startFakeModel(t, (body, response) => {
-    const message = requests.length === 2 ? { role: "assistant", content: null, tool_calls: [{
-      id: "lookup", type: "function", function: { name: "read_inbox_tool", arguments: JSON.stringify({ slug: "INBOX_READ", arguments: {} }) },
-    }] } : { role: "assistant", content: "Done." };
+    const call = (name, args) => ({ role: "assistant", content: null, tool_calls: [{
+      id: "menu-call-" + requests.length, type: "function", function: { name, arguments: JSON.stringify(args) },
+    }] });
+    let message = { role: "assistant", content: "Done." };
+    if ([2, 5].includes(requests.length)) message = call("tool_search", { query: "select:find_inbox_tools", limit: 1 });
+    if ([3, 6].includes(requests.length)) message = call("read_inbox_tool", { slug: "INBOX_READ", arguments: {} });
     modelReply(response, body, message, { id: "menu-" + requests.length, model: "test-model" });
   });
   const { client } = await launchStack(t, {
@@ -199,24 +202,29 @@ test("broad native menus preload the requested app without a model routing turn"
     profile: await writeProfile(directory, [extension]),
   });
   const bot = await client.createBot("Reader", "Be brief.");
-  for (const text of ["Say hello.", "Check the inbox.", "Say hello."]) {
+  for (const text of ["Say hello.", "Check @inbox via read_inbox_tool.", "Check inbox please.", "Do not use read_inbox_tool."]) {
     const conversation = await client.createConversation(bot.id);
     const run = await client.sendMessage(conversation.id, text, randomUUID());
     assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Done.");
   }
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 8);
   const menus = requests.map(body => body.tools.map(tool => tool.function.name));
-  const [plain, lookup, continued, fresh] = menus;
+  const [plain, explicit, lookup, continued, prose, discovered, resumed, fresh] = menus;
+  assert.deepEqual(explicit, plain);
   assert(plain.includes("tool_search") && plain.includes("get_utc_time"));
-  assert(!plain.some(name => actions.includes(name) || ["spawn_agent", "generate_pptx"].includes(name)));
+  assert(plain.includes("spawn_agent") && plain.includes("wait_agent"));
+  assert(!plain.some(name => actions.includes(name) || name === "generate_pptx"));
   assert.deepEqual(lookup, [...plain, ...actions.slice(0, 3)]);
   assert.deepEqual(continued, lookup);
-  const schema = name => requests[1].tools.find(t => t.function.name === name).function.parameters;
+  const schema = name => requests[2].tools.find(t => t.function.name === name).function.parameters;
   const read = schema("read_inbox_tool");
   assert.deepEqual(read.required, ["slug", "arguments"]);
   assert.match(read.properties.arguments.description, /Use \{\}/);
   assert.deepEqual(schema("use_inbox_tool").properties.arguments, { type: "object" });
-  assert.match(requests[1].messages[0].content, /find_inbox_tools is ready/);
-  assert.match(requests[2].messages.at(-1).content, /Receipt from read_inbox_tool/);
+  assert.match(requests[3].messages.at(-1).content, /Receipt from read_inbox_tool/);
+  assert.deepEqual(prose, plain);
+  assert.deepEqual(discovered, lookup);
+  assert.deepEqual(resumed, lookup);
+  assert.match(requests[6].messages.at(-1).content, /Receipt from read_inbox_tool/);
   assert.deepEqual(fresh, plain);
 });

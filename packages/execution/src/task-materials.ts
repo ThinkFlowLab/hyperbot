@@ -121,14 +121,25 @@ export class HandoffTools implements ScopedToolProvider {
     if (!scope.groupId) return this.peerTools(scope);
     const targets = this.store.handoffTargets(scope.runId);
     const first = targets?.bots[0];
-    if (!targets || (!first && !targets.automatic)) return [];
+    const invitees = this.store.invitationTargets?.(scope.runId) ?? [];
+    const invitations: BoundTool[] = invitees.length ? [{ binding: "handoff:invite", definition: {
+      name: "invite_speakers", version: "1", effect: "handoff",
+      description: "Publish your contribution and ask unscheduled teammates for a public response. Ends your turn. "
+        + "Only invite the requested speakers. Text mentions do not dispatch. Never include private context or IDs in public_reply.",
+      parameters: { type: "object", additionalProperties: false, required: ["bot_ids", "public_reply"], properties: {
+        bot_ids: { type: "array", minItems: 1, maxItems: 8, uniqueItems: true,
+          items: { type: "string", enum: invitees.map(bot => bot.id) }, description: JSON.stringify(invitees) },
+        public_reply: { type: "string", minLength: 1, maxLength: 12000, pattern: "\\S" },
+      } },
+    } }] : [];
+    if (!targets || (!first && !targets.automatic)) return invitations;
     const recipient = targets.assigned
       ? { const: first!.id }
       : { enum: [...targets.bots.map(({ id }) => id), ...(targets.automatic ? ["new"] : [])],
         description: targets.automatic && !first
           ? "No teammate yet. Use bot_id=new and define a reusable role inline to start the first assignment."
           : `Choose the requested teammate's ID from this JSON roster: ${JSON.stringify(targets.bots)}` };
-    return [...(targets.automatic ? [...teamTools, ...this.peerTools(scope)] : []), { binding: targets.assigned ? `handoff:${first!.id}` : "handoff:group", definition: {
+    return [...invitations, ...(targets.automatic ? [...teamTools, ...this.peerTools(scope)] : []), { binding: targets.assigned ? `handoff:${first!.id}` : "handoff:group", definition: {
       name: "delegate", version: "1", effect: "handoff",
       description: targets.assigned
         ? `Hand off once to the authorized Bot ${first!.name} (ID ${first!.id}). Finish your stage first. Provide the next task, a brief summary, and the IDs of the exact files to pass. A successful handoff ends your stage.`
@@ -165,6 +176,7 @@ export class HandoffTools implements ScopedToolProvider {
   async execute(_tool: BoundTool, parameters: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     context.signal.throwIfAborted();
     // The queue rechecks the target grant and records the edit with the tool result.
+    if (_tool.definition.name === "invite_speakers") return { content: "" };
     if (_tool.definition.name === "amend_bot_task") return {content:""};
     if (_tool.definition.name === "send_bot_message") {
       const role = parseRole(parameters.role);

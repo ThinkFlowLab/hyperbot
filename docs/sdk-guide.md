@@ -151,6 +151,7 @@ Check the returned run state before treating a withdrawal as successful. Keep ob
 | `sendMessage(chat.id, input, key)` | You need a text turn in a known private conversation. | One `Run` |
 | `postMessage(chat.id, message, key)` | Your composer supports attachments, quotes or steering. | A `MessageDispatch` with the stored message, runs and an optional steering receipt |
 | `createRun(bot.id, input, key, options?)` | Your application creates a task directly, optionally with a conversation or attachments. | One `Run` |
+| `controlConversation(chat.id, "status", key)` | Read the current task’s status without calling the model. Use `"cancel"` to stop it. | A `MessageDispatch` with a stored reply |
 | `steerRun(run.id, text, key, attempt)` | The operator targets a known active attempt. | A `RunSteeringReceipt` |
 | `postGroupMessage(group.id, message, key)` | A member posts to a group or requests a handoff. | A `GroupDispatch` |
 
@@ -159,6 +160,30 @@ Generate an idempotency key once per user action and persist it before submittin
 In a private chat, Enter normally steers active work. When one open-ended question is pending, Chat sends its `answerToActionId` with the answer so the same task resumes. Use **Queue** for a separate turn. The SDK equivalent is `postMessage(chat.id, { input, steerIfActive: false, answerToActionId: null }, key)`. **Remove from queue** calls `cancelRun(run.id, run.attempt, { onlyIfQueued: true })`. **Edit queued message** withdraws it and restores the draft for resubmission. Cancelled runs remain in history.
 
 For **Steer**, pass `steerIfActive: true` on a text message. The service checks the active conversation, eligibility, grants, quotes and attachments. A returned steering receipt belongs to the original run. When steering interrupts a model request, keep observing that run. Clear the previous preview on a `run.output_changed` event with a null delta and render the revised reply as it arrives. If the response contains new runs, track those IDs instead. A `pending` receipt records submission; query `runSteering(run.id)` to check subsequent receipt by the Worker.
+
+### Controls in a custom client
+
+Keep controls separate from the message body. A status button can call `controlConversation` directly. The SDK also exports `parseChatCommand` for an optional command composer. An ordinary `input` such as `/stop` remains chat content unless the client translates it.
+
+```ts
+import { parseChatCommand } from "@hyperbot/sdk"
+
+const control = parseChatCommand(input)
+const dispatch = control
+  ? await client.controlConversation(chat.id, control, key)
+  : await client.postMessage(chat.id, { input, steerIfActive: true }, key)
+```
+
+For a new request, use [reply options](api.md) to set reasoning effort and progress. The same fields work in a group. To choose the public speakers yourself, supply IDs and the reply order. A Bot’s text alone never invites another speaker.
+
+```ts
+await client.postGroupMessage(group.id, {
+  input: "Draft the note, then review it.",
+  mentionedBotIds: [writer.id, reviewer.id],
+  replyMode: "sequential",
+  replyOptions: { toolMode: "text", progress: { mode: "off" } },
+}, key)
+```
 
 ## Stream progress, reconnect and finish
 

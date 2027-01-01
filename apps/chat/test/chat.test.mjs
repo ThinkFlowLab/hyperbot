@@ -148,6 +148,10 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
       if (!used.has("takeover")) result = tool("takeover", "computer_request_takeover", { reason: "Sign in to the test site in the same window." });
       else text = "Computer returned. The task continued to completion.";
     }
+    if (prompt === "＠Atlas invite a comment" || (prompt?.includes('"invitation":') && text !== "Final check complete.")) {
+      const invite = body.tools.find(t => t.function.name === "invite_speakers").function;
+      result = tool("invite", "invite_speakers", { bot_ids: invite.parameters.properties.bot_ids.items.enum, public_reply: text });
+    }
     const message = result ?? { role: "assistant", content: text };
     modelReply(response, body, message, {
       id: `chatcmpl-${requests.length}`, model: "chat-fixture", usage: { prompt_tokens: 2, completion_tokens: 2, total_tokens: 4 },
@@ -434,7 +438,7 @@ test("an application group answers without a mention and hands off to a teammate
   await message(page, "Who can help?");
   const publishedText = page.locator("[data-message-id] > .message-text");
   await publishedText.filter({ hasText: /^Ready to continue\.$/ }).waitFor();
-  assert.deepEqual(model.modes.filter(({ prompt }) => prompt === "Who can help?"), [{ prompt: "Who can help?", type: "disabled" }]);
+  assert.deepEqual(model.modes.filter(({ prompt }) => prompt === "Who can help?"), [{ prompt: "Who can help?", type: "enabled" }]);
   const initial = await client.groupChat(groupId);
   assert.deepEqual(initial.messages[0].mentionedBotIds, []);
   assert.deepEqual(initial.runs.map(({ run }) => run.botId), [first.id]);
@@ -483,7 +487,7 @@ test("an application group answers without a mention and hands off to a teammate
   await client.waitForRun(poem.runs[0].id, undefined, AbortSignal.timeout(10_000));
   await publishedText.filter({ hasText: /^The poem sets a quiet scene\.$/ }).waitFor();
   await page.getByText(opening, { exact: true }).waitFor({ state: "hidden" });
-  assert.deepEqual(model.modes.filter(({ prompt }) => prompt === review).map(({ type }) => type), ["opening", "enabled"]);
+  assert.deepEqual(model.modes.filter(({ prompt }) => prompt === review).map(({ type }) => type), ["enabled", "opening"]);
   const finished = await client.groupChat(groupId);
   const replies = finished.messages.filter(({ replyTo }) => replyTo?.messageId === poem.message.id);
   assert.deepEqual(replies.map(({ authorId, text }) => [authorId, text]), [
@@ -600,7 +604,7 @@ test("a greeting keeps the same private history policy as any other message", { 
   for (let index = 0; index < 9; index++) await send(`Project note ${index}`);
   const before = model.modes.length;
   const greeting = await send("你好！");
-  assert.equal(model.modes[0].type, "disabled");
+  assert.equal(model.modes[0].type, "enabled");
   assert.deepEqual(model.modes.slice(before), [{ prompt: "你好！", type: "enabled" }]);
   assert.equal(greeting.strategy.id, "agent-core-full-compact");
   assert.deepEqual(greeting.modelHistory.history.map(({ input }) => input), Array.from({ length: 9 }, (_, i) => "Project note " + i));
@@ -661,7 +665,7 @@ test("Chat answers a private question with Enter and retains instant replies on 
   }
   const { runs: [run] } = await send("Check the ledger and prepare a report.");
   await page.getByText("What should I name the report?", { exact: true }).first().waitFor();
-  const status = await send("Any updates?");
+  const status = await send("/status");
   assert.match(status.reply.text, /waiting on your reply/);
   const reply = page.locator("#chat-log").getByText(status.reply.text, { exact: true });
   await reply.waitFor();

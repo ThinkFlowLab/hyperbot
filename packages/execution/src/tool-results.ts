@@ -124,8 +124,11 @@ export class ToolResultPages implements ScopedToolProvider {
     let offset = Number(parameters.offset);
     const limits = this.store.hostExecutionRequest?.(runId)?.toolResultLimits;
     const inlineLimit = effectiveInlineLimit(limits, Boolean(completed?.hostWait), completed?.name);
+    // A continuation has only a short summary even for a previously inline
+    // result. Require both the current attempt's receipt and its checkpoint.
     if (!result || offset >= result.length || (result.length <= inlineLimit &&
-        !prefersPages(result, completed?.name, completed?.hostWait))) {
+        !prefersPages(result, completed?.name, completed?.hostWait) &&
+        !(completed && this.store.latestContinuationCheckpoint?.(runId)?.completedTools.some(t => t.ok && t.resultId === id)))) {
       return { content: JSON.stringify({ error: "tool_result_unavailable", message: "Use a result ID and offset reported by a tool in this task." }) };
     }
     if (typeof parameters.find === "string") {

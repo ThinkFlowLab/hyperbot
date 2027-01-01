@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { RecentTurns, WorkerUnavailable } from "../../packages/core/dist/index.js";
+import { ToolResultPages } from "../../packages/execution/dist/tool-results.js";
 import { Store } from "../../packages/persistence/dist/store.js";
 import { createExecutionSession } from "../../packages/execution/dist/session.js";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
@@ -66,7 +67,8 @@ function createFixtureTools(state) {
 test("multi-round continuation survives restart, keeps same runId, carries steering, and never repeats writes", async (t) => {
   const dir = await testDirectory(t, "run-continuation-restart-");
   const dbPath = join(dir, "state.sqlite");
-  const toolState = { writes: [], polls: 0, pollReply: () => "ok" };
+  const longResult = "a".repeat(3500) + "final detail";
+  const toolState = { writes: [], polls: 0, pollReply: i => i === 25 ? longResult : "ok" };
   const toolProvider = createFixtureTools(toolState);
 
   // Round 1: execute write_note, then hit iteration limit
@@ -134,6 +136,16 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
 
   // Reopen store and run Round 2 under the same runId
   store = new Store(dbPath);
+  const receipt = store.latestContinuationCheckpoint(run.id).completedTools.at(-1);
+  assert.equal(receipt.name, "poll_job");
+  assert.equal(receipt.summary.includes("final detail"), false);
+  assert.ok(receipt.resultId);
+  assert.equal(checkpointed.completedTools.filter(t => t.resultId).length, 1);
+  const read = async runId => JSON.parse((await new ToolResultPages(store).execute(undefined,
+    { result_id: receipt.resultId, offset: 0, find: "final detail" }, { runId, signal: t.signal })).content);
+  assert.ok((await read(run.id)).text.endsWith("final detail"));
+  assert.equal((await read(randomUUID())).error, "tool_result_unavailable");
+  assert.equal(toolState.polls, 25);
   let receivedCheckpoint;
   const runtime2 = {
     async execute(request) {
@@ -324,11 +336,26 @@ test("native Worker multi-round continuation automatically continues under the s
   const directory = await testDirectory(t, "run-continuation-native-");
   let modelCalls = 0;
   let sawCheckpoint = false, reminderCount = 0, summaryCalls = 0;
-  let silentStart = false, batchedUpdate = false;
+  let silentStart = false, batchedUpdate = false, useLastSlot = false;
   const model = await startFakeModel(t, (body, res) => {
     modelCalls++;
     const id = `cont-call-${modelCalls}`;
     const serialized = JSON.stringify(body.messages);
+    if (useLastSlot) {
+      if (body.tools?.length) {
+        if (modelCalls < 11) assert.ok(!serialized.includes("Last round."));
+        if (modelCalls === 14) {
+          assert.ok(serialized.includes("One tool iteration remains."));
+          assert.ok(!serialized.includes("Do not call any more tools"));
+        }
+        return modelReply(res, body, { role: "assistant", content: null, tool_calls: [
+          { id, type: "function", function: { name: "lookup", arguments: JSON.stringify({ i: modelCalls }) } },
+        ] }, { id, model: "cont-fixture" });
+      }
+      const completed = body.messages.some(m => m.role === "tool" && m.content.includes("Item 14"));
+      return modelReply(res, body, { role: "assistant", content: completed ? "Verified last item." : "Continue checking." },
+        { id, model: "cont-fixture" });
+    }
     if (silentStart && serialized.includes("continuation_checkpoint")) {
       assert.ok(serialized.includes("No finding has been shared"));
       if (!batchedUpdate) {
@@ -421,6 +448,17 @@ test("native Worker multi-round continuation automatically continues under the s
   assert.equal(modelCalls, 7, "Four reads, native summary, update with final read, then answer");
   assert.deepEqual(verified.progressUpdates.filter(u => u.kind !== "checkin").map(u => u.text),
     ["Four items checked. Verifying the last item."]);
+
+  // Exhaust both continuation rounds and use the last action for verification.
+  useLastSlot = true;
+  modelCalls = 0;
+  const third = await client.createConversation(bot.id);
+  const last = await client.sendMessage(third.id, "Check all items", randomUUID());
+  const final = await client.waitForRun(last.id, undefined, AbortSignal.timeout(45_000));
+  assert.equal(final.state, "succeeded", final.error);
+  assert.equal(final.continuationRound, 2);
+  assert.equal(final.output, "Verified last item.");
+  assert.equal(modelCalls, 15, "Four tools and one native final call per round");
 });
 
 test("continuation exposes continuationRound, passes remaining rounds, and replaces prior preview cleanly", async (t) => {

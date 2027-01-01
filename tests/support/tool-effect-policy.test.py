@@ -35,6 +35,14 @@ class BatchReadTests(unittest.TestCase):
         notice = read_evidence.read_progress_notice
         self.assertIn("report_progress", notice(calls, "run", prompt_milestone=True).content)
         self.assertIsNone(notice(calls, "run"))
+        for source in (read_evidence.TURN_BUDGET_SOURCE, read_evidence.TURN_BUDGET_FINAL_SOURCE,
+                       read_evidence.DELIVERY_CHECK_SOURCE):
+            reminder = read_evidence.UserMessage(content="check", metadata={
+                read_evidence.OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: source})
+            span = [*calls[:2], reminder, calls[-1]]
+            self.assertIn("report_progress", notice(span, "run", prompt_milestone=True).content)
+        boundary = [*calls[:2], read_evidence.UserMessage(content="check"), calls[-1]]
+        self.assertIsNone(notice(boundary, "run", prompt_milestone=True))
         mixed = calls[:2] + [read_evidence.action_message("run", "3", "private")]
         milestone = notice(mixed, "run", prompt_milestone=True)
         self.assertNotIn("private", milestone.content)
@@ -65,6 +73,40 @@ class BatchReadTests(unittest.TestCase):
             action = read_evidence.action_message("run", "failed", content)
             self.assertEqual(action.content, content)
             self.assertIsNone(read_evidence.read_progress_notice([*actions, action], "run", prompt_milestone=True))
+
+    def test_repeated_dispatches_do_not_manufacture_milestones(self):
+        def action(i, target, text="ok"):
+            return read_evidence.action_message("run", str(i), text, tool="process", arguments={"target": target})
+        notice = read_evidence.read_progress_notice
+        calls = [action(i, "private") for i in range(3)]
+        self.assertIsNone(notice(calls, "run", prompt_milestone=True))
+        self.assertNotIn("private", json.dumps(calls[0].metadata))
+        calls.append(action(3, "another"))
+        self.assertIsNone(notice(calls, "run", prompt_milestone=True))
+        calls.append(action(4, "another", "changed"))
+        self.assertIn("report_progress", notice(calls, "run", prompt_milestone=True).content)
+
+    def test_session_history_evidence_is_independent_of_page_hints(self):
+        def lookup(i, turns, name="search_sessions"):
+            return read_evidence.read_receipt_message("run", name, str(i), True,
+                                                      json.dumps({"turns": turns, "next_offset": i}))
+        notice = read_evidence.read_progress_notice
+        empty = [lookup(0, []), lookup(1, [], "read_session_turn")]
+        for m in empty:
+            self.assertEqual(m.metadata[read_evidence.RECEIPT_KEY]["status"], "empty")
+        self.assertIn("no evidence", notice(empty, "run").content)
+        self.assertEqual(read_evidence.classify_receipt(True, '{"turns":[]}', "other")[0], "returned_content")
+        pages = [lookup(i, [{"id": "private"}]) for i in range(3)]
+        self.assertIn("no evidence", notice(pages, "run", prompt_milestone=True).content)
+        hit = lookup(4, [{"id": "new"}], "read_session_turn")
+        budget = read_evidence.UserMessage(content="check", metadata={
+            read_evidence.OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: read_evidence.TURN_BUDGET_SOURCE})
+        self.assertIn("speaker", notice([pages[0], budget, hit], "run").content)
+        check = notice([pages[0], hit], "run")
+        self.assertIn("speaker", check.content)
+        self.assertNotIn("private", check.content)
+        self.assertIsNone(notice([pages[0], read_evidence.UserMessage(content="new"), hit], "run"))
+        self.assertIsNone(notice([pages[0], hit], "other"))
 
     def test_attachment_search_miss_is_not_a_new_page(self):
         miss = '{"status":"not_found","message":"No match"}'

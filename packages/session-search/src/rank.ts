@@ -34,20 +34,24 @@ export async function search(searchTurns: Search, runtime: AgentCoreRuntime | un
   const phrase = baseFilter.query?.trim();
   const hasAlternates = alternates.length > 0;
   const expanded = !baseFilter.current && !baseFilter.tool && !!(phrase || hasAlternates || baseFilter.session);
-  const collect = () => {
-    if (!hasAlternates) return searchTurns(run, expanded ? { ...baseFilter, candidates: true } : baseFilter);
+  // Share the cap across terms. One frequent term must not crowd out a
+  // later, more selective lookup. Keep each term's native order.
+  const collect = (queries: readonly string[], cap: number) => {
+    const lists = [...new Set(queries)].map(query =>
+      searchTurns(run, { ...baseFilter, query, candidates: expanded || undefined }));
     const pool = new Map<string, ReturnType<Search>[number]>();
-    for (const q of [phrase, ...alternates].filter((s): s is string => !!s)) {
-      for (const t of searchTurns(run, { ...baseFilter, query: q, candidates: expanded || undefined })) {
-        if (!pool.has(t.id)) pool.set(t.id, t);
-        // Keep one overflow item for pagination guidance. Later queries cannot
-        // change the first candidates, but still participate in ranking below.
-        if (pool.size > historyCandidateLimit) return [...pool.values()];
+    for (let i = 0; lists.some(list => i < list.length); i++) {
+      for (const list of lists) {
+        const turn = list[i];
+        if (turn && !pool.has(turn.id)) pool.set(turn.id, turn);
+        if (pool.size === cap) return [...pool.values()];
       }
     }
     return [...pool.values()];
   };
-  const turns = collect();
+  const turns = hasAlternates
+    ? collect(phrase ? [phrase, ...alternates] : alternates, historyCandidateLimit + 1)
+    : searchTurns(run, expanded ? { ...baseFilter, candidates: true } : baseFilter);
   if (ranker && expanded && phrase && !hasAlternates && turns.length > 1) {
     const previews = turns.slice(0, 100);
     let order: readonly number[] = [];
@@ -63,7 +67,7 @@ export async function search(searchTurns: Search, runtime: AgentCoreRuntime | un
     const sorted = [...new Set([...hits, ...current])];
     return historyPage(sorted, undefined, offset, !!baseFilter.session, limit, { asOf });
   }
-  if ((expanded || hasAlternates || asOf !== undefined) && (turns.length || offset)) {
+  if ((expanded || hasAlternates || asOf !== undefined) && turns.length) {
     return historyPage(turns, phrase, offset, !!baseFilter.session || !!baseFilter.current, limit, { alternates, asOf });
   }
   if (!expanded && offset) return { turns: [] };
@@ -71,31 +75,29 @@ export async function search(searchTurns: Search, runtime: AgentCoreRuntime | un
   const words = [...new Set(phrase.toLowerCase().match(/[\p{L}\p{N}]+/gu))]
     .filter(w => !common.test(w) && (w.length >= 3 || /^\p{Script=Han}{2}$/u.test(w))).slice(0, 6);
   if (!words.length || !/\s/u.test(phrase)) return { turns };
-  const pool = new Map<string, typeof turns[number]>();
-  for (const query of words) {
-    for (const t of searchTurns(run, { ...baseFilter, query })) if (!pool.has(t.id)) pool.set(t.id, t);
-  }
-  if (!pool.size) return { turns };
-  const candidates = [...pool.values()];
+  // Use the same bounded preview window as literal reranking.
+  const candidates = collect(words, 100);
+  if (!candidates.length) return { turns };
   const docs = candidates.map(t => [t.input, t.output].join("\n").toWellFormed());
   try {
     const order = ranker && expanded ? await ranker(words.join(" "), docs, signal, run)
       : await runtime.rankMemory(words.join(" "), docs, signal);
     signal.throwIfAborted();
-    const seen = new Set<string>();
+    // Reapply all scope and date constraints after the asynchronous call.
+    // Only fresh excerpts may leave the host, even when IDs are unchanged.
+    const current = new Map(collect(words, 100).map(t => [t.id, t]));
     for (const i of new Set(order)) {
-      if (!Number.isInteger(i) || i < 0 || i >= candidates.length || seen.has(docs[i])) continue;
-      // The asynchronous provider may return after revocation or history removal.
-      if (!searchTurns(run, { current: baseFilter.current, id: candidates[i].id }).length) continue;
-      seen.add(docs[i]);
-      turns.push(candidates[i]);
-      if (turns.length === Math.min(limit, 5)) break;
+      if (!Number.isInteger(i) || !candidates[i]) continue;
+      const turn = current.get(candidates[i].id);
+      if (turn) turns.push(turn);
     }
   } catch {
     signal.throwIfAborted();
     return { turns: [] };
   }
-  return { turns, match: "related", guidance: "Partial matches only. Verify the subject, date and requested fact in the original turn. Do not infer missing details." };
+  const page = expanded ? historyPage(turns, undefined, offset, !!baseFilter.session, limit, { asOf })
+    : { turns: turns.slice(0, Math.min(limit, 5)) };
+  return { ...page, match: "related", guidance: "Partial matches only. Verify the subject, date and requested fact in the original turn. Do not infer missing details." };
 }
 
 export function searchGroupMessages(searchMessages: GroupSearch, run: string, filter: GroupFilter, offset = 0, limit = 12) {

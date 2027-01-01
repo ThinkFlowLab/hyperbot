@@ -13,13 +13,33 @@ import time
 from uuid import UUID
 
 
+def child_pids():
+    try:
+        return [int(pid) for pid in Path("/proc/thread-self/children").read_text().split()]
+    except FileNotFoundError:
+        # Some Linux kernels omit the per-thread children file. This runner
+        # supervises one command per process and adopts detached descendants.
+        parent = str(os.getpid()).encode()
+        children = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdecimal():
+                continue
+            try:
+                # comm is parenthesized and can itself contain spaces and ')'.
+                fields = (entry / "stat").read_bytes().rsplit(b")", 1)[1].split()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            if fields[1] == parent:
+                children.append(int(entry.name))
+        return children
+
+
 def stop_descendants(process):
     # The Linux subreaper also adopts background jobs that started a new session.
     process.kill()
     process.wait()
-    children = Path("/proc/thread-self/children")
-    while pids := children.read_text().split():
-        for pid in map(int, pids):
+    while pids := child_pids():
+        for pid in pids:
             try:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:

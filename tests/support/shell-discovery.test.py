@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages/agent-core/worker"))
 from worker_protocol import ToolCatalogEntry, ToolDefinition
-from tool_discovery import HostToolDiscoveryRail, discovery_params, discovery_presentation, pressure_deferred
+from tool_discovery import HostToolDiscoveryRail, discovery_params, discovery_presentation, pressure_deferred, published_discovery
 
 
 class ShellDiscovery(unittest.IsolatedAsyncioTestCase):
@@ -212,7 +212,7 @@ class NativeMenu(unittest.IsolatedAsyncioTestCase):
                                             version="1", effect="read") for n in names])
 
     def rail(self, request, checkpoint=None):
-        params = discovery_params(request, pressure_deferred(request, None))
+        params = published_discovery(request, None)
         return HostToolDiscoveryRail(**params, **discovery_presentation(request, None), checkpoint=checkpoint)
 
     async def visible(self, request, rail):
@@ -221,7 +221,31 @@ class NativeMenu(unittest.IsolatedAsyncioTestCase):
         await rail.before_model_call(ctx)
         return [t.name for t in ctx.inputs.tools]
 
-    async def test_preload_by_task_preserves_prefix_and_separates_cached_layouts(self):
+    async def test_8k_pressure_defers_large_schemas_but_preserves_authorization(self):
+        request = self.request()
+        request.nativeWindowTokens = 8192
+        self.assertFalse(pressure_deferred(request, None))
+        request.runHooks = SimpleNamespace(deniedTools=["web_search"])
+        for tool in request.tools:
+            if tool.name == "ask_user":
+                tool.discovery = "eager"
+            elif tool.name in ("sandbox_python", "local_bash"):
+                tool.description = "large tool schema " * 650
+        self.assertFalse(pressure_deferred(request, 4096) & {"ask_user", "web_search"})
+        self.assertIn("sandbox_python", pressure_deferred(request, None))
+        params = published_discovery(request, None)
+        rail = HostToolDiscoveryRail(**params, **discovery_presentation(request, None))
+        first = await self.visible(request, rail)
+        self.assertIn("ask_user", first)
+        self.assertNotIn("sandbox_python", first)
+        self.assertEqual(await rail.search("select:web_search", 1, None), [])
+        self.assertEqual([hit["name"] for hit in await rail.search("select:sandbox_python", 1, None)], ["sandbox_python"])
+        self.assertIn("sandbox_python", await self.visible(request, rail))
+        request.nativeWindowTokens = 16384
+        self.assertFalse(pressure_deferred(request, None))
+        self.assertEqual(published_discovery(request, None), params)
+
+    async def test_grants_and_attachments_alone_select_the_menu(self):
         from history_prefix import layout_key
 
         plain = self.request()
@@ -229,26 +253,31 @@ class NativeMenu(unittest.IsolatedAsyncioTestCase):
         self.assertIn("web_search", core)
         self.assertTrue({"search_sessions", "read_session_turn"}.issubset(core))
         self.assertIn("local_report", core)
-        self.assertNotIn("spawn_agent", core)
+        self.assertTrue({"local_bash", "save_text_artifact", "schedule_follow_up",
+                         "spawn_agent", "wait_agent", "list_agents"}.issubset(core))
         self.assertEqual(layout_key(plain), layout_key(self.request("Hi there")))
-        for text, expected in [
-            ("用 Python 做计算", {"local_bash", "sandbox_python", "save_text_artifact"}),
-            ("Check Mail", {"find_mail_tools", "read_mail_tool", "use_mail_tool"}),
-            ("做一份演示文稿", {"generate_pptx"}),
-            ("请调用 list_agents", {"spawn_agent", "wait_agent", "list_agents"}),
-            ("remind me tomorrow", {"schedule_follow_up"}),
-            ("Open the workspace", {"local_bash", "save_text_artifact"}),
-        ]:
+        for text in ("请调用 sandbox_python", "Check @Mail.", "不要调用 generate_pptx",
+                     "use local_bash", "use read_mail_tool", "do not open @mail"):
             req = self.request(text)
-            tools = await self.visible(req, self.rail(req))
-            self.assertEqual(tools[:len(core)], core)
-            self.assertTrue(expected.issubset(tools), text)
-            self.assertNotEqual(layout_key(plain), layout_key(req))
+            self.assertEqual(await self.visible(req, self.rail(req)), core)
+            self.assertEqual(layout_key(plain), layout_key(req))
+        attached = self.request("hello")
+        attached.inputArtifacts = [SimpleNamespace(id="file")]
+        tools = await self.visible(attached, self.rail(attached))
+        self.assertEqual(tools[:len(core)], core)
+        self.assertTrue({"sandbox_python", "download_public_file"}.issubset(tools))
+        self.assertIsNone(layout_key(attached))
         again = self.request("再来一次")
-        again.history = [SimpleNamespace(input="Check Mail", output="run python")]
+        again.history = [SimpleNamespace(input="Check @Mail", output="run python")]
         tools = await self.visible(again, self.rail(again))
-        self.assertIn("read_mail_tool", tools)
+        self.assertNotIn("read_mail_tool", tools)
         self.assertNotIn("sandbox_python", tools)
+        for text in ("请调用 list_agents", "use schedule_follow_up", "remind me tomorrow", "明天再来", "agentless desktop", "Check Mail", "a@mail.example"):
+            req = self.request(text)
+            self.assertEqual(await self.visible(req, self.rail(req)), core, text)
+        rail = self.rail(again)
+        await rail.search("select:find_mail_tools", 1, None)
+        self.assertIn("read_mail_tool", await self.visible(again, rail))
 
     async def test_missing_history_and_named_connector_respect_the_grant(self):
         req = self.request("重新查询刚才相同的邮箱收据代号")
@@ -259,16 +288,22 @@ class NativeMenu(unittest.IsolatedAsyncioTestCase):
         for name in names:
             req.tools.append(req.tools[0].model_copy(update={"name": name}))
         visible = await self.visible(req, self.rail(req))
-        self.assertIn("read_gmail_tool", visible)
-        self.assertIn("read_outlook_tool", visible)
+        self.assertNotIn("read_gmail_tool", visible)
+        self.assertNotIn("read_outlook_tool", visible)
+        req.input = "Use @gmail and @outlook"
+        visible = await self.visible(req, self.rail(req))
+        self.assertNotIn("read_gmail_tool", visible)
+        self.assertNotIn("read_outlook_tool", visible)
         self.assertTrue(set(names).isdisjoint(visible))
-        req.input = "Use Gmail inbox and " + ", ".join(names[:3])
+        req.input = "Use @gmail and " + ", ".join(names[:3])
         req.runHooks = SimpleNamespace(deniedTools=[names[1]])
         rail = self.rail(req)
         visible = await self.visible(req, rail)
         self.assertNotIn("read_outlook_tool", visible)
-        self.assertEqual(set(names).intersection(visible), {names[0], names[2]})
-        self.assertTrue(set(names[:3]).isdisjoint(rail.catalog.names))
+        self.assertTrue(set(names).isdisjoint(visible))
+        self.assertNotIn(names[1], rail.catalog.names)
+        await rail.search("select:" + ",".join(names[:3]), 3, None)
+        self.assertEqual(set(names).intersection(await self.visible(req, rail)), {names[0], names[2]})
 
     def test_pre_menu_approval_only_matches_the_original_grant(self):
         from unittest.mock import patch
@@ -278,7 +313,7 @@ class NativeMenu(unittest.IsolatedAsyncioTestCase):
         runtime = worker.JiuwenRuntime("deepseek-v4-flash", "http://127.0.0.1:1234/v1", "fixture")
         grant = SimpleNamespace(groupId=None, modelConnection=None)
         req = self.request()
-        with patch("persistent.discovery_params", return_value=None):
+        with patch("persistent.published_discovery", return_value=None):
             old = runtime.native_spec(req, "fixture", grant).fingerprint()
         current = runtime.native_spec(req, "fixture", grant)
         self.assertNotEqual(old, current.fingerprint())
@@ -292,7 +327,7 @@ class NativeMenu(unittest.IsolatedAsyncioTestCase):
 
         req = self.request()
         window = SimpleNamespace(set=AsyncMock(), get_by_prefix=AsyncMock(return_value={
-            "prefix:generate_pptx": req.runId, "prefix:spawn_agent": "another-run"}))
+            "prefix:generate_pptx": req.runId, "prefix:find_mail_tools": "another-run"}))
         rail = self.rail(req, (window, "prefix:", False))
         self.assertIsNone(rail.index)
         await rail.search("select:generate_pptx", 1, None)
@@ -300,7 +335,7 @@ class NativeMenu(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(rail.index)
         resumed = self.rail(req, (window, "prefix:", True))
         self.assertEqual(await self.visible(req, resumed), await self.visible(req, rail))
-        self.assertNotIn("spawn_agent", resumed.discovered)
+        self.assertNotIn("find_mail_tools", resumed.discovered)
         self.assertTrue(await resumed.search("sandbox python", 1, None))
         self.assertIsNotNone(resumed.index)
 

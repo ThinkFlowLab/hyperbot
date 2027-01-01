@@ -1,5 +1,6 @@
 """Use the host's budget port for Agent Core helper model invocations."""
 
+from asyncio import CancelledError
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
@@ -47,11 +48,13 @@ class MeteredModel(Model):
             elif (getattr(self.budget, "steerable", False)
                   and self.admission_options.get("auxiliary") in ("reply_opening", "room_routing")):
                 # A new owner instruction makes the preliminary decision obsolete.
-                # The main turn pulls it after these optional helpers finish.
                 async with SteeringWatch(self.budget, 0) as watch:
                     response = await watch.read(super().invoke, *args, **kwargs)
             else:
                 response = await super().invoke(*args, **kwargs)
+        except CancelledError:
+            await self.report(call_id, ModelUsage(status="unknown", reason="helper cancelled"))
+            raise
         except Exception:
             self.failed = True
             await self.report(call_id, ModelUsage(status="unknown", reason="model call failed"))

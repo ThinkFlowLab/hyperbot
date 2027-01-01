@@ -646,6 +646,20 @@
     "ContinuationToolReceipt": {
       "additionalProperties": false,
       "properties": {
+        "resultId": {
+          "anyOf": [
+            {
+              "maxLength": 36,
+              "minLength": 36,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resultid"
+        },
         "name": {
           "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
           "title": "Name",
@@ -952,6 +966,49 @@
           ],
           "default": null,
           "title": "Replypacing"
+        },
+        "reasoningEffort": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "off",
+                "low",
+                "medium",
+                "high"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoningeffort"
+        },
+        "replyOpening": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replyopening"
+        },
+        "groupTextOnly": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grouptextonly"
         },
         "steeringRevision": {
           "anyOf": [

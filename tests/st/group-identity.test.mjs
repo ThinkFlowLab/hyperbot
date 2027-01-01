@@ -196,7 +196,7 @@ test("text-only room turns omit host tools and bind short upstream results to th
     for (const r of runs) assert.equal((await client.waitForRun(r.id, undefined, t.signal)).state, "succeeded");
   };
   await post({ input: "Discuss the example “No tools.”", mentionedBotIds: [a.id] });
-  await post({ input: "Write then check. No tools.", mentionedBotIds: [a.id, b.id], replyMode: "sequential" });
+  await post({ input: "Write then check. No tools.", replyOptions: { toolMode: "text" }, mentionedBotIds: [a.id, b.id], replyMode: "sequential" });
   await post({ input: "Continue", mentionedBotIds: [a.id] });
   assert.equal(calls.length, 4);
   assert(calls.every(call => !call.tools.includes("search_group_messages")));
@@ -217,14 +217,17 @@ test("a persisted public relay uses one model call per speaker", { timeout: 4500
     const prompt = body.messages.at(-1).content;
     calls.push(prompt);
     if (!body.stream) return answer("");
-    return answer(prompt.includes("Total 533") ? "Verified 533" : "Total 533，@Reviewer 接棒");
+    if (prompt.includes("Total 533")) return answer("Verified 533");
+    const invite = body.tools?.find(t => t.function.name === "invite_speakers");
+    assert.deepEqual(invite?.function.parameters.properties.bot_ids.items.enum, [b.id]);
+    return modelTurn(body).call("invite", "invite_speakers", { bot_ids: [b.id], public_reply: "Total 533" });
   }, { workerEnv: { HYPERBOT_MODEL: "deepseek-flash" } });
   const a = await client.createBot("Atlas", "Write.");
   const b = await client.createBot("Reviewer", "Check.");
   const group = await client.createGroup("Relay");
   for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
   const { runs: [first] } = await client.postGroupMessage(group.id, {
-    input: "@Atlas 接力，每人只发一行。点名 Reviewer 接棒。不用工具，不访问文件。",
+    input: "Publish the total and request a review.", mentionedBotIds: [a.id],
   }, randomUUID());
   await client.waitForRun(first.id, undefined, t.signal);
   const invited = (await client.groupChat(group.id)).runs.find(r => r.invitationMessageId);
@@ -269,13 +272,16 @@ test("ordered group replies and quote follow-ups use the answer calls without ex
   const relayCalls = calls.splice(0);
   await ask("What was the code?", { replyToMessageId: replies[1].id }, [bots[1]]);
   const quoteCalls = calls.splice(0);
-  await ask("Review the release plan and explain the risks.", { mentionedBotIds: [bots[0]] }, [bots[0]]);
+  const plan = "Review the release plan and explain the risks. The rollout starts with a single pilot customer. "
+    + "Two days later we plan to open the feature to all customers, provided support confirms that the pilot succeeded. "
+    + "Identify the checks that must pass before then and suggest a safe rollback if the error rate rises.";
+  await ask(plan, { mentionedBotIds: [bots[0]] }, [bots[0]]);
   const standalone = calls.splice(0);
   const file = await client.uploadArtifact("plan.txt", new Blob(["Code AB37"]), randomUUID(), group.id);
   await ask("Compare the quote and file.", { replyToMessageId: replies[1].id, artifactIds: [file.id] }, [bots[1]]);
   assert.deepEqual({ relayCalls, quoteCalls, standalone, attachment: calls }, {
     relayCalls: ["enabled", "enabled", "enabled"], quoteCalls: ["enabled"],
-    standalone: ["opening", "enabled"], attachment: ["opening", "enabled"],
+    standalone: ["enabled"], attachment: ["enabled"],
   });
 });
 

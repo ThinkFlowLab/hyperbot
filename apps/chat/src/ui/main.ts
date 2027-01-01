@@ -3,7 +3,7 @@ import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./nav
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, ExpiredApprovalSummary, Conversation, ConversationPage, ConversationRunSnapshot, ConversationSearchHit, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupSettings, GroupSettingsEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
-import { groupAddresses, roomMember, hostExecutionInputLimit } from "@hyperbot/contracts";
+import { parseChatCommand, groupAddresses, roomMember, hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, expiredApprovalCard, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { groupPreview, navIcon } from "./navigation.js";
@@ -1374,7 +1374,7 @@ function groupPlan(current: Thread, text: string) {
   let cached = current.parsedAddresses;
   if (!cached || cached.text !== text || cached.explicit !== explicit || cached.members !== current.members) {
     const members = current.members;
-    const parse = /[@＠]/u.test(text) || (!explicit && /[,，:：]/u.test(text));
+    const parse = /[@＠]/u.test(text);
     const ids = parse ? groupAddresses(text, members.filter(m => m.kind === "bot"), "user", explicit) : [];
     cached = current.parsedAddresses = { members, text, explicit, ids };
   }
@@ -1664,8 +1664,9 @@ function updateSendButton(current: Thread) {
   const steerBaseHidden = !!groupBlocked || !active || hasHarnessTarget || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
   const answering = current.kind === "bot" && sendsImmediately() && !steerBaseHidden && composerQuestion(current);
-  const placeholder = answering ? "Answer the question or ask for progress" : steerBaseHidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
-    : singleGroupSpeaker(current) ? "Enter to steer · @ another Bot to switch" : "Steer this task or send a follow-up";
+  const placeholder = answering ? "Answer the question · /status · /stop" : steerBaseHidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
+    : singleGroupSpeaker(current) ? "Enter to steer · @ another Bot to switch" : current.kind === "bot"
+      ? "Steer this task · /status · /stop" : "Steer this task or send a follow-up";
   if (field.placeholder !== placeholder) field.placeholder = placeholder;
   const sendDisabled = !!plan?.blocked || field.disabled
     || composer.getAttribute("aria-busy") === "true" || (!trimmed && !current.references.size);
@@ -1747,14 +1748,18 @@ async function send(current: Thread, steerIfActive: boolean, answerToActionId?: 
   // The composer stays editable during a POST. Only clear the audience we sent.
   const sentAudience = (mentions: string[], handoff: string, mode?: ReplyMode) => mode === draftMode && handoff === (handoffBotId ?? "")
     && mentions.length === selected.length && mentions.every((id, i) => selected[i] === id);
-  const pending = await pendingDispatches.prepare([overview.user.id, draftId(current), input,
+  const control = current.kind === "bot" && steerIfActive && !replyToMessageId && !artifactIds.length
+    ? parseChatCommand(input) : undefined;
+  const pending = await pendingDispatches.prepare([overview.user.id, draftId(current), input, ...(control ? [control] : []),
     mentionedBotIds, handoffBotId, replyToMessageId, ...(replyMode ? [replyMode] : []), [...artifactIds].sort(), ...(steerIfActive ? ["steer"] : []), ...(answerToActionId !== undefined ? [answerToActionId] : [])]);
   if (current !== thread) return;
   const { key } = pending;
   if (current.kind === "bot" && current.conversationId) {
     const path = `/api/conversations/${segment(current.conversationId)}`;
     if (has("message-quotes")) {
-      const { message, runs, steering, reply } = await api<MessageDispatch>(`${path}/dispatch`, { input, key, replyToMessageId, artifactIds, steerIfActive, answerToActionId });
+      const { message, runs, steering, reply } = await api<MessageDispatch>(`${path}/dispatch`, control
+        ? { input: "", key, control, answerToActionId }
+        : { input, key, replyToMessageId, artifactIds, steerIfActive, answerToActionId });
       loadDispatch(current, message, runs, reply);
       if (steering) notice("Added to the current task.");
     } else {
@@ -2658,7 +2663,7 @@ function botOnboarding(current: Thread) {
   const copy = onboardingCopy;
   const owner = overview.user.kind === "service" ? "" : overview.user.name;
   const letters = ["A", "B", "C", "D", "E"];
-  const suggestions = onboardingOptions(current.name, connectedApps);
+  const suggestions = onboardingOptions(connectedApps);
   const options = suggestions.map(({ label }, index) =>
     '<button type="button" class="onboarding-option" data-cmd="onboarding-choice" data-id="' + index + '">'
     + '<span class="onboarding-letter" aria-hidden="true">' + letters[index] + '</span><span>' + h(label) + '</span></button>').join("");
@@ -3034,7 +3039,7 @@ function highlightMentions(root: HTMLElement, members: GroupMember[]) {
     pattern = mentionRegexCache.pattern;
   } else {
     const escaped = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${escaped.join("|")})(?:(?![\p{L}\p{N}_-]|\.[\w])|(?=接(?:棒|力|第[一二三四五六七八九十0-9]+棒)))`, "giu");
+    pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${escaped.join("|")})(?![\p{L}\p{N}_-]|\.[\w])`, "giu");
     mentionRegexCache = { key, pattern };
   }
   const blocks = root.matches(".message-text") ? [root] : root.querySelectorAll<HTMLElement>(".message-text");
@@ -3784,7 +3789,7 @@ async function perform(button: HTMLButtonElement) {
     case "new-group": return newEntry("group");
     case "onboarding-choice": {
       if (current?.kind !== "bot") return;
-      const option = onboardingOptions(current.name, connectedApps)[Number(id)];
+      const option = onboardingOptions(connectedApps)[Number(id)];
       if (option) await startOnboarding(current, option.message);
       return;
     }

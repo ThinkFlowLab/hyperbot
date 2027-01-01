@@ -10,7 +10,7 @@ test("quote complexity selects a private Bot and the native thinking mode", { ti
   const models = ["deepseek-flash", "deepseek-pro"];
   const { client, address } = await nativeProduct(t, body => {
     const input = body.messages.at(-1).content;
-    calls.push([body.model, body.thinking?.type, input]);
+    calls.push([body.model, body.thinking?.type, body.reasoning_effort]);
     return answer(String(Math.min(...input.match(/\d+/g).map(Number))));
   }, { models });
   async function configure(name, modelId) {
@@ -43,7 +43,7 @@ test("quote complexity selects a private Bot and the native thinking mode", { ti
     assert.equal(report.totals.calls, 1);
     assert.equal(report.byModel[0].key, models[index]);
   }
-  assert.deepEqual(calls.map(([model, mode]) => [model, mode]), [
-    [models[0], "disabled"], [models[1], "enabled"],
+  assert.deepEqual(calls, [
+    [models[0], "enabled", "low"], [models[1], "enabled", undefined],
   ]);
 });
