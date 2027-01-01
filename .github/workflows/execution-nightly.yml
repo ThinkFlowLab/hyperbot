@@ -2,8 +2,14 @@ name: Hyperbot execution nightly
 
 on:
   schedule:
-    - cron: '17 20 * * *'
+    - cron: '17 20 * * 0-5'
+    - cron: '17 20 * * 6' # Sunday 04:17 in China
   workflow_dispatch:
+    inputs:
+      full:
+        type: boolean
+        description: Run every eligible case in all five public banks
+        default: false
 
 permissions:
   contents: read
@@ -107,3 +113,98 @@ jobs:
           path: ${{ matrix.track }}-results.json
           retention-days: 14
           if-no-files-found: warn
+
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      plan: ${{ steps.select.outputs.plan }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: select
+        env:
+          FULL: ${{ github.event.schedule == '17 20 * * 6' || inputs.full == true }}
+        run: |
+          python tests/support/official/test_schedule.py
+          echo "plan=$(python tests/support/official/schedule.py plan)" >> "$GITHUB_OUTPUT"
+
+  public:
+    name: ${{ matrix.track }} · ${{ matrix.offset }} + ${{ matrix.count }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.plan).include }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      HYPERBOT_TEST_PYTHON: python
+      TRACK: ${{ matrix.track }}
+      FIXED: ${{ matrix.fixed }}
+      OFFSET: ${{ matrix.offset }}
+      COUNT: ${{ matrix.count }}
+      POOL: ${{ matrix.pool }}
+      REPORT: ${{ matrix.track }}-${{ matrix.offset }}.json
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: python tests/support/prepare-ci.py
+      - name: Install pinned public benchmark and offline dependencies
+        env:
+          OFFICIAL_ROOT: ${{ runner.temp }}/official
+        run: bash tests/support/official/setup.sh
+      - name: Record first attempts with the real Worker
+        env:
+          OFFICIAL_ROOT: ${{ runner.temp }}/official
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
+          DEEPSEEK_MODEL: deepseek-flash
+        run: |
+          test -n "$LLMBOTS_API_KEY"
+          umask 077
+          node tests/live/official.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: bank-${{ github.run_attempt }}-${{ matrix.track }}-${{ matrix.offset }}
+          path: ${{ env.REPORT }}
+          retention-days: 2
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, public]
+    if: always() && needs.plan.result == 'success' && !cancelled()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: bank-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: parts
+      - name: Report coverage including missing shards
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: |
+          mkdir -p parts
+          python tests/support/official/schedule.py merge
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: public-first-pass
+          path: parts/*-results.json
+          retention-days: 14
+          if-no-files-found: error

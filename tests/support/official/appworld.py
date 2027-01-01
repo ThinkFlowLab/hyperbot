@@ -1,0 +1,36 @@
+"""Run AppWorld's local simulator offline, without mounting the host project."""
+import json
+import os
+import sys
+from pathlib import Path
+
+root = Path(os.environ["OFFICIAL_ROOT"])
+if sys.argv[-1] == "list":
+    print(json.dumps((root / "data/datasets/test_normal.txt").read_text().split()))
+    sys.exit()
+
+wrapper = """
+import contextlib, json, sys
+with contextlib.redirect_stdout(sys.stderr):
+    from appworld import AppWorld
+for line in sys.stdin:
+    with contextlib.redirect_stdout(sys.stderr):
+        message = json.loads(line)
+        if "start" in message:
+            world = AppWorld(task_id=message["start"])
+            result = dict(prompt=world.task.instruction,
+                help="Execute Python in the persistent AppWorld simulation. Use only its apis. Print results. Start with print(apis.api_docs.show_app_descriptions()) and print(apis.supervisor.show_profile()). Discover APIs via apis.api_docs.show_api_descriptions(app_name=...) and apis.api_docs.show_api_doc(app_name=..., api_name=...). Verify the final state. For an action call apis.supervisor.complete_task() without an answer. Only for a question supply answer= with just the requested value. Then reply.")
+        elif "grade" in message:
+            result = dict(passed=world.evaluate().success)
+            world.close()
+        else:
+            result = "Simulation ended. Give the final reply." if world.task_completed() else world.execute(message["command"])
+    print(json.dumps(result), flush=True)
+"""
+packages = "/usr/local/lib/python3.12/site-packages"
+os.execvp("docker", ["docker", "run", "--rm", "-i", "--network=none", "--cap-drop=ALL",
+          "--security-opt=no-new-privileges", "--pids-limit=128", "--memory=2g", "--cpus=1",
+          "--user", f"{os.getuid()}:{os.getgid()}", "--tmpfs", "/work/experiments:mode=1777",
+          "-v", f"{root}/envapp/lib/python3.12/site-packages:{packages}:ro",
+          "-v", f"{root}/data:/work/data:ro", "-w", "/work", "-e", "APPWORLD_ROOT=/work",
+          "-e", "HOME=/tmp", "-e", "OPENBLAS_NUM_THREADS=1", "python:3.12-slim", "python", "-u", "-c", wrapper])
