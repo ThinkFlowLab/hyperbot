@@ -84,8 +84,11 @@ The `base-report` job fetches the three `l2-part-*` artifacts from the same
 workflow run. It recomputes each selection, checks the JUnit file set and
 rejects missing shards, empty modules and duplicate file/name pairs.
 It combines the reports into `base-test-results`, runs the private shell,
-release and GAIA capability checks once, and merges LCOV traces for the
-existing `node-v8-coverage` artifact on main. For timings, count from the
+release and GAIA capability checks once, and passes the filtered V8 ranges to Node 24 in
+one reporting process. Branch numbers in independently generated LCOV files
+can differ across shards. The report uses the compiled sources from shard 1
+to map offsets to lines and publishes a single `node-v8-coverage` artifact
+on main. For timings, count from the
 first shard start through report completion, including any wait for runners.
 
 ## Private shell coverage

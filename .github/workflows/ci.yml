@@ -145,11 +145,11 @@ jobs:
           set -o pipefail
           node tests/support/run-node-tests.mjs --list base | python tests/support/l2_shards.py --select ${{ matrix.shard }} > selected.txt
           mapfile -t test_files < selected.txt
-          node --experimental-test-coverage --test-coverage-include="packages/**/dist/**/*.js" \
-            --test --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=cases.part \
-            --test-reporter=lcov --test-reporter-destination=trace.part "${test_files[@]}" \
+          NODE_V8_COVERAGE="$RUNNER_TEMP/l2-v8" node --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=cases.part "${test_files[@]}" \
             | tee output.txt
+          node tests/support/l2-coverage.mjs collect "$RUNNER_TEMP/l2-v8"
         env:
           HYPERBOT_TEST_PYTHON: python
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -159,7 +159,8 @@ jobs:
           path: |
             selected.txt
             cases.part
-            trace.part
+            ranges/*.part
+            packages/*/dist/**/*.js
             output.txt
             package.part
             minimal.part
@@ -193,17 +194,14 @@ jobs:
       - name: Merge V8 coverage across shards
         id: traces
         run: |
-          if ! command -v lcov; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends lcov
-          fi
-          inputs=()
-          for part in parts/l2-part-*; do
-            test -s "$part/trace.part"
-            inputs+=(--add-tracefile "$part/trace.part")
-          done
-          lcov --branch-coverage "${inputs[@]}" --output-file lcov.info
-          test -s lcov.info
+          # Use the same compiled sources for V8 offset-to-line mapping.
+          cp -R parts/l2-part-1/packages/. packages/
+          node --test --experimental-test-coverage --test-coverage-include="packages/**/dist/**/*.js" \
+            --test-reporter=lcov --test-reporter-destination=lcov.info \
+            --test-reporter=spec --test-reporter-destination=merged-coverage.txt tests/support/l2-coverage.mjs
+          grep -q '^SF:packages/' lcov.info
+          grep 'all files ' merged-coverage.txt
+          cat merged-coverage.txt >> unit-sdk-coverage.txt
       - name: Require private shell execution evidence
         if: ${{ !cancelled() }}
         run: python tests/support/verify_private_shell.py

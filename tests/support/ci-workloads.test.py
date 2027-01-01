@@ -1,5 +1,6 @@
 """Check that balancing CI keeps the two independent suites mandatory and offline."""
 
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -147,6 +148,34 @@ class WorkflowTests(unittest.TestCase):
         for invalid in ([], files[:2], files + files[:1]):
             with self.assertRaises(ValueError):
                 l2_shards.partition(invalid)
+
+    def test_v8_merges_complementary_paths_before_assigning_lcov_branch_ids(self):
+        helper = Path("tests/support/l2-coverage.mjs").resolve()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = root / "packages/example/dist/choose.js"
+            module.parent.mkdir(parents=True)
+            module.write_text("exports.choose = (flag) => flag ? 1 : 0;")
+            flags = ["--test", "--experimental-test-coverage", "--test-coverage-include=packages/**/dist/**/*.js",
+                     "--test-reporter=lcov"]
+
+            def run(*args, **kwargs):
+                return subprocess.check_output(["node", *args], cwd=root, text=True, **kwargs)
+
+            files = []
+            for index, value in enumerate(("true", "false")):
+                script = root / f"case-{index}.cjs"
+                script.write_text(f"require('./packages/example/dist/choose.js').choose({value});")
+                files.append(script)
+                raw = root / f"raw-{index}"
+                run("--test", script, env={**os.environ, "NODE_V8_COVERAGE": str(raw)})
+                run(helper, "collect", raw)
+                part = root / "parts" / f"l2-part-{index + 1}"
+                part.mkdir(parents=True)
+                (root / "ranges").rename(part / "ranges")
+            merged = run(*flags, helper)
+            self.assertIn("SF:packages/example/dist/choose.js", merged)
+            self.assertEqual(merged, run(*flags, *files))
 
     def test_shard_report_rejects_missing_duplicate_or_misplaced_evidence(self):
         files = [f"tests/st/example-{i}.test.mjs" for i in range(7)]
@@ -304,7 +333,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse(jobs[key].get("continue-on-error"))
             return key, step
 
-        base, _ = owner("--experimental-test-coverage")
+        base, _ = owner("NODE_V8_COVERAGE=")
+        report, _ = owner("--experimental-test-coverage")
+        self.assertEqual(report, "base-report")
+        self.assertEqual(jobs[report]["needs"], base)
         checks, boundary = owner("tests/support/*.test.py")
         history, layout = owner("tests/live/history-prefix.test.mjs")
         self.assertNotEqual(base, checks)
