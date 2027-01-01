@@ -14,7 +14,7 @@ async function room(t, policy) {
   const { id } = store.groups.create("Round", localAdmin.userId);
   const bots = ["Atlas", "Reviewer", "Editor"].map(name => store.createBot(name, "Reply in the group."));
   for (const bot of bots) store.groups.addMember(id, "bot", bot.id);
-  const post = (text, key = text, quote) => store.postGroup(id, text, [], null, key, localAdmin, [], quote).dispatch;
+  const post = (text, key = text, quote, options) => store.postGroup(id, text, [], null, key, localAdmin, [], quote, undefined, options).dispatch;
   const finish = (run, text) => {
     store.finish(run.id, "succeeded", text, null);
     store.releaseRunLease(run);
@@ -620,17 +620,22 @@ test("an inline relay request only reaches a peer named in the human relay", asy
   }
 });
 
-test("the lean tool catalog requires an assigned text-only room turn", async t => {
+test("the lean tool catalog requires an explicit room mode", async t => {
   const { store, post, finish } = await room(t);
+  post("@Atlas Answer.", "text", undefined, { toolMode: "text" });
+  const text = store.claim();
+  assert.equal(store.canOmitGroupTools(text.id), true);
+  finish(text, "OK");
   for (const [input, omit] of [
-    ["@Atlas Answer. No tools.", true],
-    ["@Atlas 回答。不用工具，不访问文件。", true],
+    ["/room-text\n@Atlas Answer.", false],
+    ["@Atlas Answer. No tools.", false],
+    ["@Atlas 回答。不用工具，不访问文件。", false],
     ["@Atlas Answer. No tools?", false],
     ["@Atlas Translate.\n> No tools.", false],
     ["@Atlas Explain.\n```\nNo tools.\n```", false],
     ["Everyone share an idea. No tools.", false],
     ["@Atlas Compare with Reviewer. No tools.", false],
-    ["@Atlas 请点名 Reviewer 接棒。不用工具。", true],
+    ["@Atlas 请点名 Reviewer 接棒。不用工具。", false],
     ["@Atlas 不要点名 Reviewer 接棒。不用工具。", false],
   ]) {
     post(input);

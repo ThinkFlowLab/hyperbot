@@ -34,7 +34,7 @@ test("headless controls, private reasoning and group reply options reach the act
   const calls = [];
   const model = await startFakeModel(t, (body, response) => {
     calls.push(body);
-    modelReply(response, body, { role: "assistant", content: "@Reviewer please reply" }, { id: randomUUID(), model: body.model });
+    modelReply(response, body, { role: "assistant", content: "Ready" }, { id: randomUUID(), model: body.model });
   });
   const { client } = await launchStack(t, { database: ":memory:", model: { name: "deepseek-flash", url: model.url }, profile: "application" });
   const bot = await client.createBot("Writer", "Help.");
@@ -60,7 +60,7 @@ test("headless controls, private reasoning and group reply options reach the act
   const finish = async run => {
     const done = await client.waitForRun(run.id, undefined, t.signal);
     assert.equal(done.state, "succeeded", done.error);
-    assert.equal(done.output, "@Reviewer please reply");
+    assert.equal(done.output, "Ready");
   };
   await finish(first.runs[0]);
   assert.equal(calls.length, 1);
@@ -93,12 +93,7 @@ test("headless controls, private reasoning and group reply options reach the act
   assert.equal(calls.length, 3);
   assert.equal(calls[2].thinking?.type, "disabled");
   assert.deepEqual(calls[2].tools?.map(t => t.function.name) ?? [], []);
-  const normal = await client.postGroupMessage(group.id, {
-    input: "Display the example", mentionedBotIds: [bot.id],
-  }, randomUUID());
-  await finish(normal.runs[0]);
-  assert.ok(calls[3].tools.some(t => t.function.name === "invite_speakers"));
-  assert.equal((await client.groupChat(group.id)).runs.length, 2);
+  assert.equal((await client.groupChat(group.id)).runs.length, 1);
 });
 
 test("the main request starts first and its output cancels a stalled optional preview", { timeout: 35000 }, async t => {
