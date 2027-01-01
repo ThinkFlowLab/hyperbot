@@ -463,6 +463,18 @@ export interface MessageEvent {
   id: number; at: string; conversationId: string; type: "conversation.message.created"; message: Message;
 }
 export interface GroupDispatch { message: GroupMessage; runs: Run[]; steering?: RunSteeringReceipt }
+export type ConversationControl = "status" | "cancel";
+
+/** Optional client-side shortcuts. The message API treats plain input as data. */
+export function parseChatCommand(text: string): ConversationControl | undefined {
+  switch (text.trim()) {
+    case "/status": return "status";
+    case "/stop":
+    case "/cancel": return "cancel";
+    default: return undefined;
+  }
+}
+
 export interface GroupMessageInput {
   /** For two to eight explicitly selected Bots. Sequential replies see prior public answers. */
   replyMode?: "parallel" | "sequential";
@@ -474,6 +486,8 @@ export interface GroupMessageInput {
   steerIfActive?: boolean;
 }
 export interface MessageInput extends GroupMessageInput {
+  /** Explicit private task control. Send with an empty input and no attachments. */
+  control?: ConversationControl;
   /** Private dispatch only. Bind a free-text answer to this question, or use null to queue explicitly. */
   answerToActionId?: string | null;
 }

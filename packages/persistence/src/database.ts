@@ -719,3 +719,12 @@ export function migrateReceipts(db: Sqlite): void {
     db.exec("PRAGMA user_version = 102");
   });
 }
+
+export function migrateReplyOptions(db: Sqlite): void {
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'reply_options'")) {
+      db.exec("ALTER TABLE messages ADD COLUMN reply_options TEXT CHECK(reply_options IS NULL OR json_valid(reply_options))");
+    }
+    db.exec("PRAGMA user_version = 103");
+  });
+}

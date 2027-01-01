@@ -151,6 +151,7 @@ Check the returned run state before treating a withdrawal as successful. Keep ob
 | `sendMessage(chat.id, input, key)` | You need a text turn in a known private conversation. | One `Run` |
 | `postMessage(chat.id, message, key)` | Your composer supports attachments, quotes or steering. | A `MessageDispatch` with the stored message, runs and an optional steering receipt |
 | `createRun(bot.id, input, key, options?)` | Your application creates a task directly, optionally with a conversation or attachments. | One `Run` |
+| `controlConversation(chat.id, "status", key)` | Read the current task’s status without calling the model. Use `"cancel"` to stop it. | A `MessageDispatch` with a stored reply |
 | `steerRun(run.id, text, key, attempt)` | The operator targets a known active attempt. | A `RunSteeringReceipt` |
 | `postGroupMessage(group.id, message, key)` | A member posts to a group or requests a handoff. | A `GroupDispatch` |
 

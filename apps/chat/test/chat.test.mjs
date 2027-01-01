@@ -661,7 +661,7 @@ test("Chat answers a private question with Enter and retains instant replies on 
   }
   const { runs: [run] } = await send("Check the ledger and prepare a report.");
   await page.getByText("What should I name the report?", { exact: true }).first().waitFor();
-  const status = await send("Any updates?");
+  const status = await send("/status");
   assert.match(status.reply.text, /waiting on your reply/);
   const reply = page.locator("#chat-log").getByText(status.reply.text, { exact: true });
   await reply.waitFor();

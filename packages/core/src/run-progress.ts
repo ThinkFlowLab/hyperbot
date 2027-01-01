@@ -146,14 +146,9 @@ export function evaluateProgressUpdate(
   return { accept: true, text, dedupeKey };
 }
 
-function prefersFinalOnly(prompt: string) {
-  return /只(?:需)?(?:输出|回复|返回)|不要(?:汇报|报告)|无需(?:汇报|报告)|(?:answer|result) only|no (?:updates|commentary)|only (?:return|output|reply)/iu.test(prompt);
-}
-
 // Use only trusted receipt fields. Never include the provider message, query
 // or a source excerpt in an automatic user-visible update.
 export function searchAccessBlocker(prompt: string, content: string): string | undefined {
-  if (prefersFinalOnly(prompt)) return;
   let receipt;
   try { receipt = JSON.parse(content); } catch { return; }
   if (receipt?.status !== "unavailable" || ![401, 402, 403].includes(receipt.httpStatus)
@@ -169,7 +164,6 @@ export function firstReadCheckin(
   recent: readonly ToolCallFingerprint[], batchSize: number, prompt: string, policy: ProgressPolicy = {},
 ): string | undefined {
   if (recent.length < 4 || (policy.checkinIntervalMs ?? defaultProgressCheckinMs) <= 0) return;
-  if (prefersFinalOnly(prompt)) return;
   const reads = new Set<string>(), actions = new Set<string>();
   for (const [index, call] of recent.entries()) {
     if (index === recent.length - batchSize && Math.max(reads.size, actions.size) >= 4) return;
@@ -198,7 +192,7 @@ export function isCheckinDue(input: {
   userPrompt?: string;
   policy?: ProgressPolicy;
 }): boolean {
-  if (!checkinStates.has(input.state) || prefersFinalOnly(input.userPrompt ?? "")) return false;
+  if (!checkinStates.has(input.state)) return false;
   const maxUpdates = input.policy?.maxUpdates ?? defaultMaxProgressUpdates;
   if (maxUpdates <= 0) return false;
   const intervalMs = input.policy?.checkinIntervalMs ?? defaultProgressCheckinMs;
@@ -250,50 +244,6 @@ export function formatCheckinText(input: {
 
 export type ActiveFollowUpIntent = "cancel" | "status";
 
-const cancelPhrasesZh = new Set([
-  "停", "停下", "停一下", "停止", "暂停", "取消", "算了", "别做了", "不用做了", "不要做了",
-  "不用继续了", "别继续了", "先停", "先停下", "先别做了", "不用了", "停止任务", "取消任务", "停掉",
-]);
-
-const cancelPhrasesEn = new Set([
-  "stop", "cancel", "abort", "halt", "nevermind", "never mind",
-  "stop it", "stop this", "cancel it", "cancel this", "stop now", "cancel now", "forget it",
-]);
-
-const statusPhrasesZh = new Set([
-  "进展怎么样", "进度怎么样", "进度如何", "进展如何", "好了吗", "做好了吗", "搞定了吗",
-  "完成没", "完成了吗", "到哪一步了", "到哪了", "现在到哪了", "现在怎么样了", "还在做吗",
-  "还要多久", "有进展吗", "什么进度", "什么进展", "状态怎么样", "怎么样了", "做完了吗", "完事了吗",
-]);
-
-const statusPhrasesEn = new Set([
-  "status", "progress", "update", "any update", "any updates", "how is it going", "how's it going",
-  "are you done", "done yet", "almost done", "what's the status", "whats the status",
-  "where are we", "what step are we on", "still working", "how far along", "any progress",
-]);
-
-export function classifyActiveFollowUp(input: string): ActiveFollowUpIntent | null {
-  const trimmed = input.trim();
-  if (!trimmed || trimmed.length > 48 || trimmed.includes("\n")) return null;
-  const cleaned = trimmed
-    .replace(/^[\s,，。！？.!?~～、]+|[\s,，。！？.!?~～、]+$/gu, "")
-    .replace(/\s+/gu, " ");
-  if (!cleaned) return null;
-
-  const lower = cleaned.toLowerCase();
-  const enTrimmed = lower.replace(/^(?:please\s+|pls\s+|hey\s+|um\s+)/u, "").replace(/(?:\s+please|\s+pls)$/u, "").trim();
-  if (cancelPhrasesEn.has(enTrimmed)) return "cancel";
-  if (statusPhrasesEn.has(enTrimmed)) return "status";
-
-  const zhTrimmed = cleaned
-    .replace(/^(?:请问|麻烦|帮我|请|现在|目前|这个|那个|喂|嗨|哈喽)+/u, "")
-    .replace(/(?:吧|呀|啊|呢|哈|啦|哦|呗)+$/u, "")
-    .trim();
-  if (cancelPhrasesZh.has(cleaned) || cancelPhrasesZh.has(zhTrimmed)) return "cancel";
-  if (statusPhrasesZh.has(cleaned) || statusPhrasesZh.has(zhTrimmed)) return "status";
-  return null;
-}
-
 export function formatInstantStatusReply(input: {
   state: RunState;
   activeTool?: string | null;
@@ -337,7 +287,10 @@ export function formatInstantStatusReply(input: {
     : "Still working on this — I'll share the result once ready.");
 }
 
-export function formatCancelConfirmation(queryText?: string | null): string {
+export function formatCancelConfirmation(queryText?: string | null, outcomeUnknown = false): string {
+  if (outcomeUnknown) return detectProgressLocale(queryText) === "zh"
+    ? "任务已停止，但工具操作的结果尚未确认。请先核实，再决定是否重试。"
+    : "Task stopped. The tool outcome is unknown. Check the destination before retrying.";
   return detectProgressLocale(queryText) === "zh"
     ? "好的，已经停下来了。有需要随时告诉我。"
     : "Got it — stopped. Let me know whenever you want to pick this back up.";

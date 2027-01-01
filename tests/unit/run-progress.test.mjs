@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parseChatCommand } from "../../packages/sdk/dist/index.js";
 import {
-  classifyActiveFollowUp,
+
   detectProgressLocale,
   formatCancelConfirmation,
   formatInstantStatusReply,
@@ -121,9 +122,10 @@ test("isCheckinDue and localized formatCheckinText cover English and Chinese fri
   const quiet = { state: "running", startedAtMs: t0, lastVisibleUpdateAtMs: null, existingCount: 0 };
   assert.equal(isCheckinDue({ ...quiet, nowMs: t0 + 89_999 }), false);
   assert.equal(isCheckinDue({ ...quiet, nowMs: t0 + 90_000 }), true);
-  for (const userPrompt of ["只输出结果", "No updates"]) {
-    assert.equal(isCheckinDue({ ...quiet, userPrompt, nowMs: t0 + 90_000 }), false);
+  for (const userPrompt of ["/final\n只输出结果", "/final\r\nNo updates"]) {
+    assert.equal(isCheckinDue({ ...quiet, userPrompt, nowMs: t0 + 90_000 }), true);
   }
+  assert.equal(isCheckinDue({ ...quiet, userPrompt: "Translate: No updates", nowMs: t0 + 90_000 }), true);
   const ongoing = { elapsedMs: 90_000, state: "running", returnedSteps: 4 };
   assert.match(formatCheckinText(ongoing), /4 steps have returned results/);
   assert.match(formatCheckinText({ ...ongoing, userPrompt: "分析" }), /已收到 4 个步骤/);
@@ -134,14 +136,13 @@ test("isCheckinDue and localized formatCheckinText cover English and Chinese fri
 
 });
 
-test("classifyActiveFollowUp recognizes unambiguous cancel and status queries conservatively", () => {
-  for (const phrase of ["停下", "停止", "算了", "别做了", "取消", "先停下吧！", "stop", "cancel", "Stop it!", "please cancel"]) {
-    assert.equal(classifyActiveFollowUp(phrase), "cancel", phrase);
-  }
-  for (const phrase of ["进展怎么样", "好了吗？", "到哪一步了", "现在进度如何？", "status", "any update?", "how's it going?", "are you done"]) {
-    assert.equal(classifyActiveFollowUp(phrase), "status", phrase);
-  }
+test("only explicit whole-message commands control the active run", () => {
+  for (const command of ["/stop", " /cancel "]) assert.equal(parseChatCommand(command), "cancel");
+  assert.equal(parseChatCommand("/status"), "status");
   for (const normal of [
+    "停下", "停止", "算了", "别做了", "取消", "先停下吧！", "stop", "cancel", "Stop it!", "please cancel",
+    "进展怎么样", "好了吗？", "到哪一步了", "现在进度如何？", "status", "any update?", "how's it going?", "are you done",
+    "暂停", "不用了", "取消？", "/stop?", "/stop now", "/stop\nmore", "`/cancel`", "explain /status",
     "stop using var and use const instead",
     "please cancel the meeting tomorrow at 3pm",
     "帮我取消明天的会议",
@@ -150,7 +151,7 @@ test("classifyActiveFollowUp recognizes unambiguous cancel and status queries co
     "check the server status on prod",
     "继续排查日志并输出结论",
   ]) {
-    assert.equal(classifyActiveFollowUp(normal), null, normal);
+    assert.equal(parseChatCommand(normal), undefined, normal);
   }
 });
 
@@ -186,7 +187,7 @@ test("an early check-in counts only distinct successful reads when no milestone 
   assert.equal(check(first), undefined);
   const actions = reads.slice(0, 4).map(call => ({ ...call, read: false }));
   assert.match(check(actions), /正在核对/);
-  assert.equal(check(actions, "No updates"), undefined);
+  assert.equal(check(actions, "/final\nNo updates"), check(actions, "No updates"));
   assert.equal(check([...actions.slice(0, 3), actions[0]]), undefined);
   assert.equal(check([...actions.slice(0, 3), { ...actions[3], ok: false }]), undefined);
   for (const last of [first[0], { ...reads[3], ok: false }, { ...reads[3], read: false },
@@ -195,7 +196,7 @@ test("an early check-in counts only distinct successful reads when no milestone 
   }
   const four = reads.slice(0, 4);
   assert.equal(check(four), "已完成 4 次读取，正在继续处理。");
-  assert.equal(check(four, "只输出金额"), undefined);
+  assert.equal(check(four, "/final\n只输出金额"), check(four));
   assert.equal(check(four, "Check receipts", { checkinIntervalMs: 0 }), undefined);
   assert.equal(check(reads), undefined);
   assert.match(firstReadCheckin(reads, 2, "Check receipts"), /5 reads/);

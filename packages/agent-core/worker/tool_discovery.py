@@ -7,6 +7,7 @@ import re
 from openjiuwen.core.foundation.llm import OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA, UserMessage
 from openjiuwen.core.foundation.tool import ToolInfo
 from openjiuwen.core.single_agent.prompts.builder import PromptSection
+from openjiuwen.harness.persistent_agent.execution.capacity import count_request
 from openjiuwen.harness.rails.base import DeepAgentRail
 from openjiuwen.harness.tools.base_tool import ToolOutput
 from openjiuwen.harness.tools.tool_discovery.bm25 import BM25ToolIndex
@@ -119,12 +120,26 @@ class DeferredToolCatalog:
         return "\n".join(lines)
 
 
+# The original compact prompt and published rail are part of saved approvals.
+# For 6–8K, only change the set of schemas shown at model call time.
+COMPACT_WINDOW = 6144
+SCHEMA_BUDGET_WINDOW = 8192
+
+
+def compact_prompt(request):
+    limit = request.nativeWindowTokens
+    return isinstance(limit, int) and limit < COMPACT_WINDOW and bool(pressure_deferred(request, limit))
+
+
+def menu_capacity(request, capacity):
+    limit = request.nativeWindowTokens
+    return min(capacity or limit, limit) if isinstance(limit, int) else capacity
+
+
 def pressure_deferred(request, capacity):
     """Keep automatic schemas searchable on small private routes."""
-    limit = request.nativeWindowTokens
-    if isinstance(limit, int):
-        capacity = min(capacity or limit, limit)
-    if (not capacity or capacity >= 6144 or request.hostHistory is not None
+    capacity = menu_capacity(request, capacity)
+    if (not capacity or capacity > SCHEMA_BUDGET_WINDOW or request.hostHistory is not None
             or request.groupHistory or request.handoff or request.triggerSource or request.toolCatalog):
         return set()
     denied = set(request.runHooks.deniedTools) if request.runHooks else set()
@@ -132,7 +147,17 @@ def pressure_deferred(request, capacity):
         return set()
     auto = {tool.name for tool in request.tools if tool.discovery == "auto"
             and tool.name not in denied and tool.name != "read_tool_result"}
-    return auto if len(auto) >= 5 else set()
+    if len(auto) < 5:
+        return set()
+    if capacity >= COMPACT_WINDOW:
+        # Keep compact menus direct. Large schemas can otherwise displace even
+        # the latest exchange before the history compactor gets a chance to run.
+        schemas = [{"type": "function", "function": {
+            "name": t.name, "description": t.description, "parameters": t.parameters,
+        }} for t in request.tools if t.name not in denied and t.discovery != "deferred"]
+        if count_request(None, [], schemas) < capacity // 2:
+            return set()
+    return auto
 
 
 def discovery_presentation(request, capacity):
@@ -141,18 +166,32 @@ def discovery_presentation(request, capacity):
         # Keep it callable on the wire, but do not advertise it via search.
         # Runtime presentation must not change the stored rail fingerprint.
         return {"direct_only": {tool.name for tool in request.tools if tool.discovery == "eager"}}
-    if not pressure_deferred(request, capacity):
+    pressure = pressure_deferred(request, capacity)
+    if not pressure:
         families = optional_tools(request)
         if not families:
             return {}
         return {"families": families, "optional": [t for t in request.tools if t.name in families],
-                "preload": preloaded_names(request, families)}
+                "preload": preloaded_names(families, has_files=bool(request.inputArtifacts))}
     # Leave the published rail and checkpoint fingerprint intact. Pagination
     # only matters after a partial result. Load its schema by name on demand.
     denied = set(request.runHooks.deniedTools) if request.runHooks else set()
     pager = next((tool for tool in request.tools if tool.name == "read_tool_result"
                   and tool.discovery == "auto" and tool.name not in denied), None)
-    return {"compact": True, "pager": pager}
+    presentation = {"compact": True, "pager": pager}
+    if menu_capacity(request, capacity) >= COMPACT_WINDOW:
+        # On these routes the pressure policy is presentation-only. Existing
+        # approvals retain their original discovery rail and tool declarations.
+        presentation["optional"] = [t for t in request.tools if t.name in pressure]
+    return presentation
+
+
+def published_discovery(request, capacity):
+    pressure = pressure_deferred(request, capacity)
+    if pressure and menu_capacity(request, capacity) >= COMPACT_WINDOW:
+        # An empty search rail can also resume a pre-discovery checkpoint.
+        return discovery_params(request) or {"run_id": request.runId, "tools": []}
+    return discovery_params(request, pressure)
 
 
 def discovery_params(request, pressure=()):
@@ -225,7 +264,7 @@ class HostToolDiscoveryRail(DeepAgentRail):
         self.checkpoint = checkpoint
         self.discovered: dict[str, None] = dict.fromkeys(name for name in preload if name in self.deferred_names)
         self.families = families or {}
-        self.app_reads = {f"read_{m[1]}_tool": name for name in self.discovered if (m := APP_ACTION.fullmatch(name))}
+        self.app_reads = {f"read_{m[1]}_tool" for name in self.families if (m := APP_ACTION.fullmatch(name))}
         self.discovery_lock = Lock()
         self.search_turns: set[str] = set()
 
@@ -255,11 +294,9 @@ class HostToolDiscoveryRail(DeepAgentRail):
         if "computer_shell" in self.names:
             note += " For commands that need the Bot computer's persistent task files, search for desktop shell."
         if self.app_reads:
-            lookup = (next(iter(self.app_reads.values()))
-                      if len(self.app_reads) == 1 else "the corresponding find_<app>_tools")
-            note += (f" {lookup} is ready. If it returns matches, call {lookup} with query set to the "
-                     "chosen slug. Use the resulting callWith or callDirectly tool, never tool_search "
-                     "for app slugs. Stop once the read answers the request.")
+            note += (" Load the connected app's find_<app>_tools with tool_search. If it returns matches, "
+                     "call the finder with query set to the chosen slug. Use the resulting callWith or "
+                     "callDirectly tool, never tool_search for app slugs. Stop once the read answers the request.")
         catalog = self.catalog.render(compact=self.compact)
         if catalog:
             note += "\n\n" + catalog

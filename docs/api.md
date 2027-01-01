@@ -442,6 +442,14 @@ to reconcile execution before reporting a result. Tool arguments are available t
 
 Set `steerIfActive: true` on an eligible text dispatch to adjust the active task. During generation, the Worker interrupts the current reply and requests a revision on the same run and attempt. Steering alone leaves pending questions and approvals open. Omit the flag or use `false` for a normal message. Runs for the same Bot and conversation queue in order. To withdraw a queued task safely, send `onlyIfQueued: true` and `expectedAttempt` to `POST /v1/runs/:id/cancel`. If work has started, the endpoint returns the current run unchanged.
 
+Private task controls use a structured dispatch. Send `{ "input": "", "control": "status" }` for progress or `{ "input": "", "control": "cancel" }` to stop active work. These operations require a human owner, an idempotency key and no quote, attachment, steering or reply options. A stop leaves queued work intact. With no eligible task the server returns `409 steering_unavailable`. Replaying a key returns the stored reply even after another task starts. Use the run-specific cancel endpoint to target a particular attempt.
+
+```ts
+await client.controlConversation(chatId, "status", crypto.randomUUID())
+```
+
+The SDK exports an optional `parseChatCommand(text)` for clients with a command composer. Chat translates standalone `/status`, `/stop` and `/cancel` in private Steer mode. The HTTP handler treats every input string as content, including those three strings. A client can also use buttons or its own interaction layer. A plain message can answer an open question, steer the current run or start a separate turn.
+
 ## Native skill discovery
 
 Use `client.listBotSkills(botId, { conversationId })` or pass `{ groupId }` for a group.
@@ -704,8 +712,8 @@ In private chats a plain message from the task owner answers a single pending
 `ask_user` that accepts custom text. The dispatch returns the existing run
 and a new user message. Replaying the same key returns the same receipt.
 To bind the answer to the displayed question, pass its `answerToActionId` on
-the private dispatch. This also works with `steerIfActive: true`, where
-short status or stop commands still take priority. A stale ID returns
+the private dispatch. This also works with `steerIfActive: true`. A structured
+control can carry the question ID to guard against stale actions. A stale ID returns
 `409 action_unavailable`. To queue a separate message while a question is
 pending, set `answerToActionId: null` and omit steering. Ordinary steering,
 quotes, attachments, closed choices and authorization prompts keep their usual behavior.
