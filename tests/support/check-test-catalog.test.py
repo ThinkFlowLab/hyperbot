@@ -180,6 +180,7 @@ class TestCatalogValidation(unittest.TestCase):
                 "tests/unit/pure.test.mjs": {"L1-unit", "L2-base"},
                 "tests/unit/conversation-ledger.test.mjs": {"L2-base"},
                 "tests/st/access.test.mjs": {"L1-redlines", "L2-base"},
+                "tests/st/execution-benchmark.test.mjs": {"L2-base", "L3-sandbox"},
                 "tests/st/sandbox.test.mjs": {"L2-base", "L3-sandbox"},
                 "tests/st/gaia-capability-system.test.mjs": {"L2-base", "L3-sandbox"},
                 "tests/st/handoff.test.mjs": {"L2-base", "L4-advanced-e2e"},

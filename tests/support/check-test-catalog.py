@@ -171,6 +171,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
         "L3-sandbox": [
             (ci, "pnpm test:performance", set()),
             (ci, "sandbox.test.mjs", set()),
+            (ci, "execution-benchmark.test.mjs", set()),
             (ci, "gaia-capability-system.test.mjs", set()),
             (ci, PYTHON_RUNNER, py_skip),
             (ci, "persistent-agent.test.mjs", set()),

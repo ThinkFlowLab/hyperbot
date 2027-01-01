@@ -297,8 +297,9 @@ jobs:
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: |
           gaia_system_test=$(node tests/support/run-node-tests.mjs --resolve gaia-capability-system.test.mjs)
-          node --test --test-name-pattern='^GAIA SDK (delivers sandbox|task (Bash|Python))' --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=sandbox-sdk-results.xml "$gaia_system_test"
+          repository_test=$(node tests/support/run-node-tests.mjs --resolve execution-benchmark.test.mjs)
+          node --test --test-name-pattern='^GAIA SDK (delivers sandbox|task (Bash|Python))|^repository approval matches an actual sandbox draft' --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=sandbox-sdk-results.xml "$gaia_system_test" "$repository_test"
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_TEST_REAL_SANDBOX: "1"
@@ -428,3 +429,27 @@ jobs:
             test "$SANDBOX" != failure
             test "$SANDBOX" != cancelled
           fi
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: needs.base-report.result == 'success'
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/support
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.base-report.result == 'success'
+        with:
+          name: base-test-results
+          path: evidence/base-test-results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.base-report.result == 'success'
+        with:
+          name: sandbox-system-test-results
+          path: evidence/sandbox-system-test-results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.base-report.result == 'success'
+        with:
+          name: gaia-sandbox-capability-evidence
+          path: evidence/gaia-sandbox-capability-evidence
+      - name: Require an L3 pass for each L2 skip
+        if: needs.base-report.result == 'success'
+        run: python3 tests/support/verify_l2_skips.py

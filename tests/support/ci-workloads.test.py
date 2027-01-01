@@ -13,6 +13,7 @@ from xml.etree import ElementTree as ET
 import yaml
 
 import l2_shards
+import verify_l2_skips
 import verify_private_shell
 
 
@@ -108,6 +109,22 @@ class WorkflowTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Expected one pass"):
                     verify_private_shell.verify(broken)
 
+    def test_l2_skips_require_one_matching_l3_pass(self):
+        with TemporaryDirectory() as tmp:
+            base, sandbox, sdk = (Path(tmp) / name for name in ("base", "sandbox", "sdk"))
+            case = '<testcase file="tests/st/a.test.mjs" name="approval">{}</testcase>'
+            passed = case.format("")
+            skipped = case.format("<skipped/>")
+            base.write_text(f"<testsuites>{skipped}</testsuites>")
+            sdk.write_text(f"<testsuites>{passed}</testsuites>")
+            sandbox.write_text("<testsuites/>")
+            verify_l2_skips.verify(base, [sandbox, sdk])
+            for invalid in ("", passed * 2, skipped, case.format("<failure/>"),
+                            passed.replace("a.test", "b.test"), passed.replace("approval", "delivery")):
+                sdk.write_text(f"<testsuites>{invalid}</testsuites>")
+                with self.assertRaisesRegex(ValueError, "unique L3 pass"):
+                    verify_l2_skips.verify(base, [sandbox, sdk])
+
     def test_every_l2_file_is_selected_once_and_release_checks_run_once(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
         matrix = jobs["base"]["strategy"]
@@ -192,7 +209,11 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(job["if"], expected_full_if, name)
             self.assertNotIn("secrets", job)
             self.assertFalse(job.get("continue-on-error"))
-        step, = gate["steps"]
+        step, *evidence = gate["steps"]
+        self.assertIn("verify_l2_skips.py", evidence[-1]["run"])
+        for check in evidence:
+            self.assertEqual(check["if"], "needs.base-report.result == 'success'")
+            self.assertFalse(check.get("continue-on-error"))
         result_keys = ("STATIC", "REDLINES", "BASE", "REPORT", "DESKTOPS", "REFERENCE", "SANDBOX")
         # Full mode (merge_group, push, workflow_call, or PR with full-ci label): every L0-L3 job must succeed.
         for status in ("success", "failure", "skipped", "cancelled"):

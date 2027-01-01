@@ -123,7 +123,7 @@
     {"path":"tests/dfx/headless.test.mjs","type":"DFX","lanes":["L3-sandbox"],"owner":"core"},
     {"path":"tests/st/docx.test.mjs","type":"ST","lanes":["L2-base"],"owner":"gaia"},
     {"path":"tests/st/event-updates.test.mjs","type":"ST","lanes":["L1-redlines","L2-base"],"owner":"core","mixed":true},
-    {"path":"tests/st/execution-benchmark.test.mjs","type":"ST","lanes":["L2-base"],"owner":"core"},
+    {"path":"tests/st/execution-benchmark.test.mjs","type":"ST","lanes":["L2-base","L3-sandbox"],"owner":"core"},
     {"path":"tests/st/expired-approval.test.mjs","type":"ST","lanes":["L2-base"],"owner":"core","mixed":true},
     {"path":"tests/st/export-local-file.test.mjs","type":"ST","lanes":["L2-base"],"owner":"core","mixed":true},
     {"path":"tests/st/features.test.mjs","type":"ST","lanes":["L2-base"],"owner":"core"},

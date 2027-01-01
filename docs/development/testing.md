@@ -95,10 +95,14 @@ probe fails, the temporary runner loads an AppArmor rule for `/usr/bin/bwrap`
 and repeats the probe. The host-wide setting stays in place. L2 runs
 `pnpm setup:local-python` before the minimal deployment to avoid pruning
 workspace dependencies. Its Python 3.12 runtime includes NumPy and stays
-separate from the Worker. After
-the Node run, `python tests/support/verify_private_shell.py` requires one
+separate from the Worker. After the Node run, `python tests/support/verify_private_shell.py` requires one
 passing result per named private shell test in `base-results.xml`. A developer
 machine can still skip an unavailable backend. A CI skip fails the check.
+
+In full mode, `Hyperbot required checks` compares the merged L2 report with
+the two L3 Docker reports. Each skipped L2 case must have exactly one L3 pass
+under the same source file and test name. This covers the sandbox, GAIA SDK
+and repository patch delivery cases. A new skip without a match blocks merge.
 
 ## Test catalog rules
 
