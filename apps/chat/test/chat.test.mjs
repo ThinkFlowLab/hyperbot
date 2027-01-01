@@ -631,7 +631,11 @@ test("Chat separates steering and queued follow-ups in private and group convers
       await mode.selectOption(after);
       await page.keyboard.press("Escape");
     };
-    if (!room) await changeMode("queue", "immediate");
+    if (!room) {
+      await page.getByRole("button", { name: "Chat settings" }).click();
+      assert.equal(await page.getByRole("combobox", { name: "Queued messages", exact: true }).inputValue({ timeout: 3000 }), "immediate");
+      await page.keyboard.press("Escape");
+    }
     await page.reload();
     await page.getByText("What file format should I use?", { exact: true }).waitFor();
     assert(await progress.isVisible());

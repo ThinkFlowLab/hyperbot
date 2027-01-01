@@ -220,6 +220,12 @@ export class ConversationStore {
     return row && decode(row);
   }
 
+  replyForMessage(conversationId: string, replyToId: string): Message | undefined {
+    const row = this.db.tuples<MessageRow>(`SELECT ${messageColumns} FROM messages
+      WHERE conversation_id = ? AND author_kind = 'bot' AND reply_to_id = ? ORDER BY sequence DESC LIMIT 1`).get(conversationId, replyToId);
+    return row && decode(row);
+  }
+
   lastMessage(conversationId: string): Message | undefined {
     const row = this.db.tuples<MessageRow>(`SELECT ${messageColumns} FROM messages
       WHERE conversation_id = ? ORDER BY sequence DESC LIMIT 1`).get(conversationId);

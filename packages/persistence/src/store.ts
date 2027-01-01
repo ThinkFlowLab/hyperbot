@@ -47,7 +47,7 @@ import { defaultBotInstructions, isTerminal, type ActionInboxEvent, type ActionR
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
   type ModelCallPurpose, type RunFailureStage, type RunOutputChange, type RunProgressKind, type RunProgressUpdate, type UsageDimension, type RunState, type RunSummary,
   type Schedule, type ScheduleOccurrence, type ToolDefinition, type Turn, type WebhookReceipt, type WorkerToolCall } from "@hyperbot/contracts";
-import { conversationScheduleTool, evaluateProgressUpdate, materializeContext, redactProgressText, type ProgressPolicy, type ToolCallFingerprint, type ApplicationSubject, type MemoryStore, type ResultPublisher,
+import { conversationScheduleTool, evaluateProgressUpdate, formatCancelConfirmation, formatInstantStatusReply, materializeContext, redactProgressText, type ActiveFollowUpIntent, type ProgressPolicy, type ToolCallFingerprint, type ApplicationSubject, type MemoryStore, type ResultPublisher,
   type ToolContext, type ToolScope } from "@hyperbot/core";
 import { failureStage, prefixInvalidations, runTrace, type DiagnosticActivity, type DiagnosticObserver } from "./run-diagnostics.js";
 
@@ -4548,6 +4548,77 @@ export class Store implements MemoryStore {
       const result = this.steering.submit(wait ? { ...run, state: "running" } : run, expectedAttempt, key, text, available());
       if (wait && typeof result !== "string" && !result.replayed) this.resolveSpecialistWait(wait.id, true);
       return result;
+    });
+  }
+
+  handleActiveFollowUp(
+    conversationId: string,
+    botId: string,
+    principal: Principal,
+    key: string,
+    input: string,
+    intent: ActiveFollowUpIntent,
+  ): { dispatch: MessageDispatch; replayed: boolean; stopped: { runId: string; pause?: ToolPause }[] } | "idempotency_conflict" | undefined {
+    if (!this.access.isHuman(principal.userId)) return undefined;
+    const existing = this.conversations.messageForKey(conversationId, principal.userId, key);
+    if (existing) {
+      const reply = this.conversations.replyForMessage(conversationId, existing.id);
+      if (!reply) return undefined;
+      if (existing.text !== input) return "idempotency_conflict";
+      return { dispatch: { message: existing, runs: [], reply }, replayed: true, stopped: [] };
+    }
+    const activeRow = this.db.get<{ id: string }>(`SELECT id FROM runs
+      WHERE conversation_id = ? AND bot_id = ? AND group_id IS NULL
+        AND owner_id = ? AND application_id IS ? AND trigger_source IS NULL
+        AND state IN ('queued', 'running')
+      ORDER BY state = 'running' DESC, queue_order DESC LIMIT 1`,
+    conversationId, botId, principal.userId, principal.appId);
+    if (!activeRow || !this.canManageRun(activeRow.id, principal.userId)) return undefined;
+    const activeRun = this.getRun(activeRow.id);
+    const bot = activeRun ? this.runBot(activeRun.id) : undefined;
+    const author = this.access.getUser(principal.userId);
+    if (!activeRun || !bot || !author) return undefined;
+
+    if (intent === "cancel") {
+      const cancelled = this.cancelRun(activeRun);
+      if (cancelled === "attempt_changed") return undefined;
+      const replyText = formatCancelConfirmation(input);
+      const { message, reply } = this.db.transaction(() => {
+        const message = this.conversations.insert({
+          conversationId, authorKind: "user", authorId: author.id, authorName: author.name, text: input, key,
+          replyToMessageId: this.messageForRun(conversationId, activeRun.id)?.id,
+        });
+        const reply = this.conversations.insert({
+          conversationId, authorKind: "bot", authorId: bot.id, authorName: bot.name, text: replyText,
+          replyToMessageId: message.id,
+        });
+        return { message, reply };
+      });
+      return { dispatch: { message, runs: [cancelled.run], reply }, replayed: false, stopped: cancelled.stopped };
+    }
+
+    return this.db.transaction(() => {
+      const activeTool = this.db.get<{ name: string }>(
+        "SELECT name FROM tool_calls WHERE run_id = ? AND attempt = ? AND status = 'executing' ORDER BY id DESC LIMIT 1",
+        activeRun.id, activeRun.attempt ?? 0,
+      );
+      const replyText = formatInstantStatusReply({
+        state: activeRun.state,
+        activeTool: activeTool?.name ?? null,
+        progressUpdates: activeRun.progressUpdates,
+        outputPreview: activeRun.outputPreview,
+        userPrompt: activeRun.input,
+        queryText: input,
+      });
+      const message = this.conversations.insert({
+        conversationId, authorKind: "user", authorId: author.id, authorName: author.name, text: input, key,
+        replyToMessageId: this.messageForRun(conversationId, activeRun.id)?.id,
+      });
+      const reply = this.conversations.insert({
+        conversationId, authorKind: "bot", authorId: bot.id, authorName: bot.name, text: replyText,
+        replyToMessageId: message.id,
+      });
+      return { dispatch: { message, runs: [], reply }, replayed: false, stopped: [] };
     });
   }
 

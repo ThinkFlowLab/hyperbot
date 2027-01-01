@@ -712,8 +712,8 @@ export class HyperbotClient {
     return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}/messages${query}`);
   }
 
-  postMessage(conversationId: string, message: GroupMessageInput, key: string): Promise<MessageDispatch> {
-    return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}/messages?format=dispatch`, message, key);
+  postMessage(conversationId: string, message: GroupMessageInput, key: string, signal?: AbortSignal): Promise<MessageDispatch> {
+    return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}/messages?format=dispatch`, message, key, signal);
   }
 
   messageEvents(conversationId: string, cursor = 0, signal?: AbortSignal): AsyncGenerator<MessageEvent> {

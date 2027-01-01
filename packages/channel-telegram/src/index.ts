@@ -1,11 +1,13 @@
-import { channelAdapters, type ChannelAdapter, type ChannelPairing } from "@hyperbot/core";
+import { channelAdapters, detectProgressLocale, friendlyToolActivity, redactProgressText, type ChannelAdapter, type ChannelPairing } from "@hyperbot/core";
 import type { HyperbotPlugin } from "@hyperbot/runtime";
 import type { HyperbotClient } from "@hyperbot/sdk";
 import { Link } from "./receipts.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 
 export type Update = { id: string; peer: string } & (
-  { text: string } | { decision: "approve" | "deny" | "answer"; token: string; answer?: string }
+  | { text: string }
+  | { decision: "approve" | "deny" | "answer"; token: string; answer?: string }
+  | { decision: "choose"; token: string; choice: number }
 );
 
 export async function verifyUpdate(request: Request, secret: string): Promise<Update | undefined> {
@@ -40,6 +42,8 @@ export async function verifyUpdate(request: Request, secret: string): Promise<Up
   if (callback) {
     const match = typeof callback.data === "string" && /^(approve|deny):([a-f0-9]{32})$/.exec(callback.data);
     if (match) return { ...base, decision: match[1] === "approve" ? "approve" : "deny", token: match[2] };
+    const choose = typeof callback.data === "string" && /^choose:([a-f0-9]{32}):([0-9])$/.exec(callback.data);
+    if (choose) return { ...base, decision: "choose", token: choose[1], choice: Number(choose[2]) };
     return;
   }
   if (typeof message.text !== "string" || !message.text.trim() || !Number.isSafeInteger(message.date)
@@ -49,7 +53,48 @@ export async function verifyUpdate(request: Request, secret: string): Promise<Up
   if (!message.text.startsWith("/answer")) return { ...base, text: message.text };
 }
 
-export type Delivery = { text: string; approve?: string } | { name: string; file: Blob };
+export type Delivery =
+  | { text: string; approve?: string; choices?: { token: string; options: string[] } }
+  | { name: string; file: Blob };
+
+export function formatTelegramPrompt(action: {
+  kind: string;
+  toolName: string;
+  parameters: Record<string, unknown>;
+}, token: string): Delivery {
+  if (action.kind === "clarification") {
+    const question = typeof action.parameters.question === "string" && action.parameters.question.trim()
+      ? redactProgressText(action.parameters.question.trim())
+      : "Please reply with your choice:";
+    const locale = detectProgressLocale(question);
+    const options = Array.isArray(action.parameters.options)
+      ? action.parameters.options.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 5)
+      : [];
+    const allowOther = action.parameters.allowOther !== false;
+    if (options.length >= 2) {
+      const hint = allowOther
+        ? (locale === "zh" ? `\n\n点击下方选项，或回复 /answer ${token} <自定义内容>` : `\n\nTap an option below, or reply /answer ${token} <custom answer>`)
+        : "";
+      return { text: question + hint, choices: { token, options } };
+    }
+    const hint = locale === "zh" ? `\n\n回复：/answer ${token} <你的回答>` : `\n\nReply: /answer ${token} <response>`;
+    return { text: question + hint };
+  }
+  const summaryParts: string[] = [];
+  for (const [field, raw] of Object.entries(action.parameters)) {
+    if (typeof raw === "string" && raw.trim()) {
+      summaryParts.push(`${field}: ${redactProgressText(raw).slice(0, 140)}`);
+    } else if (typeof raw === "number" || typeof raw === "boolean") {
+      summaryParts.push(`${field}: ${String(raw)}`);
+    }
+    if (summaryParts.length >= 4) break;
+  }
+  const locale = detectProgressLocale(summaryParts.join(" "));
+  const activity = friendlyToolActivity(action.toolName, locale);
+  const header = locale === "zh" ? `需要你确认：${activity}` : `Approval needed: ${activity}`;
+  const text = summaryParts.length ? `${header}\n${summaryParts.map(p => "• " + p).join("\n")}` : header;
+  return { text, approve: token };
+}
 
 export async function send(token: string, peer: string, delivery: Delivery, signal: AbortSignal, transport = fetch) {
   const form = new FormData();
@@ -61,6 +106,12 @@ export async function send(token: string, peer: string, delivery: Delivery, sign
       { text: "Approve", callback_data: "approve:" + delivery.approve },
       { text: "Deny", callback_data: "deny:" + delivery.approve },
     ]] }));
+    else if (delivery.choices?.options.length) form.set("reply_markup", JSON.stringify({
+      inline_keyboard: delivery.choices.options.map((label, idx) => [{
+        text: label.slice(0, 64),
+        callback_data: `choose:${delivery.choices!.token}:${idx}`,
+      }]),
+    }));
   }
   try {
     if (!/^[0-9]+:[A-Za-z0-9_-]+$/.test(token)) throw new Error();

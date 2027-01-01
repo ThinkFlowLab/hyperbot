@@ -31,7 +31,7 @@ import type { EventTopic } from "@hyperbot/events";
 import { featureUnavailable, registerUnavailable } from "./features.js";
 import { field, issue, requestKey, validExpectedAttempt, value } from "./http.js";
 import { isTerminal, type AutomationDestinations, type BotModel, type HostToolCatalogReference, type RunState } from "@hyperbot/contracts";
-import type { IdentityProvider, ModelCatalog, WebhookIngress } from "@hyperbot/core";
+import { classifyActiveFollowUp, type IdentityProvider, type ModelCatalog, type WebhookIngress } from "@hyperbot/core";
 import { createExecutionSession, type ExecutionSessionOptions } from "@hyperbot/execution";
 
 const runStates: readonly RunState[] =
@@ -477,6 +477,17 @@ export function createApi(options: Options) {
         if (answered.created) queue.wake();
         return reply.code(answered.created ? (canonical ? 201 : 202) : 200)
           .send(canonical ? { message: answered.message, runs: [answered.run] } : answered.run);
+      }
+    }
+    if (canonical && steerIfActive !== false && input && requestKey(key) && !quote && files.length === 0) {
+      const intent = classifyActiveFollowUp(input);
+      if (intent) {
+        const handled = store.handleActiveFollowUp(conversation.id, conversation.botId, principal, key, input, intent);
+        if (handled === "idempotency_conflict") return issue(reply, 409, "idempotency_conflict");
+        if (handled) {
+          for (const stopped of handled.stopped) queue.cancel(stopped.runId, stopped.pause);
+          return reply.code(handled.replayed ? 200 : 201).send(handled.dispatch);
+        }
       }
     }
     if (canonical && steerIfActive && canSteerConversation && input && requestKey(key) && !quote && files.length === 0) {
