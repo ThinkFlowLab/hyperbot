@@ -6,7 +6,7 @@ Use a macOS or Linux checkout of `main`. Choose the result you want.
 - **Keep a conversation across commands.** Complete the prerequisites, [prepare the source](#prepare-the-source-tree), configure a model and [start the personal service](#start-the-personal-service). The fixture is optional.
 - **Open a browser.** Use the same source and model setup, then follow the [Chat walkthrough](tutorials/chat-checklist.md). This path starts its own API and Worker.
 
-For Linux x64, check the [published releases](https://github.com/ThinkFlowLab/hyperbot/releases) for a matching archive before following the [v0.0.5 installation procedure](releases/v0.0.5.md). If the archive is unavailable, use the source instructions below. Keep code and documentation at the same revision.
+For Linux x64, check the [published releases](https://github.com/ThinkFlowLab/hyperbot/releases) for a matching archive before following the [v0.0.6-nightly.20270102 installation procedure](releases/v0.0.6-nightly.20270102.md). If the archive is unavailable, use the source instructions below. Keep code and documentation at the same revision.
 
 ## Prerequisites
 

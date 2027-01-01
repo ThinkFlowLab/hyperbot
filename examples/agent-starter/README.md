@@ -13,8 +13,8 @@ cd "$STARTER"
 printf '%s\n' '{"name":"returns-app","private":true}' > package.json
 cat > pnpm-workspace.yaml <<'YAML'
 overrides:
-  "@hyperbot/contracts": "file:./hyperbot-contracts-0.0.5.tgz"
-  "@hyperbot/runtime": "file:./hyperbot-runtime-0.0.5.tgz"
+  "@hyperbot/contracts": "file:./hyperbot-contracts-0.0.6-nightly.20270102.tgz"
+  "@hyperbot/runtime": "file:./hyperbot-runtime-0.0.6-nightly.20270102.tgz"
 YAML
 pnpm add --offline --ignore-scripts ./hyperbot-*.tgz
 ```

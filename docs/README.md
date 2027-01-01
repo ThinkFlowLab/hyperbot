@@ -4,7 +4,7 @@ Hyperbot runs persistent Bots for your application. A Bot can answer in a conver
 
 ## Start here
 
-Choose **one** starting point. The source examples on this page target `main`. For a pinned deployment, match the [published version](https://github.com/ThinkFlowLab/hyperbot/releases) to its [release guide](releases/v0.0.5.md) and use the docs at that tag.
+Choose **one** starting point. The source examples on this page target `main`. For a pinned deployment, match the [published version](https://github.com/ThinkFlowLab/hyperbot/releases) to its [release guide](releases/v0.0.6-nightly.20270102.md) and use the docs at that tag.
 
 | I want to… | Start with | How I know it worked |
 | --- | --- | --- |

@@ -7,18 +7,18 @@ Use `@hyperbot/sdk` to connect a trusted application process to the Hyperbot HTT
 Use Node.js 24. If your server runs from source, [pack both client packages from the same checkout](sdk-first-app.md#approve-a-file-and-recover-a-lost-response). For a published release, download the SDK and matching contracts package into your client project.
 
 ```sh
-gh release download v0.0.5 --repo ThinkFlowLab/hyperbot --pattern 'hyperbot-sdk-*.tgz' --pattern 'hyperbot-contracts-*.tgz'
+gh release download v0.0.6-nightly.20270102 --repo ThinkFlowLab/hyperbot --pattern 'hyperbot-sdk-*.tgz' --pattern 'hyperbot-contracts-*.tgz'
 ```
 
 Add the local dependency override to your project's `pnpm-workspace.yaml`. Merge it with existing overrides in an established workspace.
 
 ```yaml
 overrides:
-  "@hyperbot/contracts": "file:./hyperbot-contracts-0.0.5.tgz"
+  "@hyperbot/contracts": "file:./hyperbot-contracts-0.0.6-nightly.20270102.tgz"
 ```
 
 ```sh
-pnpm add ./hyperbot-sdk-0.0.5.tgz ./hyperbot-contracts-0.0.5.tgz
+pnpm add ./hyperbot-sdk-0.0.6-nightly.20270102.tgz ./hyperbot-contracts-0.0.6-nightly.20270102.tgz
 ```
 
 ## Authenticate and inspect the deployment
