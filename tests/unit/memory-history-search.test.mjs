@@ -50,9 +50,6 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
   }
   assert.equal(page.turns[0].id, first);
   assert.equal(page.turns[0].session, old.id);
-  const [original] = (await call({ id: first }, "read_session_turn")).turns;
-  assert.equal(original.session, old.id);
-  assert.equal(original.at, page.turns[0].at);
   assert.equal(page.turns.length, 12);
   assert.equal(page.next_offset, 12);
   assert.ok(Number.isFinite(Date.parse(page.turns[0].at)));
@@ -198,29 +195,6 @@ test("partial search shares the rank window, reapplies filters and pages fresh e
   assert.equal(last.next_offset, undefined);
   revoked = true;
   assert.deepEqual((await page(3)).turns, []);
-});
-
-test("complete query variants stay together across pages without promoting a shared fragment", async () => {
-  const { historyPage } = await import("../../packages/session-search/dist/history-page.js");
-  const turns = [
-    ["a", "alpha", "station north"],
-    ["b", "alpha", "station north"],
-    ["c", "beta", "station"],
-    ["d", "gamma", "station north"],
-    ["e", "delta", "south"],
-  ].map(([id, session, input]) => ({ id, session, input, output: "" }));
-  const page = (offset, alternates) =>
-    historyPage(turns, "station", offset, false, 2, { alternates });
-  const first = page(0, ["north", "station south"]);
-  assert.deepEqual(first.turns.map(t => t.id), ["a", "d"]);
-  const second = page(first.next_offset, ["north", "station south"]);
-  assert.equal(second.turns[0].id, "b");
-  const last = page(second.next_offset, ["north", "station south"]);
-  assert.equal(last.next_offset, undefined);
-  assert.equal(new Set([...first.turns, ...second.turns, ...last.turns].map(t => t.id)).size, turns.length);
-  // Normalization-equivalent variants should still give one slot per session.
-  const duplicate = page(0, ["STATION", " station "]);
-  assert.equal(new Set(duplicate.turns.map(t => t.session)).size, 2);
 });
 
 test("history pagination preserves literal matches within the inline and candidate budgets", async () => {

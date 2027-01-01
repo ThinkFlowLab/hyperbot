@@ -4364,7 +4364,7 @@ export class Store implements MemoryStore {
       if (!detail) return { id, at, input: excerpt(input), output: excerpt(output), ...(steps && { steps }),
         ...(expanded && { session, ...(input.length > 320 || output.length > 320 ? { clipped: true } : {}) }) };
       const prompt = historyPage(input, offset), reply = historyPage(output, offset);
-      return { id, input: prompt.text, output: reply.text, ...(!filter.current && { at, session }),
+      return { id, input: prompt.text, output: reply.text,
         ...(prompt.more || reply.more ? { next_offset: offset + 4000 } : {}) };
     });
   }
