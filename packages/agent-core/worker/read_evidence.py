@@ -180,6 +180,7 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     web_reads = 0
     milestones = set()
     since_update = False
+    threshold = 3
     # A successful lookup, calculation or attachment read can break a stall
     # without resolving the question. Count across such breaks in this turn.
     checkpoint = False
@@ -192,14 +193,18 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
                 break
         # A reminder or explicit report starts a fresh interval. Keep scanning
         # older reads for stalls and research checkpoints independently.
-        if message.metadata.get("hyperbot_milestone") == run_id:
+        if not since_update and message.metadata.get("hyperbot_milestone") == run_id:
+            # A reminder alone is invisible to the user. If the model skipped
+            # it, retry sooner than after an actual report.
+            threshold = 4
             since_update = True
         if isinstance(message, ToolMessage):
             if prompt_milestone and not since_update and message.metadata.get("hyperbot_action_run") == run_id:
                 milestones.add(("action", message.tool_call_id))
             receipt = message.metadata.get(RECEIPT_KEY)
             if receipt and receipt["run"] == run_id:
-                if receipt["tool"] == "report_progress":
+                if receipt["tool"] == "report_progress" and not since_update:
+                    threshold = 8
                     since_update = True
                 elif prompt_milestone and not since_update and receipt["status"] == "returned_content":
                     milestones.add(("read", receipt["fingerprint"]))
@@ -210,13 +215,14 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
                 if len(recent) == 12 and (checkpoint or web_reads >= 12):
                     break
     latest = messages[-1].metadata.get(RECEIPT_KEY)
-    if (len(milestones) >= (8 if since_update else 3)
+    if (len(milestones) >= threshold
             and (messages[-1].metadata.get("hyperbot_action_run") == run_id
                  or (latest and latest["run"] == run_id and latest["status"] == "returned_content"))):
         return UserMessage(
             content="If there is more work, call report_progress before the next step. "
                     "Use kind=result with a brief summary (under 280 characters) of a new verified finding "
-                    "and what comes next, in the user's language. Never include secrets or account details. "
+                    "and what comes next, in the user's language. If repeated attempts have failed, "
+                    "use kind=blocker and explain the obstacle and next approach. Never include secrets or account details. "
                     "Skip this for final-only requests or if there is no useful update. "
                     "Continue without waiting. Check each requested outcome against the available evidence, "
                     "reserve time for verification and delivery, and respect denials. Never repeat a completed "

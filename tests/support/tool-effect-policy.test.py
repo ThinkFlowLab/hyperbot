@@ -44,8 +44,9 @@ class BatchReadTests(unittest.TestCase):
 
         batch = [read(i) for i in range(4)]
         self.assertIsNotNone(notice(batch, "run", prompt_milestone=True))
-        for boundary in (milestone, read(7, "report_progress")):
-            prefix = [*batch, boundary, *[read(i) for i in range(10, 17)]]
+        report = read(7, "report_progress")
+        for boundaries, interval in (([milestone], 4), ([milestone, report], 8), ([report, milestone], 4)):
+            prefix = [*batch, *boundaries, *[read(i) for i in range(10, 10 + interval - 1)]]
             self.assertIsNone(notice(prefix, "run", prompt_milestone=True))
             self.assertIsNotNone(notice([*prefix, read(17)], "run", prompt_milestone=True))
             resumed = [*prefix, read_evidence.UserMessage(content="resume"), *batch]
