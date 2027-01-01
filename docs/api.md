@@ -440,7 +440,7 @@ Use a unique claimant for the live executor and reuse it across transport retrie
 claimant, and that claimant supplies its ID with the result. The host applies its own approvals and uses the call ID
 to reconcile execution before reporting a result. Tool arguments are available through the claim response.
 
-Set `steerIfActive: true` on an eligible text dispatch to adjust the active task. During generation, the Worker interrupts the current reply and requests a revision on the same run and attempt. Pending questions and approvals still require a response. Omit it or use `false` for a new turn. Runs for the same Bot and conversation queue in order. To withdraw a queued task safely, send `onlyIfQueued: true` and `expectedAttempt` to `POST /v1/runs/:id/cancel`. If work has started, the endpoint returns the current run unchanged.
+Set `steerIfActive: true` on an eligible text dispatch to adjust the active task. During generation, the Worker interrupts the current reply and requests a revision on the same run and attempt. Steering alone leaves pending questions and approvals open. Omit the flag or use `false` for a normal message. Runs for the same Bot and conversation queue in order. To withdraw a queued task safely, send `onlyIfQueued: true` and `expectedAttempt` to `POST /v1/runs/:id/cancel`. If work has started, the endpoint returns the current run unchanged.
 
 ## Native skill discovery
 
@@ -654,6 +654,14 @@ Use `replyToMessageId` to quote a message in the same conversation. Use `artifac
 
 ## Events and actions
 
+In a personal chat, read `progressUpdates` on the run for intermediate results.
+The Worker can call `report_progress` while it continues working. With automatic
+continuation and check-ins enabled, a quiet run can also emit a `checkin` after
+four distinct successful reads or 90 seconds of silence by default. A check-in
+reports activity only. Use the final run state and output to determine completion.
+Automatic continuation keeps the run ID and preserves pending owner updates,
+including edits submitted during approval of the last tool in a round.
+
 The run owner can read execution metadata using `client.executionEvents(runId, cursor, signal)` or
 `GET /v1/runs/:id/execution-events`. Use the last event ID from this stream as its next cursor.
 A `tool.state_changed` event with status `skipped` means the call was ready
@@ -695,7 +703,12 @@ Use `POST` on the same path with `actionId`, the returned `fingerprint` and an `
 In private chats a plain message from the task owner answers a single pending
 `ask_user` that accepts custom text. The dispatch returns the existing run
 and a new user message. Replaying the same key returns the same receipt.
-Explicit steering, quotes, attachments, closed choices and authorization prompts keep their usual behavior.
+To bind the answer to the displayed question, pass its `answerToActionId` on
+the private dispatch. This also works with `steerIfActive: true`, where
+short status or stop commands still take priority. A stale ID returns
+`409 action_unavailable`. To queue a separate message while a question is
+pending, set `answerToActionId: null` and omit steering. Ordinary steering,
+quotes, attachments, closed choices and authorization prompts keep their usual behavior.
 
 Use `resolveAction(id, { decision: "answer", text })` to answer a question, or `{ decision: "approve" }` and `{ decision: "deny" }` for an approval. Return a desktop through the [computer lease API](computers.md#human-takeover). When `ask_user` offers `options`, the answer may be a custom text instead of one of the options unless the call set `allowOther: false`. With `allowOther: false`, or for other choice questions such as `request_connector`, an answer outside the options returns `400 invalid_action_response`. Blank answers and answers longer than 2,000 characters are always rejected. Tool configuration uses `listBotTools` and `setBotTool`. Tool grants and human permissions are checked again at execution.
 
@@ -741,7 +754,7 @@ files and browser sessions. Immediate operations return 409 while the desktop is
 
 ## Model failure diagnostics
 
-For a failed run with `error: "execution_failed"`, the owner using the original
+For a failed run with `execution_failed` or `agent_iteration_limit`, the owner using the original
 application may see `run.lastModelFailure` on run reads, summaries, run lists
 and conversation snapshots. It describes the latest primary agent call in
 the current attempt. Auxiliary calls and earlier attempts are excluded.

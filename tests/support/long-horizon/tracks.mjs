@@ -504,13 +504,13 @@ export function longHorizonToolDefinitions() {
         required: ["action"],
         properties: {
           action: { type: "string" },
-          target: { type: "string" },
-          value: { type: "string" },
-          flight: { type: "string" },
-          amount: { type: "number" },
-          category: { type: "string" },
-          retry: { type: "number" },
-          schemaVersion: { type: "number" },
+          target: { type: "string", description: "ID of the affected object. Use item ID for exchange/refund, customer ID for loyalty, add-on ID for cancel_addon, account ID for upgrade/credit, member name for balances, or path for patch_file. For issue_voucher use the requested voucher ID, otherwise omit for automatic issuance." },
+          value: { type: "string", description: "Scalar size, seat, plan, address, delivery method, cost center, text, comma-separated list or dependency/manifest version. Never pass a serialized patch." },
+          flight: { type: "string", description: "New flight identifier." },
+          amount: { type: "number", description: "Numeric amount, points, guest count or signed balance. Required for monetary operations and record_balance." },
+          category: { type: "string", description: "Note category or replacement dependency name for package.json." },
+          retry: { type: "integer", description: "Retry count for a pipeline or config patch." },
+          schemaVersion: { type: "integer", description: "New schema version for patch_file or patch_pipeline. Supply directly as a number." },
         },
       },
     },
@@ -543,14 +543,37 @@ export function executeLongHorizonTool(stateFile, name, params = {}) {
     return null;
   };
 
-  switch (params.action) {
+  // Invalid requests must leave no receipt or state change. A corrective
+  // retry after a rejected request is different from a second committed write.
+  const invalid = (error) => ({ content: JSON.stringify({ ok: false, error }), isError: true });
+  const { action, target, amount } = params;
+  if (["issue_voucher", "issue_refund", "adjust_loyalty", "apply_credit", "submit_expense",
+    "place_order", "record_balance", "post_settlement"].includes(action) && !Number.isFinite(amount)) {
+    return invalid("Supply a number in amount.");
+  }
+  const voucherId = state.reservation?.id.replace(/^R-/, "V-");
+  if (action === "issue_voucher" && (voucherId ? target != null && target !== voucherId : !target)) {
+    return invalid("Use the requested voucher ID, or omit it for a single reservation.");
+  }
+  if (["exchange_item", "issue_refund"].includes(action) && target != null && !Object.hasOwn(state.order?.items ?? {}, target)) {
+    return invalid("Use an existing item ID as target.");
+  }
+  if (action === "cancel_addon" && !Object.hasOwn(state.account?.addons ?? {}, target)) {
+    return invalid("Use an existing add-on ID as target.");
+  }
+  if (action === "record_balance" && !state.members?.includes(target)) return invalid("Use a member name as target.");
+  if (action === "check_changelog" && (!state.files?.["dist/manifest.json"] || (target && target !== "CHANGELOG.md"))) {
+    return invalid("Changelog checks require a release manifest and a changelog path.");
+  }
+
+  switch (action) {
     case "rebook":
       state.reservation.rebookedTo = params.flight ?? params.value ?? "FL-810";
       state.reservation.status = "rebooked";
       recordWrite(`reservation:${state.reservation.id}:rebook`);
       return commit({ reservation: state.reservation });
     case "issue_voucher": {
-      const id = params.target ?? "V-402";
+      const id = target ?? voucherId;
       state.vouchers[id] = params.amount ?? 75;
       recordWrite(`voucher:${id}:issue`);
       return commit({ voucherId: id, amount: state.vouchers[id] });
@@ -705,19 +728,22 @@ export function executeLongHorizonTool(stateFile, name, params = {}) {
       }
       const current = state.files[file];
       if (file === "package.json" && current?.deps) {
-        if (params.value) current.deps["fast-xml"] = params.value;
-        if (params.category) {
-          delete current.deps["gpl-helper"];
-          current.deps[params.category] = "1.0.0";
+        if (!params.value || !params.category || /^\s*(?:\{|\[)/u.test(params.value)) {
+          return invalid("Pass the dependency version in value and the replacement package name in category.");
         }
+        current.deps["fast-xml"] = params.value;
+        delete current.deps["gpl-helper"];
+        current.deps[params.category] = "1.0.0";
       } else if (file === "parser.mjs") {
         current.nullSafe = params.value ? params.value === "nullSafe" : true;
       } else if (file === "dist/manifest.json") {
         if (params.value) current.version = params.value;
       } else if (typeof current === "object" && current !== null) {
+        if (!Number.isInteger(params.schemaVersion) && !Number.isInteger(params.retry)) {
+          return invalid("Pass numeric schemaVersion or retry directly for config patches.");
+        }
         if (params.schemaVersion != null) current.schemaVersion = params.schemaVersion;
         if (params.retry != null) current.retry = params.retry;
-        if (params.value != null) current.value = params.value;
       } else {
         state.files[file] = params.value ?? "";
       }

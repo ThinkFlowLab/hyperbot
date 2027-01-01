@@ -239,3 +239,23 @@ test("clearing outputPreview does not reset quiet check-in timer and opening sur
   const afterClear = store.activeProgressCandidates().find((c) => c.id === run.id);
   assert.equal(afterClear?.lastVisibleAt, afterDraft?.lastVisibleAt);
 });
+
+test("two hours of check-ins leave room for fresh findings and preserve blockers", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const bot = store.createBot("Monitor", "Keep working");
+  const chat = store.createConversation(bot.id, "local-owner");
+  const { run } = store.enqueue(bot.id, chat.id, "Analyze records", "quiet");
+  store.claim();
+  const start = Date.now();
+  store.recordRunProgress(run.id, { kind: "blocker", text: "Source missing" });
+  for (let i = 1; i <= 80; i++) {
+    assert.equal(store.recordRunProgress(run.id, { kind: "checkin", text: "Checking records",
+      dedupeKey: "quiet-" + i, nowMs: start + i * 90_000 }).recorded, true);
+  }
+  assert.equal(store.recordRunProgress(run.id, { kind: "result", text: "Recovered 37 records",
+    nowMs: start + 7_201_000 }).recorded, true);
+  const updates = store.getRun(run.id).progressUpdates;
+  assert.deepEqual(updates.map(u => u.kind), ["blocker", "checkin", "checkin", "result"]);
+  assert.equal(updates.at(-1).sequence, 82);
+});

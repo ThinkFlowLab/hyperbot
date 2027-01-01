@@ -222,6 +222,7 @@ export function submitGroupMessage(store: RuntimeStore, wake: () => void, id: st
   if (handoff && !store.features.enabled("bot-handoff")) return featureUnavailable(reply, "bot-handoff");
   const quote = value(request.body, "replyToMessageId");
   if (quote !== undefined && !isConversationResourceId(quote)) return issue(reply, 400, "invalid_message_reference");
+  if (value(request.body, "answerToActionId") !== undefined) return issue(reply, 400, "invalid_action_response");
   const steerIfActive = value(request.body, "steerIfActive");
   if (steerIfActive !== undefined && typeof steerIfActive !== "boolean") return issue(reply, 400, "invalid_request");
   if (steerIfActive && canSteer && !handoff && !quote && files.length === 0) {

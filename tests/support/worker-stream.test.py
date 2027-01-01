@@ -245,6 +245,26 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             await ReplyPacingRail(cont_ctx, {"deep": True}).before_invoke(None)
             factory.assert_not_called()
 
+    async def test_short_request_switches_to_reasoning_only_when_continuing(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from reply_pacing import REPLY_PACING, ReplyPacingRail
+        for checkpoint in (None, SimpleNamespace(round=1)):
+            request = SimpleNamespace(continuationCheckpoint=checkpoint)
+            model = SimpleNamespace(model_client_config=Mock(), model_request_config=SimpleNamespace(model_name="deepseek-flash"))
+            binding = Mock()
+            context = SimpleNamespace(binding=binding, extras={REPLY_PACING: (request, model, Mock(), Mock(), False)})
+            rail = ReplyPacingRail(context, {"deep": False})
+            ctx = SimpleNamespace(inputs=SimpleNamespace(messages=[]), extra={})
+            with patch("reply_pacing.Model") as factory:
+                await rail.before_model_call(ctx)
+                await rail.before_model_call(ctx)
+                if checkpoint:
+                    factory.assert_called_once()
+                    self.assertEqual(factory.call_args.args[1].model_dump()["thinking"], {"type": "enabled"})
+                else:
+                    factory.assert_not_called()
+
     def test_group_equal_clock_preserves_host_sequence_only_for_the_verified_page(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

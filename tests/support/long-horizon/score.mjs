@@ -34,8 +34,11 @@ export function scoreTaskRun(task, trace) {
       ?? (Boolean(trace.finalState?.steeringApplied) || Boolean(trace.finalState?.faultRecovered)),
   );
   const progress = scoreProgressUpdates(trace.progressUpdates ?? []);
-  const firstPass = completed && zeroDuplicateWrites && continuationRounds === 0 && !trace.hadTransientFault;
-  const passed = completed && zeroDuplicateWrites && (!task.requiresRecovery || recoveredFromFault);
+  const keys = new Set((trace.finalState?.writes ?? []).map(w => typeof w === "string" ? w : w.key));
+  const missingWrites = task.expectedWrites.filter(key => !keys.has(key));
+  const passed = !trace.error && completed && !missingWrites.length && zeroDuplicateWrites
+    && (!task.requiresRecovery || recoveredFromFault);
+  const firstPass = passed && continuationRounds === 0 && !trace.hadTransientFault;
 
   return {
     id: task.id,
@@ -49,6 +52,7 @@ export function scoreTaskRun(task, trace) {
     modelCalls: Number(trace.modelCalls ?? 0),
     totalTokens: Number(trace.totalTokens ?? 0),
     recoveredFromFault,
+    missingWrites,
     duplicateWrites,
     zeroDuplicateWrites,
     progress,

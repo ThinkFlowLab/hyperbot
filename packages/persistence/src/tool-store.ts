@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import type { ActionResolution, Artifact, ToolDefinition, WorkerToolCall } from "@hyperbot/contracts";
 import type { ArtifactStore } from "@hyperbot/core";
@@ -64,6 +65,27 @@ export class ToolStore {
     else this.db.prepare("DELETE FROM bot_tools WHERE bot_id = ? AND name = ?").run(botId, name);
   }
 
+  // Match only previously committed rounds of this attempt. The model's
+  // bounded checkpoint is advisory, never the source of truth for writes.
+  private previousWrite(runId: string, attempt: number, call: PreparedCall): string | undefined {
+    const boundary = this.db.get<{ position: number }>(`SELECT rowid AS position FROM tool_calls
+      WHERE run_id = ? AND attempt = ? AND id = (
+        SELECT json_extract(payload, '$.writeBoundary') FROM events
+        WHERE run_id = ? AND kind = 'run.continuation_checkpoint' ORDER BY id DESC LIMIT 1
+      )`, runId, attempt, runId);
+    if (!boundary) return;
+    const receipts = this.db.prepare(`
+      SELECT id, parameters FROM tool_calls
+      WHERE run_id = ? AND attempt = ? AND rowid <= ? AND effect = 'write' AND status = 'complete'
+        AND name = ? AND version = ? AND binding IS ? AND connector_source IS ? ORDER BY rowid DESC
+    `).iterate(runId, attempt, boundary.position, call.name, call.definition!.version, call.binding ?? null, call.connectorSource ?? null);
+    for (const row of receipts) {
+      if (isDeepStrictEqual(JSON.parse(String(row.parameters)), call.parameters)) {
+        return this.completedResult(runId, String(row.id));
+      }
+    }
+  }
+
   createPause(runId: string, continuation: string, calls: PreparedCall[], expiresAt: number,
               workerId?: string, nativeExecutionId?: string): { id: string; kind: "approval" | "clarification" }[] {
     this.db.prepare("INSERT INTO tool_pauses (run_id, continuation, expires_at, worker_id, native_execution_id) VALUES (?, ?, ?, ?, ?)")
@@ -73,15 +95,17 @@ export class ToolStore {
     for (const call of calls) {
       const id = randomUUID();
       const effect = call.definition?.effect;
-      const status = !effect ? "denied" : (effect === "write" && !call.hostApproval) || effect === "user_input" ? "pending" : "ready";
+      const receipt = effect === "write" && !call.hostApproval ? this.previousWrite(runId, attempt, call) : undefined;
+      const needsAction = (effect === "write" && !call.hostApproval) || effect === "user_input";
+      const status = receipt !== undefined ? "complete" : !effect ? "denied" : needsAction ? "pending" : "ready";
       this.db.prepare(`
         INSERT INTO tool_calls (id, run_id, continuation, interrupt_id, model_call_id, name, version,
           parameters, status, content, binding, attempt, effect, host_approval, connector_source)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, runId, continuation, call.interruptId, call.callId, call.name, call.definition?.version ?? "",
-        JSON.stringify(effect ? call.parameters : {}), status, effect ? null : call.preflightDenied
+        JSON.stringify(effect ? call.parameters : {}), status, receipt ?? (effect ? null : call.preflightDenied
           ? JSON.stringify({ error: "tool_not_dispatched", next: "Look up the exact tool schema and check the arguments before requesting approval." })
-          : "Tool unavailable or arguments invalid.",
+          : "Tool unavailable or arguments invalid."),
         call.binding ?? null, attempt, effect ?? null, Number(call.hostApproval === true), call.connectorSource ?? null);
       if (status === "pending") {
         actions.push({ id, kind: effect === "write" ? "approval" : "clarification" });

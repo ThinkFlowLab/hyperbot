@@ -43,7 +43,7 @@ from history_prefix import history_messages, observe_layout, prefix_shape, priva
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import automatic_coordinator, coordinator_actions, with_team_deliveries
 from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, round_evidence, JOINT_TURN, OPEN_TURN, ROOM_VOICE, SCHEDULED_TURN, INVITED_TURN
-from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
+from read_evidence import action_message, read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import (ASSIGNED_ROOM_TURN, REPLY_PACING, SKIP_ROOM_OPENING, ReplyPacingRail,
                           fast_model_config, needs_deep_reply, supports_thinking_switch)
 from run_hooks import RUN_HOOK, build_run_hooks
@@ -88,13 +88,14 @@ UNCONFIRMED_EDIT = "hyperbot_unconfirmed_edit"
 class HostToolGate(BaseInterruptRail):
     interrupt_kind = InterruptKind.CONFIRM
 
-    def __init__(self, names, results, window, accepts_images, read_names, room_mode=None):
+    def __init__(self, names, results, window, accepts_images, read_names, room_mode=None, *, first_round=False):
         super().__init__(tool_names=names)
         self.interrupt_owner = HOST_GATE
         self.results = results
         self.window = window
         self.accepts_images = accepts_images
         self.read_names = read_names
+        self.first_round = first_round
         self.room_mode = room_mode
 
     async def before_model_call(self, ctx):
@@ -125,7 +126,9 @@ class HostToolGate(BaseInterruptRail):
                 spent.add("propose_bot")
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in spent]
         if self.read_names and ctx.inputs.messages:
-            notice = read_progress_notice(ctx.inputs.messages, self.window.run_id)
+            prompt_milestone = (self.first_round and "report_progress" in self.read_names
+                                and any(t.name == "report_progress" for t in (ctx.inputs.tools or ())))
+            notice = read_progress_notice(ctx.inputs.messages, self.window.run_id, prompt_milestone=prompt_milestone)
             if notice:
                 # Agent Core rebuilds the provider window from the current context after these rails.
                 await ctx.context.add_messages(notice)
@@ -180,6 +183,8 @@ class HostToolGate(BaseInterruptRail):
                           for key in ("received_amendments", "amendment_outcomes"))):
                 metadata[AMENDED_DELIVERY] = True
             message = ToolMessage(content=content, tool_call_id=tool_call.id, metadata=metadata)
+        elif result.ok and self.first_round and "report_progress" in self.read_names and not result.imageRef:
+            message = action_message(self.window.run_id, tool_call.id, content)
         else:
             message = ToolMessage(content=content, tool_call_id=tool_call.id)
         return RejectResult(tool_result=output, tool_message=message)
@@ -219,6 +224,12 @@ class EvidenceFinalizationRail(DeepAgentRail):
     async def before_model_call(self, ctx):
         if ctx.extra.get("_finalizing_max_iterations") and self._state is not None:
             self._state["finalized_at_limit"] = True
+            if self._state.get("can_continue") and ctx.has_pending_steering():
+                # A last-step approval can queue an update after Core's final
+                # steering drain. Release only this invocation's copy so Core
+                # can finalize the checkpoint. The host keeps it unacknowledged
+                # and HostSteeringRail pulls it again in the next round.
+                ctx.drain_steering()
 
 
 class TurnBudgetRail(DeepAgentRail):
@@ -240,6 +251,10 @@ class TurnBudgetRail(DeepAgentRail):
         remaining = limit - iteration + 1
         if remaining > warn_at:
             return
+        # A normal text response ends the task. Only Agent Core's forced,
+        # tool-free finalization call sets finalizedAtLimit and starts a new round.
+        if self.can_continue:
+            return
         seen = {
             m.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA)
             for m in ctx.inputs.messages
@@ -250,10 +265,6 @@ class TurnBudgetRail(DeepAgentRail):
                 return
             source = TURN_BUDGET_FINAL_SOURCE
             notice = (
-                f"Hyperbot turn budget: this is the last iteration of this round ({limit}). "
-                "Do not call any more tools in this round. Briefly summarize verified progress and what remains "
-                "so the next automatic continuation round can resume cleanly."
-                if self.can_continue else
                 f"Hyperbot turn budget: this is your FINAL iteration before the limit ({limit}). "
                 "Do not call any more tools. Synthesize and output your complete final answer now "
                 "from the evidence already collected. If any part of the task remains unfinished, "
@@ -502,7 +513,10 @@ register_rail_provider(CACHE_USAGE, lambda _params, context: CacheUsageRail(cont
 
 
 def build_host_gate(params, context):
-    return HostToolGate(params["names"], *context.extras[HOST_GATE])
+    request = context.extras[HOST_HISTORY][0]
+    return HostToolGate(params["names"], *context.extras[HOST_GATE],
+                        first_round=request.continuationCheckpoint is None and not request.triggerSource
+                        and not (request.runHooks and "report_progress" in request.runHooks.deniedTools))
 
 
 register_rail_provider(HOST_GATE, build_host_gate)
@@ -951,7 +965,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             history = {key: data.pop(key) for key in ("history_summaries", "prior_turns") if key in data}
             prefix = history_messages(history.get("history_summaries"), history.get("prior_turns", []))
             query = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-        finalization_state = {}
+        finalization_state = {"can_continue": (request.continuationRemainingRounds or 0) > 0}
         context = PersistentBuildContext(
             execution=execution,
             session=create_agent_session(session_id=execution.session_id, card=spec.card, checkpointer=NoopCheckpointer()),
@@ -968,7 +982,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     RESUME_WINDOW: confirmation is not None,
                     HOST_HISTORY: (request, spec, query, grant, confirmation is not None),
                     EVIDENCE_FINALIZATION: finalization_state,
-                    TURN_BUDGET: (request.continuationRemainingRounds or 0) > 0},
+                    TURN_BUDGET: request.nativeFinalization == "final_answer" and (request.continuationRemainingRounds or 0) > 0},
         )
         room_key = f"pa:{request.bot.id}:{execution.session_id}:hyperbot_room"
         if confirmation is None:

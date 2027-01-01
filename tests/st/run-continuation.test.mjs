@@ -73,6 +73,7 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   let store = new Store(dbPath);
   const bot = store.createBot("LongRunner", "Continue multi-step work safely.");
   store.tools.setEnabled(bot.id, "write_note", true);
+  store.tools.setEnabled(bot.id, "poll_job", true);
   const conv = store.createConversation(bot.id, "local-owner");
 
   let r1Paused = false;
@@ -86,6 +87,12 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
       };
     },
     async resume(runId) {
+      if (!toolState.polls) return {
+        protocol: 1, runId, continuation: "c-reads",
+        tools: Array.from({ length: 25 }, (_, i) => ({
+          interruptId: "i-r" + i, callId: "tc-r" + i, name: "poll_job", parameters: { id: String(i) },
+        })),
+      };
       return { protocol: 1, runId, output: "Phase 1 summary: note saved.", finalizedAtLimit: true };
     },
   };
@@ -111,6 +118,10 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   const checkpointed = await waitFor(() => store.latestContinuationCheckpoint(run.id));
   assert.equal(checkpointed.round, 1);
   assert.equal(r1Paused, true);
+  assert.equal(toolState.polls, 25);
+  const updates = store.progressUpdatesFor(run.id);
+  assert.deepEqual(updates.map((u) => u.kind), ["checkin"]);
+  assert.doesNotMatch(updates[0].text, /16|poll_job/, "A truncated window cannot give an exact count");
   assert.equal(toolState.writes.length, 1);
   // Stop before round 2 executes to simulate restart between rounds
   await session.close();
@@ -126,7 +137,22 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   const runtime2 = {
     async execute(request) {
       receivedCheckpoint = request.continuationCheckpoint;
-      return { protocol: 1, runId: request.runId, output: "All phases complete." };
+      return {
+        protocol: 1, runId: request.runId, continuation: "c-r2",
+        tools: [{ interruptId: "i-w2", callId: "tc-w2", name: "write_note", parameters: { text: "phase-1" } }],
+      };
+    },
+    async resume(runId, _continuation, [receipt]) {
+      assert.equal(receipt.ok, true);
+      if (receipt.interruptId === "i-w2") {
+        assert.deepEqual(JSON.parse(receipt.content), { saved: true, count: 1 });
+        return {
+          protocol: 1, runId, continuation: "c-r2-new",
+          tools: [{ interruptId: "i-w3", callId: "tc-w3", name: "write_note", parameters: { text: "phase-2" } }],
+        };
+      }
+      assert.deepEqual(JSON.parse(receipt.content), { saved: true, count: 2 });
+      return { protocol: 1, runId, output: "All phases complete." };
     },
   };
   session = createExecutionSession({
@@ -134,6 +160,10 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
     retriever: stubRetriever, toolProviders: [toolProvider], continuationPolicy: { maxRounds: 3 },
   });
   await session.prepare();
+  session.queue.wake();
+  const next = await waitFor(() => pendingAction(store, run.id));
+  assert.deepEqual(next.parameters, { text: "phase-2" });
+  store.resolveAction(next, { decision: "approve" }, { id: "local-owner" });
   session.queue.wake();
 
   const done = await waitFor(() => {
@@ -145,7 +175,7 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   assert.equal(receivedCheckpoint.round, 1);
   assert.equal(receivedCheckpoint.previousSummary, "Phase 1 summary: note saved.");
   assert.ok(receivedCheckpoint.completedTools.some((t) => t.name === "write_note" && t.effect === "write" && t.ok));
-  assert.equal(toolState.writes.length, 1, "completed write must not be repeated");
+  assert.deepEqual(toolState.writes, ["phase-1", "phase-2"]);
   closed = true;
   await session.close();
   store.close();
@@ -280,7 +310,7 @@ test("native Worker multi-round continuation automatically continues under the s
       return modelReply(res, body, { role: "assistant", content: "Finished in continuation round 2." },
         { id, model: "cont-fixture" });
     }
-    if (!body.tools?.length) {
+    if (!body.tools?.length || serialized.includes("Do not call any more tools")) {
       return modelReply(res, body, { role: "assistant", content: "Round 1 partial summary." },
         { id, model: "cont-fixture" });
     }
@@ -297,7 +327,7 @@ test("native Worker multi-round continuation automatically continues under the s
   const extension = join(directory, "cont-ext.mjs");
   const source = new URL("../../packages/agent-core/dist/index.js", import.meta.url).href;
   await writeFile(extension, `import { nativeFinalizationPlugin, nativeToolIterationsPlugin, nativeContinuationRoundsPlugin } from ${JSON.stringify(source)};
-    export default { apiVersion: 1, id: "cont-fixture", version: "1", plugins: [nativeToolIterationsPlugin(2), nativeFinalizationPlugin, nativeContinuationRoundsPlugin(2)] };`);
+    export default { apiVersion: 1, id: "cont-fixture", version: "1", plugins: [nativeToolIterationsPlugin(4), nativeFinalizationPlugin, nativeContinuationRoundsPlugin(2)] };`);
   const profile = await writeProfile(directory, [extension], [], "personal");
   const host = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(directory, "state.sqlite"), { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(host.address, apiToken);
@@ -310,6 +340,7 @@ test("native Worker multi-round continuation automatically continues under the s
   assert.equal(result.output, "Finished in continuation round 2.", worker.diagnostics());
   assert.equal(sawCheckpoint, true, "Round 2 should receive continuation_checkpoint from host");
   assert.equal(result.continuationRound, 1);
+  assert.equal(result.progressUpdates.length, 4);
 });
 
 test("continuation exposes continuationRound, passes remaining rounds, and replaces prior preview cleanly", async (t) => {

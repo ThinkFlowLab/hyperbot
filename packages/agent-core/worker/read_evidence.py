@@ -153,13 +153,20 @@ def read_receipt_message(run_id, tool, call_id, ok, text):
     )
 
 
-def read_progress_notice(messages, run_id):
+def action_message(run_id, call_id, text):
+    # Keep successful action results separate from read evidence and stall detection.
+    return ToolMessage(content=text, tool_call_id=call_id,
+                       metadata={"hyperbot_action_run": run_id})
+
+
+def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     # ToolMessage metadata is saved by PersistentAgent and restored across a host tool pause.
     # Keep the reminder after the current tool results and leave recorded receipts intact.
     if not messages or not isinstance(messages[-1], ToolMessage):
         return None
     recent = []
     web_reads = 0
+    milestones = set()
     # A successful lookup, calculation or attachment read can break a stall
     # without resolving the question. Count across such breaks in this turn.
     checkpoint = False
@@ -171,8 +178,12 @@ def read_progress_notice(messages, run_id):
             if len(recent) >= 12:
                 break
         if isinstance(message, ToolMessage):
+            if prompt_milestone and message.metadata.get("hyperbot_action_run") == run_id:
+                milestones.add(("action", message.tool_call_id))
             receipt = message.metadata.get(RECEIPT_KEY)
             if receipt and receipt["run"] == run_id:
+                if prompt_milestone and receipt["status"] == "returned_content":
+                    milestones.add(("read", receipt["fingerprint"]))
                 if not checkpoint and receipt["tool"] in ("web_search", "fetch_webpage"):
                     web_reads += 1
                 if len(recent) < 12:
@@ -180,6 +191,16 @@ def read_progress_notice(messages, run_id):
                 if len(recent) == 12 and (checkpoint or web_reads >= 12):
                     break
     latest = messages[-1].metadata.get(RECEIPT_KEY)
+    if (len(milestones) == 3 and all(r["tool"] != "report_progress" for r in recent)
+            and (messages[-1].metadata.get("hyperbot_action_run") == run_id
+                 or (latest and latest["run"] == run_id and latest["status"] == "returned_content"))
+            and not any(m.metadata.get("hyperbot_milestone") == run_id for m in messages[-192:])):
+        return UserMessage(
+            content="If there is more work, call report_progress before the next step. "
+                    "Share a concrete verified finding and the next step in the user's language. "
+                    "Skip this for final-only requests or if there is no useful update. "
+                    "Continue without waiting. Do not write or save anything unless requested.",
+            metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE, "hyperbot_milestone": run_id})
     if not latest or latest["run"] != run_id:
         return None
 

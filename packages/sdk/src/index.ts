@@ -9,7 +9,7 @@ import type { ApprovalSettings, ApprovalRule, ActionInboxEvent, ActionInboxSnaps
   ComputerInput, ComputerLease, ComputerTakeoverTarget, ConnectionGrant, ConnectionGrantSpec, ConnectionLink, ConnectionLinkStatus, ConnectorToolkit, ConnectorTrigger, ConnectorTriggerSpec,
   ConversationDetails, ConversationMember, ConversationPage, ConversationRunSnapshot, ConversationSearchHit, Group,
   GroupSettings, GroupSettingsEdit, GroupSettingsEvent, GroupChatPage, GroupDeliveryEvent, GroupDispatch, GroupEvent, GroupMember, GroupRunContext, GroupMembershipEvent, GroupMessage, GroupMessageInput, IssuedApplicationCredential, LocalUser,
-  MemberKind, Message, MessageDispatch, MessageEvent, ServicePrincipal } from "@hyperbot/contracts";
+  MemberKind, Message, MessageDispatch, MessageEvent, MessageInput, ServicePrincipal } from "@hyperbot/contracts";
 import type { AutomationDelivery, AutomationDestinations, AutomationRegistrations, AutomationSource, AutomationSpecs, WebhookCreation, WebhookRegistration, WebhookRotation, WebhookRule, WebhookSpec } from "@hyperbot/contracts";
 import type { AcceptedWorkspaceInvitation, IssuedWorkspaceInvitation, Schedule, ScheduleEdit, ScheduleOccurrence, ScheduleSpec,
   Workspace, WorkspaceInvitation, WorkspaceMember, WorkspaceProfile, WorkspaceRole } from "@hyperbot/contracts";
@@ -712,7 +712,7 @@ export class HyperbotClient {
     return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}/messages${query}`);
   }
 
-  postMessage(conversationId: string, message: GroupMessageInput, key: string, signal?: AbortSignal): Promise<MessageDispatch> {
+  postMessage(conversationId: string, message: MessageInput, key: string, signal?: AbortSignal): Promise<MessageDispatch> {
     return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}/messages?format=dispatch`, message, key, signal);
   }
 

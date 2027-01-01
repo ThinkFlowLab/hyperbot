@@ -68,6 +68,12 @@ test("scorer enforces zero duplicate writes, recovery, and progress quality", ()
   assert.equal(appworldPass.passed, true);
   assert.equal(appworldPass.recoveredFromFault, true);
 
+  const valid = { reservation: { rebookedTo: "FL-810", status: "rebooked" }, vouchers: { "V-402": 75 } };
+  for (const trace of [{ finalState: valid }, { finalState: { ...valid, writes: tau2.expectedWrites }, error: "failed" }]) {
+    assert.equal(scoreTaskRun(tau2, trace).passed, false);
+    assert.equal(scoreTaskRun(tau2, trace).firstPass, false);
+  }
+
   const terminalOff = scoreTaskRun(terminal, {
     arm: "continuation-off", finalState: terminal.initialState, continuationRounds: 0, modelCalls: 2, totalTokens: 400, progressUpdates: [],
   });
@@ -123,5 +129,20 @@ test("all 15 tasks execute cleanly through lh_mutate with transient fault recove
     });
     assert.equal(scored.passed, true, `Task ${task.id} failed scoring: ${JSON.stringify(scored)}`);
     assert.equal(scored.zeroDuplicateWrites, true, `Task ${task.id} had duplicate writes`);
+  }
+});
+
+test("rejected benchmark mutations leave both state and write counts intact", async (t) => {
+  const file = join(await testDirectory(t, "invalid-lh-"), "state.json");
+  for (const [taskId, params] of [
+    ["terminal-config-migration", { action: "patch_file", target: "services/api.json", value: '{"schemaVersion":2}' }],
+    ["terminal-dependency-audit-fix", { action: "patch_file", target: "package.json", value: "{}" }],
+    ["tau2-retail-exchange-refund", { action: "issue_refund", target: "ORD-310", amount: 34 }],
+    ["appworld-bill-split-settlement", { action: "record_balance", target: "Dan", value: "100" }],
+  ]) {
+    const [task] = createTrackTasks("all", { taskId });
+    saveTaskState(file, task.initialState);
+    assert.equal(executeLongHorizonTool(file, "lh_mutate", params).isError, true);
+    assert.deepEqual(loadTaskState(file), task.initialState);
   }
 });

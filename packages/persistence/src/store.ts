@@ -1017,7 +1017,7 @@ export class Store implements MemoryStore {
     return last?.stage ?? failureStage(error);
   }
 
-  answerChatQuestion(botId: string, conversationId: string, input: string, key: string, principal: Principal) {
+  answerChatQuestion(botId: string, conversationId: string, input: string, key: string, principal: Principal, expectedId?: string) {
     const text = input.trim();
     if (!text || text.length > 2000 || !this.access.isHuman(principal.userId)) return;
     return this.db.transaction(() => {
@@ -1025,6 +1025,7 @@ export class Store implements MemoryStore {
       // Reuse that ID as the message receipt, including after the run has finished.
       const prior = this.conversations.messageForKey(conversationId, principal.userId, key);
       if (prior) {
+        if (expectedId && prior.id !== expectedId) return;
         const action = this.actions.get(prior.id);
         const run = action && this.visibleRun(action.runId, principal);
         if (!run || run.botId !== botId || run.conversationId !== conversationId || prior.text !== input) return;
@@ -1037,7 +1038,7 @@ export class Store implements MemoryStore {
         WHERE r.conversation_id = ? AND r.bot_id = ? AND r.group_id IS NULL AND r.state = 'running'
           AND r.owner_id = ? AND r.application_id IS ? AND r.trigger_source IS NULL
           AND c.status = 'pending' AND a.status = 'pending' LIMIT 2`, conversationId, botId, principal.userId, principal.appId);
-      if (pending.length !== 1) return;
+      if (pending.length !== 1 || (expectedId && pending[0]!.id !== expectedId)) return;
       const action = this.actions.get(pending[0]!.id);
       if (!action || action.kind !== "clarification" || action.toolName !== "ask_user"
         || action.parameters.allowOther === false || Date.parse(action.expiresAt) <= Date.now()
@@ -1046,7 +1047,8 @@ export class Store implements MemoryStore {
       if (!this.writeActionResolution(action, { decision: "answer", text }, principal.userId)) return;
       const author = this.access.getUser(principal.userId)!;
       const message = this.conversations.insert({ id: action.id, conversationId, authorKind: "user",
-        authorId: author.id, authorName: author.name, text: input, key });
+        authorId: author.id, authorName: author.name, text: input, key,
+        replyToMessageId: this.messageForRun(conversationId, action.runId)?.id });
       return { message, run: this.getRun(action.runId)!, created: true };
     });
   }
@@ -5021,7 +5023,10 @@ export class Store implements MemoryStore {
       "SELECT payload FROM events WHERE run_id = ? AND kind = 'run.continuation_checkpoint' ORDER BY id DESC LIMIT 1",
       runId,
     );
-    return row ? (JSON.parse(row.payload) as ContinuationCheckpoint) : undefined;
+    if (!row) return undefined;
+    // The local write boundary is never part of the Worker protocol.
+    const { writeBoundary, ...checkpoint } = JSON.parse(row.payload) as ContinuationCheckpoint & { writeBoundary?: string };
+    return checkpoint;
   }
 
   hasDeniedAction(runId: string, attempt: number): boolean {
@@ -5032,13 +5037,14 @@ export class Store implements MemoryStore {
   }
 
   recentToolFingerprints(runId: string, attempt: number, limit = 16): ToolCallFingerprint[] {
-    const rows = this.db.all<{ name: string; parameters: string; status: string; content: string | null }>(`
-      SELECT name, parameters, status, content FROM tool_calls
+    const rows = this.db.all<{ name: string; effect: string | null; parameters: string; status: string; content: string | null }>(`
+      SELECT name, effect, parameters, status, content FROM tool_calls
       WHERE run_id = ? AND attempt = ? AND status IN ('complete', 'failed')
       ORDER BY rowid DESC LIMIT ?
     `, runId, attempt, limit).reverse();
     return rows.map((row) => ({
       name: row.name,
+      read: row.effect === "read",
       argsHash: createHash("sha256").update(row.parameters ?? "").digest("hex").slice(0, 16),
       resultHash: createHash("sha256").update(`${row.status}:${row.content ?? ""}`).digest("hex").slice(0, 16),
       ok: row.status === "complete",
@@ -5049,10 +5055,14 @@ export class Store implements MemoryStore {
     const attempt = run.attempt ?? 0;
     const progressUpdates = this.progressUpdatesFor(run.id).slice(-8).map((u) => u.text);
     const toolRows = this.db.all<{ name: string; effect: string | null; status: string; content: string | null }>(`
-      SELECT name, effect, status, content FROM tool_calls
-      WHERE run_id = ? AND attempt = ? AND status IN ('complete', 'failed')
-      ORDER BY rowid DESC LIMIT 16
-    `, run.id, attempt).reverse();
+      SELECT name, effect, status, content FROM tool_calls WHERE rowid IN (
+        SELECT position FROM (
+          SELECT rowid AS position, effect, status,
+            row_number() OVER (ORDER BY rowid DESC) AS recency
+          FROM tool_calls WHERE run_id = ? AND attempt = ? AND status IN ('complete', 'failed')
+        ) ORDER BY (recency <= 8) DESC, (effect = 'write' AND status = 'complete') DESC, position DESC LIMIT 24
+      ) ORDER BY rowid
+    `, run.id, attempt);
     const completedTools: ContinuationToolReceipt[] = toolRows.map((row) => ({
       name: row.name,
       ...(row.effect ? { effect: row.effect as ContinuationToolReceipt["effect"] } : {}),
@@ -5087,8 +5097,11 @@ export class Store implements MemoryStore {
       this.db.cached("DELETE FROM agent_windows WHERE run_id = ? AND attempt = ?").run(run.id, run.attempt ?? 0);
       this.tools.clearPause(run.id);
       this.db.cached("DELETE FROM context_snapshots WHERE run_id = ? AND execution_id = ?").run(run.id, run.leaseId);
+      const writeBoundary = this.db.get<{ id: string }>(`SELECT id FROM tool_calls
+        WHERE run_id = ? AND attempt = ? AND effect = 'write' AND status = 'complete'
+        ORDER BY rowid DESC LIMIT 1`, run.id, run.attempt ?? 0)?.id;
       this.db.cached("INSERT INTO events (run_id, state, at, kind, reference_id, payload) VALUES (?, '', ?, 'run.continuation_checkpoint', ?, ?)")
-        .run(run.id, new Date().toISOString(), String(checkpoint.round), JSON.stringify(checkpoint));
+        .run(run.id, new Date().toISOString(), String(checkpoint.round), JSON.stringify({ ...checkpoint, writeBoundary }));
       this.addEvent(run.id, "queued", true, undefined, checkpoint.round);
       continued = true;
     });

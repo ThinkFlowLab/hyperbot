@@ -71,3 +71,15 @@ test("formatContinuationNotice and formatCycleBlockerText produce bounded user-f
   const zhBlocker = formatCycleBlockerText("check_status", 5, "请完成长程分析");
   assert.match(zhBlocker, /任务已暂停：重复调用 check_status 连续 5 次/);
 });
+
+test("two and three tool loops warn once and reset on changed results", () => {
+  for (const period of [2, 3]) {
+    const calls = Array.from({ length: period * 5 }, (_, i) =>
+      ({ name: "tool_" + (i % period), argsHash: "input", resultHash: "unchanged", ok: true }));
+    assert.equal(detectToolCycle(calls.slice(0, 3 * period)).status, "warn");
+    assert.equal(detectToolCycle(calls.slice(0, 3 * period + 1)).status, "ok");
+    assert.equal(detectToolCycle(calls).status, "stop");
+    calls.at(-2).resultHash = "changed";
+    assert.equal(detectToolCycle(calls).status, "ok");
+  }
+});
