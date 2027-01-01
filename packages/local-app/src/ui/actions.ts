@@ -180,11 +180,13 @@ export function artifactPreviewButton(file: ArtifactReference, canPreview: boole
     ? `<button type="button" data-cmd="preview-artifact" data-id="${h(file.id)}" aria-label="${h(`Preview ${file.name}`)}">Preview</button>` : "";
 }
 
-export function artifactThumbnail(file: ArtifactReference) {
+export function artifactThumbnail(file: ArtifactReference, viewer = false) {
   const svg = file.mediaType === "image/svg+xml";
   if (!svg && !/^image\/(png|jpeg|webp)$/.test(file.mediaType)) return "";
   const url = `/api/artifacts/${segment(file.id)}/image`;
   const image = `<img src="${url}" alt="${h(file.name)}" loading="lazy" decoding="async">`;
+  if (viewer) return `<button type="button" class="artifact-image" data-cmd="view-image" data-id="${h(file.id)}"
+    aria-label="${h(`Open image ${file.name}`)}">${image}</button>`;
   if (svg) return `<span class="artifact-image">${image}</span>`;
   return `<a class="artifact-image" href="${url}" target="_blank" rel="noopener" aria-label="${h(`Open image ${file.name}`)}">
     ${image}</a>`;
@@ -210,10 +212,10 @@ export async function uploadAttachments(files: File[], count: number, add: (file
   }
 }
 
-export function artifactLink(artifact: Artifact, { canPublish = false, canStartTask = false, canPreview = false, compactShare = false } = {}) {
+export function artifactLink(artifact: Artifact, { canPublish = false, canStartTask = false, canPreview = false, compactShare = false, viewer = false } = {}) {
   const share = canPublish && !artifact.published
     ? `<button type="button" data-cmd="publish" data-id="${h(artifact.id)}" data-run="${h(artifact.runId)}">Share with the group</button>` : "";
-  return `<div class="artifact">${artifactThumbnail(artifact)}<a href="/api/artifacts/${segment(artifact.id)}/download" download><span aria-hidden="true">↓</span> ${h(artifact.name)}</a>
+  return `<div class="artifact">${artifactThumbnail(artifact, viewer)}<a href="/api/artifacts/${segment(artifact.id)}/download" download><span aria-hidden="true">↓</span> ${h(artifact.name)}</a>
     ${artifactPreviewButton(artifact, canPreview)}
     ${artifact.published ? '<span class="muted">Shared</span>' : share && compactShare ? `<details class="file-actions" data-sources="share-${h(artifact.id)}">
       <summary aria-label="File actions for ${h(artifact.name)}" title="Share this file for group follow-ups">Not shared ▾</summary>

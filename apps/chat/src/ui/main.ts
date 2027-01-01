@@ -2387,7 +2387,7 @@ function syncLiveSteps(current: Thread) {
 
 function groupFileLink(file: Artifact, owned: boolean, pending: readonly PendingDelivery[]) {
   return artifactLink(file, { canPublish: owned && !pending.some(({ artifactId }) => artifactId === file.id),
-    compactShare: true, canPreview: has("artifact-preview") });
+    compactShare: true, viewer: true, canPreview: has("artifact-preview") });
 }
 
 function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly ArtifactReference[] = []) {
@@ -3184,7 +3184,7 @@ function fileLabel(name: string) {
 }
 
 function replyFile(file: ArtifactReference) {
-  const thumbnail = artifactThumbnail(file);
+  const thumbnail = artifactThumbnail(file, true);
   const reference = has("run-input-artifacts");
   if (!thumbnail) return fileLink(file, reference);
   return `<div class="artifact reply-image">${thumbnail}
@@ -3200,7 +3200,7 @@ function replyFile(file: ArtifactReference) {
 }
 
 function fileLink(file: ArtifactReference, reference = false) {
-  return `<div class="artifact">${artifactThumbnail(file)}<a href="/api/artifacts/${segment(file.id)}/download" download title="${h(file.name)}" aria-label="${h(file.name)}">${fileLabel(file.name)}</a>
+  return `<div class="artifact">${artifactThumbnail(file, true)}<a href="/api/artifacts/${segment(file.id)}/download" download title="${h(file.name)}" aria-label="${h(file.name)}">${fileLabel(file.name)}</a>
     ${artifactPreviewButton(file, has("artifact-preview"))}
     ${reference ? `<button type="button" data-cmd="reference-artifact" data-id="${h(file.id)}"
       aria-label="${h(`Reference ${file.name}`)}">Reference</button>` : ""}</div>`;
@@ -3571,7 +3571,7 @@ async function openAction(id: string) {
       ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps(), availableTools: overview.starterTools ?? [], allowPersonalCapture: has("bot-memory-capture") })).join("")}
       ${output ? `<section class="panel-section settings-section"><h3>Result</h3><p class="panel-text">${h(output)}</p></section>` : ""}
       ${files.length ? `<section class="panel-section settings-section"><h3>Files</h3>
-        ${files.map((item) => artifactLink(item, { canPreview: has("artifact-preview") })).join("")}</section>` : ""}`;
+        ${files.map((item) => artifactLink(item, { viewer: true, canPreview: has("artifact-preview") })).join("")}</section>` : ""}`;
     if (previousMarkup !== markup) {
       detail.innerHTML = markup;
       previousMarkup = markup;
@@ -3814,6 +3814,11 @@ async function perform(button: HTMLButtonElement) {
       has("private-chat-archive") && ownedBots().some(b => b.id === current.id) ? () => archivePrivateChat(current.id) : undefined,
       has("scoped-group-memory")); break;
     case "group-files": if (current?.kind === "group") return showGroupFiles(current); break;
+    case "view-image": {
+      const image = button.querySelector("img");
+      if (image) (await import("./image-viewer.js")).viewImage(id, image.alt);
+      break;
+    }
     case "preview-artifact": return openArtifactPreview(id);
     case "copy-code": {
       const code = button.closest(".md-code-block")?.querySelector("pre > code");
@@ -4516,7 +4521,7 @@ document.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-cmd]") : null;
   if (!button || button.disabled) return;
-  button.disabled = button.dataset.cmd !== "preview-artifact";
+  button.disabled = button.dataset.cmd !== "preview-artifact" && button.dataset.cmd !== "view-image";
   void perform(button).catch(noticeError).finally(() => { button.disabled = false; });
 });
 matchMedia("(max-width: 730px)").addEventListener("change", ({ matches }) => {

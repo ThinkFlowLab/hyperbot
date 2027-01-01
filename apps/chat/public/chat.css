@@ -444,7 +444,17 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
   margin-top: 8px; padding: 0; border-radius: var(--radius-lg); background: var(--soft);
 }
 .reply-image .artifact-image { display: block; width: fit-content; max-width: 100%; border-radius: inherit; }
-.reply-image a.artifact-image { cursor: zoom-in; }
+.artifact button.artifact-image { padding: 0; border: 0; background: transparent; cursor: zoom-in; max-width: 100%; }
+#artifact-preview[open]:has(.image-stage) { display: flex; flex-direction: column; width: 95vw; height: 90dvh; max-height: 90dvh; }
+#artifact-preview:has(.image-stage) h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.image-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+.image-tools button { padding: 4px 9px; }
+.image-tools output { min-width: 5ch; text-align: center; font-variant-numeric: tabular-nums; }
+.image-tools a { margin-left: auto; }
+.image-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: clip; background: var(--soft); touch-action: none; user-select: none; }
+.image-stage img { flex: none; max-width: none; }
+.image-stage.pan { cursor: grab; }
+.image-stage.pan:active { cursor: grabbing; }
 .reply-image .artifact-image img { width: 480px; border-radius: inherit; }
 .reply-image.loaded img {
   width: auto; max-height: min(58vh, 480px); aspect-ratio: auto; contain: none;
