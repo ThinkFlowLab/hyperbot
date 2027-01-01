@@ -1503,6 +1503,16 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(legacy.system_prompt, runtime._legacy_system(request, True))
         self.assertNotEqual(prior.fingerprint(), runtime.native_spec(request, system, grant).fingerprint())
 
+    def test_compact_prompt_reserves_space_for_live_corrections(self):
+        runtime = worker.JiuwenRuntime("deepseek-v4-flash", "http://127.0.0.1:1234/v1", "fixture")
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Copy this", replyPacing="adaptive-v1",
+            nativeWindowTokens=5200, memories=[], history=[], bot=dict(id="id-a", name="bot-a", instructions="Help."),
+            tools=[dict(name=f"lookup_{i}", version="1", effect="read", description="test", discovery="auto",
+                        parameters={"type": "object"}) for i in range(5)])
+        self.assertEqual(runtime.agent_inputs(request), runtime.agent_inputs(request, prior_literal=True))
+        wider = request.model_copy(update={"nativeWindowTokens": 8192})
+        self.assertIn("Exclude execution headers", runtime.agent_inputs(wider)[0])
+
     def test_paused_dialogue_matches_only_the_original_publication(self):
         from types import SimpleNamespace
         from persistent import previous_dialogue_specs
