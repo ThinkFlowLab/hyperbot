@@ -18,7 +18,7 @@ Use independent scenarios with observable outcomes. CI runs the scripted Chromiu
 | Computer browser recovery | Hide stale frames, regain a lease after disconnection and complete the same task | Reference Chat Chromium |
 | Task details | Check live progress and Bot avatars, stop a single task or a chosen concurrent task, and open handoff files (scenarios 37, 83 and 89) | Reference Chat Chromium |
 | Chat settings | Switch themes and send shortcuts without losing a draft, reload preferences, and open apps on mobile (scenarios 90–91) | Reference Chat Chromium |
-| Attachments | Render an uploaded image and serve authorized files. Use native Agent Core readers for PDF, DOCX and XLSX | Reference Chat Chromium and attachment integration |
+| Attachments | Open SVG and raster attachments in Chat. Check Fit, 100%, zoom, drag, download, Escape and backdrop dismissal. Use native Agent Core readers for PDF, DOCX and XLSX | Reference Chat Chromium and attachment integration |
 | Conversation and Bot memory | Replay the same conversation across restart and verify that private memory stays with the owning Bot | Reference Chat Chromium and memory tests |
 | Agent context | Preserve sourced summaries beyond the raw turn window and across restart | Context tests |
 | Scheduler and webhooks | Approve a follow-up in Chat, run it in the selected conversation, and verify that replaying a signed webhook creates one task | Reference Chat Chromium and automation integration |
