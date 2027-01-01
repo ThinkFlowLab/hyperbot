@@ -66,7 +66,8 @@ test("a Bot created with only a name greets the owner and starts from an onboard
   const letters = await card.locator(".onboarding-option .onboarding-letter").allInnerTexts();
   assert(letters.length >= 3 && letters.length <= 4, "expected 3–4 options, got " + letters.length);
   assert.deepEqual(letters, ["A", "B", "C", "D"].slice(0, letters.length));
-  assert.equal(await card.locator(".onboarding-option").first().innerText().then((text) => text.includes("Research a topic")), true);
+  assert.deepEqual(await card.locator(".onboarding-option span:last-child").allInnerTexts(),
+    ["Help with everyday tasks", "Research a topic", "Improve my writing"]);
   // The custom "something else" row continues the lettering: D after three suggestions, E after four.
   const badges = await card.locator(".onboarding-letter").allInnerTexts();
   assert.deepEqual(badges, ["A", "B", "C", "D", "E"].slice(0, letters.length + 1));
@@ -83,7 +84,7 @@ test("a Bot created with only a name greets the owner and starts from an onboard
   assert.equal(executions.length, 0);
 
   // Clicking a choice sends it as the first user turn.
-  const choice = card.locator(".onboarding-option").first();
+  const choice = card.locator(".onboarding-option").filter({ hasText: "Research a topic" });
   const choiceLabel = (await choice.innerText()).replace(/^[A-D]\s*/, "").trim();
   assert.equal(choiceLabel, "Research a topic");
   await choice.click();

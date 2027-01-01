@@ -6,6 +6,7 @@ import sys
 import tempfile
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
 path = Path(__file__).resolve().parents[2] / "packages/computer/runner/shell.py"
 spec = importlib.util.spec_from_file_location("desktop_shell", path)
@@ -60,6 +61,13 @@ class DesktopShellTests(unittest.TestCase):
         self.assertTrue(receipt["stdoutTruncated"])
         self.assertFalse(receipt["stderrTruncated"])
         self.assertEqual(receipt["stderr"], "done\n")
+
+    def test_detached_job_cleanup_without_thread_children(self):
+        with patch.object(Path, "read_text", side_effect=FileNotFoundError):
+            receipt = self.run_command("setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > detached")
+        self.assertEqual(receipt["exitCode"], 0)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.cwd / "detached").read_text()), 0)
 
     def test_timeout_and_cancellation_stop_descendants(self):
         for command, status in [("sleep 30", "timed_out"), ("touch cancel; sleep 30", "cancelled")]:

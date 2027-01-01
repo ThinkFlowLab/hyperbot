@@ -219,7 +219,7 @@ test("v87 upgrades reuse the origin index for scoped message run lookups", (t) =
   downgrade.close();
   const store = new Store(path);
   t.after(() => store.close());
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 102);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 103);
   assert.equal(store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'runs_by_conversation_origin'").get(), undefined);
 
   const bot = store.createBot("Chat", "Help.");

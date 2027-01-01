@@ -31,7 +31,7 @@ import type { EventTopic } from "@hyperbot/events";
 import { featureUnavailable, registerUnavailable } from "./features.js";
 import { field, issue, requestKey, validExpectedAttempt, value } from "./http.js";
 import { isTerminal, type AutomationDestinations, type BotModel, type HostToolCatalogReference, type RunState } from "@hyperbot/contracts";
-import { classifyActiveFollowUp, type IdentityProvider, type ModelCatalog, type WebhookIngress } from "@hyperbot/core";
+import { type IdentityProvider, type ModelCatalog, type WebhookIngress } from "@hyperbot/core";
 import { createExecutionSession, type ExecutionSessionOptions } from "@hyperbot/execution";
 
 const runStates: readonly RunState[] =
@@ -474,16 +474,15 @@ export function createApi(options: Options) {
     if (answerId !== undefined && answerId !== null && (!isConversationResourceId(answerId) || quote || files.length)) {
       return issue(reply, 400, "invalid_action_response");
     }
-    if (canonical && steerIfActive && input && requestKey(key) && !quote && files.length === 0) {
-      const intent = classifyActiveFollowUp(input);
-      if (intent) {
-        const handled = store.handleActiveFollowUp(conversation.id, conversation.botId, principal, key, input, intent);
-        if (handled === "idempotency_conflict") return issue(reply, 409, "idempotency_conflict");
-        if (handled) {
-          for (const stopped of handled.stopped) queue.cancel(stopped.runId, stopped.pause);
-          return reply.code(handled.replayed ? 200 : 201).send(handled.dispatch);
-        }
-      }
+    const control = value(request.body, "control");
+    if (control !== undefined) {
+      if (!canonical || !requestKey(key) || (control !== "status" && control !== "cancel")
+        || value(request.body, "input") !== "" || quote || files.length || steerIfActive) return issue(reply, 400, "invalid_request");
+      const handled = store.handleActiveFollowUp(conversation.id, conversation.botId, principal, key, control, answerId ?? undefined);
+      if (handled === "idempotency_conflict") return issue(reply, 409, "idempotency_conflict");
+      if (!handled) return issue(reply, 409, answerId ? "action_unavailable" : "steering_unavailable");
+      for (const stopped of handled.stopped) queue.cancel(stopped.runId, stopped.pause);
+      return reply.code(handled.replayed ? 200 : 201).send(handled.dispatch);
     }
     if (answerId !== null && (!steerIfActive || answerId) && input && requestKey(key) && !quote && files.length === 0 && (canonical ||
       ["artifactIds", "mentionedBotIds", "handoffBotId"].every(name => value(request.body, name) === undefined))) {
