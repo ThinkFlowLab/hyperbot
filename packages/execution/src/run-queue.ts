@@ -1,3 +1,4 @@
+import { defaultProgressCheckinMs, formatCheckinText, isCheckinDue, type ProgressPolicy } from "@hyperbot/core";
 import { roomChoice, roomChoicePrompt } from "@hyperbot/agent-core";
 import { workspaceOffers, harnessOffers, supportsTools, toolRevision, type HarnessTools } from "./harness-tools.js";
 import { harnessOutput, readHarnessFiles } from "./harness-files.js";
@@ -87,6 +88,8 @@ export class Queue {
     private nativeFinalization?: "final_answer",
     private nativeToolIterations?: number,
     private localHarnesses?: LocalHarnesses,
+    private progressPolicy?: ProgressPolicy,
+    private clock: () => number = Date.now,
   ) {
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) {
       throw new Error("HYPERBOT_MAX_ACTIVE_RUNS must be an integer from 1 to 16");
@@ -145,7 +148,9 @@ export class Queue {
     }, cancelExecution && ((runId, executionId, workerId) => {
       this.stopWorker(runId, () => cancelExecution(runId, executionId, workerId, { executionOnly: true }));
     }));
-    this.wakeTimer = setInterval(() => this.wake(), 5_000).unref();
+    const checkinMs = this.progressPolicy?.checkinIntervalMs ?? defaultProgressCheckinMs;
+    const pollMs = checkinMs > 0 ? Math.min(5_000, Math.max(50, Math.floor(checkinMs / 2))) : 5_000;
+    this.wakeTimer = setInterval(() => this.wake(), pollMs).unref();
     this.wake();
   }
 
@@ -240,8 +245,43 @@ export class Queue {
     return pending;
   }
 
+  private emitProgressCheckins(): void {
+    if (this.stopping || !this.store.activeProgressCandidates) return;
+    const nowMs = this.clock();
+    const intervalMs = this.progressPolicy?.checkinIntervalMs ?? defaultProgressCheckinMs;
+    if (intervalMs <= 0) return;
+    for (const candidate of this.store.activeProgressCandidates()) {
+      const startedAtMs = Date.parse(candidate.startedAt);
+      const lastVisibleUpdateAtMs = candidate.lastVisibleAt ? Date.parse(candidate.lastVisibleAt) : null;
+      if (!isCheckinDue({
+        state: candidate.state,
+        startedAtMs,
+        lastVisibleUpdateAtMs,
+        nowMs,
+        existingCount: candidate.existingCount,
+        policy: this.progressPolicy,
+      })) continue;
+      const text = formatCheckinText({
+        elapsedMs: Math.max(0, nowMs - startedAtMs),
+        state: candidate.state,
+        activeTool: candidate.activeTool,
+        activeChildren: candidate.activeChildren,
+        lastMilestone: candidate.lastMilestone,
+      });
+      const bucket = Math.floor(nowMs / intervalMs);
+      this.store.recordRunProgress(candidate.id, {
+        kind: "checkin",
+        text,
+        dedupeKey: `checkin:${bucket}`,
+        nowMs,
+      }, this.progressPolicy);
+    }
+  }
+
   private async dispatch(): Promise<void> {
-    if (this.stopping || (this.agentState && !this.agentState.ready()) || !this.store.hasOutstandingWork()) return;
+    if (this.stopping) return;
+    this.emitProgressCheckins();
+    if ((this.agentState && !this.agentState.ready()) || !this.store.hasOutstandingWork()) return;
     for (const pause of this.store.expireToolPauses(Date.now())) {
       this.offered.delete(pause.runId);
       this.trackControl(pause.runId, this.discard(pause.runId, pause.continuation, pause.workerId ?? undefined));

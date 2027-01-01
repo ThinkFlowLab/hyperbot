@@ -1993,6 +1993,17 @@ function subscribe(current: Thread, path: string, cursor = 0) {
       reload();
       return;
     }
+    if (event.type === "run.progress_updated") {
+      const run = current.runs.get(event.runId);
+      if (run) {
+        const existing = run.progressUpdates ?? [];
+        if (!existing.some((u) => u.sequence === event.update.sequence)) {
+          current.runs.set(run.id, { ...run, progressUpdates: [...existing, event.update] });
+        }
+      }
+      reload();
+      return;
+    }
     if (event.type === "run.output_changed" || event.type === "group.run.output_changed") {
       const run = current.runs.get(event.runId);
       if (event.type === "group.run.output_changed" && event.attempt !== undefined && event.attempt < runAttempt(run)) return;
@@ -2416,6 +2427,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     </div>
     ${displaySteps ? stepPanel(current, run) : ""}
     ${run.teamProgress ? `<p class="muted" data-team-progress>${run.teamProgress.completed} of ${run.teamProgress.total} drafts ready${run.teamProgress.unavailable ? ` · ${run.teamProgress.unavailable} unavailable` : ""}</p>` : ""}
+    ${runProgressTimeline(run)}
     ${current.kind === "group" ? outputPreview(run) : ""}
     ${run.output && pending.some(({ artifactId }) => artifactId === null)
       ? `<div class="message-text markdown" data-pending-reply>${renderMarkdown(run.output)}</div>` : ""}
@@ -2448,6 +2460,27 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps(), availableTools: overview.starterTools ?? [], allowPersonalCapture: has("bot-memory-capture") })).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : groupFileLink(item, owned, pending)).join("")}</section>`;
+}
+
+function runProgressTimeline(run: Run) {
+  const updates = run.progressUpdates;
+  if (!updates?.length) return "";
+  const labels: Record<string, string> = {
+    result: "Result",
+    decision: "Decision",
+    blocker: "Blocker",
+    plan_change: "Plan",
+    checkin: "Check-in",
+  };
+  const items = updates.map((u) =>
+    `<li data-progress-kind="${h(u.kind)}"><span class="muted">[${h(labels[u.kind] ?? u.kind)}]</span> ${h(u.text)}</li>`
+  ).join("");
+  const list = `<ul class="run-progress-list">${items}</ul>`;
+  if (isDone(run.state)) {
+    const count = updates.length;
+    return `<details class="run-progress" data-run-progress="${h(run.id)}"><summary class="muted">Progress (${count} ${count === 1 ? "update" : "updates"})</summary>${list}</details>`;
+  }
+  return `<div class="run-progress" data-run-progress="${h(run.id)}">${list}</div>`;
 }
 
 function outputPreview(run: Run, botName?: string) {

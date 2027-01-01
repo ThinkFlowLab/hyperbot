@@ -45,9 +45,9 @@ import { defaultBotInstructions, isTerminal, type ActionInboxEvent, type ActionR
   type HostToolResolution, type HostToolWait,
   type Group, GroupChatPage, GroupMember, type GroupDispatch, type GroupMessage, type GroupRunContext, type MemberKind, type MessageDispatch, type MemoryEdit, type MemoryImportItem, type MemoryImportResult, type MemorySettings, type MemorySource, type MemoryVisibility,
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
-  type ModelCallPurpose, type RunFailureStage, type RunOutputChange, type UsageDimension, type RunState, type RunSummary,
+  type ModelCallPurpose, type RunFailureStage, type RunOutputChange, type RunProgressKind, type RunProgressUpdate, type UsageDimension, type RunState, type RunSummary,
   type Schedule, type ScheduleOccurrence, type ToolDefinition, type Turn, type WebhookReceipt, type WorkerToolCall } from "@hyperbot/contracts";
-import { conversationScheduleTool, materializeContext, type ApplicationSubject, type MemoryStore, type ResultPublisher,
+import { conversationScheduleTool, evaluateProgressUpdate, materializeContext, type ProgressPolicy, type StoredProgressEntry, type ApplicationSubject, type MemoryStore, type ResultPublisher,
   type ToolContext, type ToolScope } from "@hyperbot/core";
 import { failureStage, prefixInvalidations, runTrace, type DiagnosticActivity, type DiagnosticObserver } from "./run-diagnostics.js";
 
@@ -59,6 +59,7 @@ function publicRunEvent({ id, type, runId, state, at, referenceId, payload }: Ru
   }
   if (type === "artifact.published") return { id, runId, at, type, artifactId: referenceId };
   if (type === "run.output_changed") return { id, runId, at, type, change: JSON.parse(payload!) as RunOutputChange };
+  if (type === "run.progress_updated") return { id, runId, at, type, update: JSON.parse(payload!) as RunProgressUpdate };
   if (type === "run.delivery_changed") {
     const delivery = JSON.parse(payload!) as Pick<ResultDelivery, "id" | "artifactId" | "status">;
     return { id, runId, at, type, delivery };
@@ -706,17 +707,50 @@ export class Store implements MemoryStore {
     return this.conversations.listPrivate(botId, ownerId, applicationId);
   }
 
+  private progressUpdatesFor(runId: string): RunProgressUpdate[] {
+    return this.db.all<{ payload: string }>(
+      "SELECT payload FROM events WHERE run_id = ? AND kind = 'run.progress_updated' ORDER BY id ASC",
+      runId,
+    ).map((row) => JSON.parse(row.payload) as RunProgressUpdate);
+  }
+
+  private progressUpdatesBatch(runIds: readonly string[]): Map<string, RunProgressUpdate[]> {
+    const out = new Map<string, RunProgressUpdate[]>();
+    if (!runIds.length) return out;
+    const placeholders = runIds.map(() => "?").join(",");
+    const rows = this.db.all<{ runId: string; payload: string }>(
+      `SELECT run_id AS runId, payload FROM events WHERE kind = 'run.progress_updated' AND run_id IN (${placeholders}) ORDER BY run_id, id ASC`,
+      ...runIds,
+    );
+    for (const row of rows) {
+      let items = out.get(row.runId);
+      if (!items) out.set(row.runId, items = []);
+      items.push(JSON.parse(row.payload) as RunProgressUpdate);
+    }
+    return out;
+  }
+
   getRun(id: string): Run | undefined {
-    return this.db.get(`SELECT ${runColumns} FROM runs WHERE id = ?`, id);
+    const run = this.db.get<Run>(`SELECT ${runColumns} FROM runs WHERE id = ?`, id);
+    if (!run) return undefined;
+    const progressUpdates = this.progressUpdatesFor(run.id);
+    return progressUpdates.length ? { ...run, progressUpdates } : run;
   }
 
   listRuns(conversationId: string, principal?: Principal): Run[] {
     const runs = this.db.all<Run>(`SELECT ${runColumns} FROM runs WHERE conversation_id = ? ORDER BY rowid`, conversationId);
     const failures = this.modelUsage.withFailuresBatch(runs, principal);
-    if (!failures.size) return runs;
+    const progress = this.progressUpdatesBatch(runs.map((run) => run.id));
+    if (!failures.size && !progress.size) return runs;
     return runs.map((run) => {
       const failure = failures.get(run.id);
-      return failure ? { ...run, lastModelFailure: failure } : run;
+      const progressUpdates = progress.get(run.id);
+      if (!failure && !progressUpdates?.length) return run;
+      return {
+        ...run,
+        ...(failure ? { lastModelFailure: failure } : {}),
+        ...(progressUpdates?.length ? { progressUpdates } : {}),
+      };
     });
   }
 
@@ -4853,6 +4887,81 @@ export class Store implements MemoryStore {
       FROM runs WHERE id = ? AND output_preview IS NOT NULL
     `, runId);
     if (existing) this.writeRunOutput(runId, existing, existing.revision + 1, null, null);
+  }
+
+  recordRunProgress(
+    runId: string,
+    input: { kind: RunProgressKind; text: string; dedupeKey?: string; nowMs?: number },
+    policy?: ProgressPolicy,
+  ): { recorded: true; update: RunProgressUpdate } | { recorded: false; reason: string } {
+    return this.db.transaction(() => {
+      const run = this.db.get<Pick<Run, "state" | "conversationId" | "groupId">>(
+        `SELECT ${projectedState} AS state, conversation_id AS conversationId, group_id AS groupId FROM runs WHERE id = ?`,
+        runId,
+      );
+      if (!run) return { recorded: false as const, reason: "missing" };
+      const existing: StoredProgressEntry[] = this.db.all<{ payload: string; dedupeKey: string | null }>(
+        "SELECT payload, reference_id AS dedupeKey FROM events WHERE run_id = ? AND kind = 'run.progress_updated' ORDER BY id ASC",
+        runId,
+      ).map(({ payload, dedupeKey }) => ({ ...(JSON.parse(payload) as RunProgressUpdate), dedupeKey: dedupeKey ?? "" }));
+      const nowMs = input.nowMs ?? Date.now();
+      const decision = evaluateProgressUpdate(
+        existing,
+        { kind: input.kind, text: input.text, dedupeKey: input.dedupeKey, atMs: nowMs },
+        run.state,
+        policy,
+      );
+      if (!decision.accept) return { recorded: false as const, reason: decision.reason };
+      const at = new Date(nowMs).toISOString();
+      const update: RunProgressUpdate = { sequence: existing.length + 1, kind: input.kind, text: decision.text, at };
+      this.db.cached("INSERT INTO events (run_id, state, at, kind, reference_id, payload) VALUES (?, '', ?, 'run.progress_updated', ?, ?)")
+        .run(runId, at, decision.dedupeKey, JSON.stringify(update));
+      this.runEventChanged(runId, run.conversationId);
+      return { recorded: true as const, update };
+    });
+  }
+
+  activeProgressCandidates(): {
+    id: string;
+    state: RunState;
+    startedAt: string;
+    lastVisibleAt: string | null;
+    activeTool: string | null;
+    activeChildren: number;
+    existingCount: number;
+    lastMilestone: string | null;
+  }[] {
+    const rows = this.db.all<{
+      id: string;
+      state: RunState;
+      startedAt: string | null;
+      lastVisibleAt: string | null;
+      activeTool: string | null;
+      activeChildren: number;
+    }>(`
+      SELECT
+        runs.id AS id,
+        ${projectedState} AS state,
+        (SELECT MIN(e.at) FROM events e WHERE e.run_id = runs.id AND e.kind = 'run.state_changed' AND e.state = 'running') AS startedAt,
+        (SELECT MAX(e.at) FROM events e WHERE e.run_id = runs.id AND e.kind IN ('run.progress_updated', 'run.output_changed')) AS lastVisibleAt,
+        (SELECT tc.name FROM tool_calls tc WHERE tc.run_id = runs.id AND tc.status IN ('executing', 'ready', 'pending') ORDER BY tc.rowid DESC LIMIT 1) AS activeTool,
+        (SELECT COUNT(*) FROM subagent_tasks st JOIN runs cr ON cr.id = st.child_id
+          WHERE st.root_id = runs.id AND cr.state IN ('queued', 'running')) AS activeChildren
+      FROM runs
+      WHERE runs.conversation_id IS NOT NULL
+        AND runs.group_id IS NULL
+        AND runs.parent_run_id IS NULL
+        AND runs.application_id IS NULL
+        AND runs.state = 'running'
+    `);
+    return rows
+      .filter((row): row is typeof row & { startedAt: string } =>
+        Boolean(row.startedAt) && (row.state === "running" || row.state === "waiting_child" || row.state === "waiting_computer"))
+      .map((row) => {
+        const updates = this.progressUpdatesFor(row.id);
+        const lastMilestone = [...updates].reverse().find((u) => u.kind !== "checkin")?.text ?? null;
+        return { ...row, existingCount: updates.length, lastMilestone };
+      });
   }
 
   private writeRunOutput(runId: string, { groupId, conversationId, attempt }: Pick<Run, "groupId" | "conversationId" | "attempt">,
