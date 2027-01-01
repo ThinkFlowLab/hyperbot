@@ -1,4 +1,4 @@
-import { defaultProgressCheckinMs, formatCheckinText, isCheckinDue, type ProgressPolicy } from "@hyperbot/core";
+import { canContinueRun, defaultMaxContinuationRounds, defaultProgressCheckinMs, detectToolCycle, formatCheckinText, formatCycleBlockerText, isCheckinDue, type ContinuationPolicy, type ProgressPolicy } from "@hyperbot/core";
 import { roomChoice, roomChoicePrompt } from "@hyperbot/agent-core";
 import { workspaceOffers, harnessOffers, supportsTools, toolRevision, type HarnessTools } from "./harness-tools.js";
 import { harnessOutput, readHarnessFiles } from "./harness-files.js";
@@ -90,6 +90,7 @@ export class Queue {
     private localHarnesses?: LocalHarnesses,
     private progressPolicy?: ProgressPolicy,
     private clock: () => number = Date.now,
+    private continuationPolicy?: ContinuationPolicy,
   ) {
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) {
       throw new Error("HYPERBOT_MAX_ACTIVE_RUNS must be an integer from 1 to 16");
@@ -522,6 +523,8 @@ export class Queue {
           this.store.startToolPause(run.id, continuation, this.prepareToolCalls(run, result.tools), Date.now() + 20 * 60_000,
             result.durable ? undefined : run.workerId, result.durable ? run.leaseId : undefined);
         }
+      } else if (this.tryContinueRun(run, result)) {
+        this.offered.delete(run.id);
       } else {
         this.store.finish(run.id, "succeeded", result.output, null);
         this.offered.delete(run.id);
@@ -792,6 +795,7 @@ export class Queue {
         && { forkParentInput: this.store.getRun(specialist.rootId)!.input }),
       ...(conversationArtifacts?.length && { conversationArtifacts }),
       ...(reference && { toolCatalog: { ...reference, entries: catalogEntries.map(({ entry }) => entry) } }),
+      ...(this.store.latestContinuationCheckpoint?.(run.id) && { continuationCheckpoint: this.store.latestContinuationCheckpoint(run.id) }),
     };
     // HostGroupChat reads the attributed group snapshot under the active Bot's grant.
     const nativeGroup = !!run.groupId && this.runtime.usesPersistentAgent === true && this.contexts.nativeGroupHistory;
@@ -870,7 +874,7 @@ export class Queue {
     }
     const output = this.store.completedAgentReply(run);
     if (!output || !("output" in result) || result.output !== output) throw new Error("PersistentAgent result differs from its committed state");
-    return { protocol: 1, runId: run.id, output };
+    return { protocol: 1, runId: run.id, output, ...(result.finalizedAtLimit ? { finalizedAtLimit: true } : {}) };
   }
 
   private assignmentReads(scope: ToolScope, parentId: string): ToolOffer[] {
@@ -1057,6 +1061,7 @@ export class Queue {
           agentHost: this.workerGrant(run, connection.grant), previousExecutionId: pause.nativeExecutionId } };
         this.restoreToolOffers(run, snapshot);
         const result = await this.continueTools(run, pause, control, nativeTarget, enterExecution);
+        if (result && "output" in result && !this.store.completedAgentReply(run)) return result;
         return result && this.durableResult(run, result);
       } finally {
         await this.active.get(run.id)?.workerStop;
@@ -1067,6 +1072,47 @@ export class Queue {
       throw new ContinuationUnavailable();
     }
     return this.continueTools(run, pause, control, target, enterExecution);
+  }
+
+  private isContinuationEligible(run: ClaimedRun): boolean {
+    const maxRounds = this.continuationPolicy?.maxRounds ?? defaultMaxContinuationRounds;
+    return maxRounds > 0 && !!run.conversationId && !run.groupId && !run.parentRunId && !this.store.toolScope(run.id)?.appId && !run.triggerSource
+      && !this.store.hostExecutionRequest?.(run.id)
+      && !this.store.specialist(run.id) && !this.store.privateBotSender?.(run.id)
+      && !this.store.isTeamDraft(run.id);
+  }
+
+  private tryContinueRun(run: ClaimedRun, result: Extract<ExecutionResult, { output: string }>): boolean {
+    if (!result.finalizedAtLimit) return false;
+    const current = this.store.getRun(run.id);
+    if (!current) return false;
+    const attempt = run.attempt ?? 0;
+    const currentRound = this.store.latestContinuationCheckpoint(run.id)?.round ?? 0;
+    const maxRounds = this.continuationPolicy?.maxRounds ?? defaultMaxContinuationRounds;
+    const cycle = detectToolCycle(this.store.recentToolFingerprints(run.id, attempt), this.continuationPolicy);
+    const decision = canContinueRun({
+      finalizedAtLimit: true,
+      round: currentRound,
+      maxRounds,
+      state: current.state,
+      cancelled: current.state === "cancelled",
+      deniedAction: this.store.hasDeniedAction(run.id, attempt),
+      stalledLoop: cycle.status === "stop",
+      budgetDenied: this.store.modelBudgetDenied(run),
+      isPersonalPrivateRoot: this.isContinuationEligible(run),
+    });
+    if (!decision.continue) {
+      if (decision.reason === "stalled_loop" && cycle.status === "stop") {
+        this.store.recordRunProgress(run.id, {
+          kind: "blocker",
+          text: formatCycleBlockerText(cycle.tool, cycle.repeats),
+          dedupeKey: `cycle:${cycle.tool}`,
+        }, this.progressPolicy);
+      }
+      return false;
+    }
+    const checkpoint = this.store.buildContinuationCheckpoint(run, decision.nextRound, maxRounds, result.output);
+    return this.store.continueRun(run, checkpoint, this.progressPolicy);
   }
 
   private isConcurrencySafeHostTool(run: Run, call: ToolCallRecord): boolean {
@@ -1123,6 +1169,19 @@ export class Queue {
       interruptId: call.interruptId, ok: call.status === "complete", content: toolReply(call, canPage, toolResultLimits),
       ...(call.imageRef ? { imageRef: call.imageRef } : {}),
     }));
+    if (this.isContinuationEligible(run) && replies.length) {
+      const cycle = detectToolCycle(this.store.recentToolFingerprints(run.id, run.attempt ?? 0), this.continuationPolicy);
+      if (cycle.status === "warn") {
+        const last = replies[replies.length - 1]!;
+        last.content = `${last.content}\n[Loop warning: repeated identical ${cycle.tool} call returned unchanged results (${cycle.repeats}x). Change approach, use a different tool, or report the blocker.]`;
+      } else if (cycle.status === "stop") {
+        const blockerText = formatCycleBlockerText(cycle.tool, cycle.repeats);
+        this.store.recordRunProgress(run.id, { kind: "blocker", text: blockerText, dedupeKey: `cycle:${cycle.tool}` }, this.progressPolicy);
+        await this.discard(run.id, pause.continuation, target.workerId);
+        this.store.tools.clearPause(run.id);
+        return { protocol: 1, runId: run.id, output: blockerText };
+      }
+    }
     control.throwIfAborted();
     if (!this.store.canExecute(run.id)) throw new ContinuationUnavailable();
     this.requirePreparedContext(run);

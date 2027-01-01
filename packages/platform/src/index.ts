@@ -1,5 +1,5 @@
 import { dirname, join, resolve } from "node:path";
-import { agentPlugins, nativeAttachmentReaderPlugin, nativeReplyPacingPlugin, replyPacing, nativeWindowPlugin, nativeWindowTokens, nativeFinalization, nativeToolIterations, WorkerRuntime } from "@hyperbot/agent-core";
+import { agentPlugins, nativeAttachmentReaderPlugin, nativeReplyPacingPlugin, replyPacing, nativeWindowPlugin, nativeWindowTokens, nativeFinalization, nativeToolIterations, nativeContinuationRounds, WorkerRuntime } from "@hyperbot/agent-core";
 import { accessServices, agentServices, automationServices, groupServices, hostExecutionProfiles, platformServices,
   permissionSources, steeringServices, storageServices, toolServices } from "@hyperbot/core";
 import { localEventTransportPlugin } from "@hyperbot/events";
@@ -241,6 +241,7 @@ export async function activateHyperbotProfile(options: HyperbotProfileOptions) {
       return owner && external.has(owner.id) ? JSON.stringify([service.id, owner.id, owner.version]) : undefined;
     }
     const iterations = host.get(nativeToolIterations);
+    const continuationRounds = host.get(nativeContinuationRounds);
     const window = host.get(nativeWindowTokens);
     const execution = {
       store, memories, artifacts, runtime: host.require(agentServices.runtime),
@@ -251,6 +252,7 @@ export async function activateHyperbotProfile(options: HyperbotProfileOptions) {
       nativeFinalization: host.get(nativeFinalization),
       nativeToolIterations: iterations === "unlimited" ? undefined : iterations ?? 32,
       ...(iterations === undefined && { nativeFinalization: "final_answer" as const }),
+      ...(continuationRounds !== undefined && { continuationPolicy: { maxRounds: continuationRounds } }),
       agentStateChannel: host.require(executionServices.agentStateChannel),
       memoryCaptureRunner: host.get(executionServices.memoryCaptureRunner) ?? null,
       compressor: host.require(agentServices.context),

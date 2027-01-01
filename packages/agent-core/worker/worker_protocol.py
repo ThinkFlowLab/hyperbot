@@ -348,6 +348,23 @@ class RunHooks(ProtocolModel):
     deniedTools: list[Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")]] = Field(max_length=32)
 
 
+class ContinuationToolReceipt(ProtocolModel):
+    name: ToolName
+    effect: Literal["read", "write", "user_input", "desktop", "handoff"] | None = None
+    ok: bool
+    summary: str = Field(max_length=400)
+
+
+class ContinuationCheckpoint(ProtocolModel):
+    round: Annotated[int, Field(ge=1, le=16), BeforeValidator(normalize_json_integer)]
+    maxRounds: Annotated[int, Field(ge=1, le=16), BeforeValidator(normalize_json_integer)]
+    previousSummary: str = Field(max_length=4000)
+    progressUpdates: list[Annotated[str, Field(max_length=320)]] = Field(default_factory=list, max_length=12)
+    completedTools: list[ContinuationToolReceipt] = Field(default_factory=list, max_length=24)
+    steering: list[Annotated[str, Field(max_length=2000)]] = Field(default_factory=list, max_length=12)
+    artifactNames: list[Annotated[str, Field(max_length=160)]] = Field(default_factory=list, max_length=12)
+
+
 class TeamDraft(ProtocolModel):
     author: str = Field(min_length=1, max_length=80)
     status: Literal["available", "unavailable"]
@@ -379,6 +396,7 @@ class ExecutionRequest(RunRequest):
     nativeFinalization: Literal["final_answer"] | None = None
     nativeToolIterations: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | None = None
     teamDrafts: list[TeamDraft] | None = Field(default=None, max_length=4)
+    continuationCheckpoint: ContinuationCheckpoint | None = None
     nativeWindowTokens: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | Literal["auto"] | None = None
     hostHistory: (Annotated[list[Turn], Field(max_length=256)]
                   | Annotated[list[HostHistoryMessage], Field(max_length=512)] | None) = None
@@ -424,6 +442,7 @@ class WorkerAnswer(RunRequest):
         "[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a"
         "\u2028\u2029\u202f\u205f\u3000\ufeff]"
     ))
+    finalizedAtLimit: bool | None = None
 
 
 class WorkerRouted(RunRequest):

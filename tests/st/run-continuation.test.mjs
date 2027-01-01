@@ -1,0 +1,312 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { RecentTurns, WorkerUnavailable } from "../../packages/core/dist/index.js";
+import { Store } from "../../packages/persistence/dist/store.js";
+import { createExecutionSession } from "../../packages/execution/dist/session.js";
+import { HyperbotClient } from "../../packages/sdk/dist/index.js";
+import { startFakeModel, modelReply } from "../support/openai.mjs";
+import { writeProfile } from "../support/profiles.mjs";
+import { testDirectory, spawnApi, spawnWorker } from "../support/process.mjs";
+
+const stubRetriever = { async retrieve() { return []; } };
+
+function pendingAction(store, runId) {
+  const pause = store.tools.pause(runId);
+  if (!pause) return undefined;
+  for (const call of store.tools.calls(pause)) {
+    const action = store.actions.get(call.id);
+    if (action?.status === "pending") return action;
+  }
+  return undefined;
+}
+
+function waitFor(predicate, timeoutMs = 8_000) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      const value = predicate();
+      if (value) return resolve(value);
+      if (Date.now() > deadline) return reject(new Error("Timed out waiting for condition"));
+      setTimeout(tick, 20);
+    };
+    tick();
+  });
+}
+
+function createFixtureTools(state) {
+  const defs = [
+    {
+      name: "write_note", version: "1", effect: "write", description: "Write a note once.",
+      parameters: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } },
+    },
+    {
+      name: "poll_job", version: "1", effect: "read", description: "Poll a job status.",
+      parameters: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } },
+    },
+  ];
+  return {
+    definitions: () => defs,
+    async execute(name, params) {
+      if (name === "write_note") {
+        state.writes.push(params.text);
+        return { content: JSON.stringify({ saved: true, count: state.writes.length }) };
+      }
+      if (name === "poll_job") {
+        state.polls++;
+        return { content: state.pollReply(state.polls) };
+      }
+      throw new Error(`Unknown tool ${name}`);
+    },
+  };
+}
+
+test("multi-round continuation survives restart, keeps same runId, carries steering, and never repeats writes", async (t) => {
+  const dir = await testDirectory(t, "run-continuation-restart-");
+  const dbPath = join(dir, "state.sqlite");
+  const toolState = { writes: [], polls: 0, pollReply: () => "ok" };
+  const toolProvider = createFixtureTools(toolState);
+
+  // Round 1: execute write_note, then hit iteration limit
+  let store = new Store(dbPath);
+  const bot = store.createBot("LongRunner", "Continue multi-step work safely.");
+  store.tools.setEnabled(bot.id, "write_note", true);
+  const conv = store.createConversation(bot.id, "local-owner");
+
+  let r1Paused = false;
+  const runtime1 = {
+    async execute(request) {
+      if (request.continuationCheckpoint) throw new WorkerUnavailable();
+      r1Paused = true;
+      return {
+        protocol: 1, runId: request.runId, continuation: "c-r1",
+        tools: [{ interruptId: "i-w1", callId: "tc-w1", name: "write_note", parameters: { text: "phase-1" } }],
+      };
+    },
+    async resume(runId) {
+      return { protocol: 1, runId, output: "Phase 1 summary: note saved.", finalizedAtLimit: true };
+    },
+  };
+  let session = createExecutionSession({
+    store, runtime: runtime1, compressor: new RecentTurns(), memories: store.memories,
+    retriever: stubRetriever, toolProviders: [toolProvider], continuationPolicy: { maxRounds: 3 },
+  });
+  let closed = false;
+  t.after(async () => { if (!closed) { await session.close(); store.close(); } });
+  await session.prepare();
+
+  const { run } = store.enqueue(bot.id, conv.id, "Complete multi-phase task", "req-cont-1");
+  // Auto-approve write_note when it pauses
+  const approveLoop = (async () => {
+    const pending = await waitFor(() => pendingAction(store, run.id));
+    store.resolveAction(pending, { decision: "approve" }, { id: "local-owner" });
+    session.queue.wake();
+  })();
+  session.queue.wake();
+  await approveLoop;
+
+  // Wait for round 1 to checkpoint and requeue
+  const checkpointed = await waitFor(() => store.latestContinuationCheckpoint(run.id));
+  assert.equal(checkpointed.round, 1);
+  assert.equal(r1Paused, true);
+  assert.equal(toolState.writes.length, 1);
+  // Stop before round 2 executes to simulate restart between rounds
+  await session.close();
+  // Verify public event stream hides internal continuation checkpoint events
+  const publicEvents = store.conversationEventsAfter(conv.id, 0);
+  assert.ok(publicEvents.every((e) => e.type !== "run.continuation_checkpoint"));
+  assert.ok(store.progressUpdatesFor(run.id).some((u) => u.kind === "plan_change" && u.text.includes("round 2/4")));
+  store.close();
+
+  // Reopen store and run Round 2 under the same runId
+  store = new Store(dbPath);
+  let receivedCheckpoint;
+  const runtime2 = {
+    async execute(request) {
+      receivedCheckpoint = request.continuationCheckpoint;
+      return { protocol: 1, runId: request.runId, output: "All phases complete." };
+    },
+  };
+  session = createExecutionSession({
+    store, runtime: runtime2, compressor: new RecentTurns(), memories: store.memories,
+    retriever: stubRetriever, toolProviders: [toolProvider], continuationPolicy: { maxRounds: 3 },
+  });
+  await session.prepare();
+  session.queue.wake();
+
+  const done = await waitFor(() => {
+    const current = store.getRun(run.id);
+    return current?.state === "succeeded" ? current : null;
+  });
+  assert.equal(done.id, run.id);
+  assert.equal(done.output, "All phases complete.");
+  assert.equal(receivedCheckpoint.round, 1);
+  assert.equal(receivedCheckpoint.previousSummary, "Phase 1 summary: note saved.");
+  assert.ok(receivedCheckpoint.completedTools.some((t) => t.name === "write_note" && t.effect === "write" && t.ok));
+  assert.equal(toolState.writes.length, 1, "completed write must not be repeated");
+  closed = true;
+  await session.close();
+  store.close();
+});
+
+test("denied approval and round cap stop automatic continuation", async (t) => {
+  const dir = await testDirectory(t, "run-continuation-stops-");
+  const store = new Store(join(dir, "state.sqlite"));
+  const bot = store.createBot("StopRunner", "Respect stops.");
+  store.tools.setEnabled(bot.id, "write_note", true);
+  const conv = store.createConversation(bot.id, "local-owner");
+  const toolProvider = createFixtureTools({ writes: [], polls: 0, pollReply: () => "ok" });
+
+  // Subcase 1: denied approval prevents continuation even if finalizedAtLimit is true
+  let deniedExecs = 0;
+  const session = createExecutionSession({
+    store,
+    runtime: {
+      async execute(request) {
+        deniedExecs++;
+        if (request.input === "denied-case") {
+          return {
+            protocol: 1, runId: request.runId, continuation: "c-deny",
+            tools: [{ interruptId: "i-d1", callId: "tc-d1", name: "write_note", parameters: { text: "blocked" } }],
+          };
+        }
+        return { protocol: 1, runId: request.runId, output: `Round ${deniedExecs}`, finalizedAtLimit: true };
+      },
+      async resume(runId) {
+        return { protocol: 1, runId, output: "Stopped after denial.", finalizedAtLimit: true };
+      },
+    },
+    compressor: new RecentTurns(),
+    memories: store.memories,
+    retriever: stubRetriever,
+    toolProviders: [toolProvider],
+    continuationPolicy: { maxRounds: 1 },
+  });
+  t.after(async () => { await session.close(); store.close(); });
+  await session.prepare();
+
+  const { run: deniedRun } = store.enqueue(bot.id, conv.id, "denied-case", "req-deny-1");
+  session.queue.wake();
+  const pending = await waitFor(() => pendingAction(store, deniedRun.id));
+  store.resolveAction(pending, { decision: "deny", reason: "No write" }, { id: "local-owner" });
+  session.queue.wake();
+  const deniedDone = await waitFor(() => store.getRun(deniedRun.id)?.state === "succeeded" ? store.getRun(deniedRun.id) : null);
+  assert.equal(deniedDone.output, "Stopped after denial.");
+  assert.equal(deniedExecs, 1);
+
+  // Subcase 2: maxRounds=1 allows exactly 1 continuation (2 total executions) then settles
+  deniedExecs = 0;
+  const { run: capRun } = store.enqueue(bot.id, conv.id, "cap-case", "req-cap-1");
+  session.queue.wake();
+  const capDone = await waitFor(() => store.getRun(capRun.id)?.state === "succeeded" ? store.getRun(capRun.id) : null);
+  assert.equal(capDone.output, "Round 2");
+  assert.equal(deniedExecs, 2);
+});
+
+test("cross-tool cycle detection allows changing polls and stops unchanged loops with a blocker", async (t) => {
+  const dir = await testDirectory(t, "run-continuation-cycle-");
+  const store = new Store(join(dir, "state.sqlite"));
+  const bot = store.createBot("PollRunner", "Poll carefully.");
+  store.tools.setEnabled(bot.id, "poll_job", true);
+  const conv = store.createConversation(bot.id, "local-owner");
+
+  let mode = "changing";
+  const toolState = {
+    writes: [], polls: 0,
+    pollReply: (n) => (mode === "changing" ? `status-${n}` : "unchanged-status"),
+  };
+  const warningsSeen = [];
+  let steps = 0;
+  const session = createExecutionSession({
+    store,
+    runtime: {
+      async execute(request) {
+        steps = 1;
+        return {
+          protocol: 1, runId: request.runId, continuation: "c-poll-1",
+          tools: [{ interruptId: "i-1", callId: "tc-1", name: "poll_job", parameters: { id: "job-1" } }],
+        };
+      },
+      async resume(runId, _cont, replies) {
+        if (replies.some((r) => r.content.includes("[Loop warning:"))) warningsSeen.push(steps);
+        if (mode === "changing" && steps >= 6) return { protocol: 1, runId, output: "Polling succeeded." };
+        steps++;
+        return {
+          protocol: 1, runId, continuation: `c-poll-${steps}`,
+          tools: [{ interruptId: `i-${steps}`, callId: `tc-${steps}`, name: "poll_job", parameters: { id: "job-1" } }],
+        };
+      },
+    },
+    compressor: new RecentTurns(),
+    memories: store.memories,
+    retriever: stubRetriever,
+    toolProviders: [createFixtureTools(toolState)],
+    continuationPolicy: { maxRounds: 3 },
+  });
+  t.after(async () => { await session.close(); store.close(); });
+  await session.prepare();
+
+  // Changing poll results succeed across 6 identical calls
+  const { run: pollRun } = store.enqueue(bot.id, conv.id, "Poll until ready", "req-poll-ok");
+  session.queue.wake();
+  const pollDone = await waitFor(() => store.getRun(pollRun.id)?.state === "succeeded" ? store.getRun(pollRun.id) : null);
+  assert.equal(pollDone.output, "Polling succeeded.");
+  assert.equal(warningsSeen.length, 0);
+
+  // Unchanged results warn at 3 and stop cleanly at 5 with a blocker progress update
+  mode = "stuck";
+  const { run: stuckRun } = store.enqueue(bot.id, conv.id, "Poll stuck job", "req-poll-stuck");
+  session.queue.wake();
+  const stuckDone = await waitFor(() => store.getRun(stuckRun.id)?.state === "succeeded" ? store.getRun(stuckRun.id) : null);
+  assert.deepEqual(warningsSeen, [3]);
+  assert.match(stuckDone.output, /Stopped repeated tool loop: poll_job/);
+  const blockers = store.progressUpdatesFor(stuckRun.id).filter((u) => u.kind === "blocker");
+  assert.equal(blockers.length, 1);
+  assert.match(blockers[0].text, /poll_job/);
+});
+
+test("native Worker multi-round continuation automatically continues under the same runId", { timeout: 60_000 }, async (t) => {
+  const directory = await testDirectory(t, "run-continuation-native-");
+  let modelCalls = 0;
+  let sawCheckpoint = false;
+  const model = await startFakeModel(t, (body, res) => {
+    modelCalls++;
+    const id = `cont-call-${modelCalls}`;
+    const serialized = JSON.stringify(body.messages);
+    if (serialized.includes("continuation_checkpoint")) {
+      sawCheckpoint = true;
+      return modelReply(res, body, { role: "assistant", content: "Finished in continuation round 2." },
+        { id, model: "cont-fixture" });
+    }
+    if (!body.tools?.length) {
+      return modelReply(res, body, { role: "assistant", content: "Round 1 partial summary." },
+        { id, model: "cont-fixture" });
+    }
+    // Distinct tool calls so cycle detector does not trigger
+    return modelReply(res, body, {
+      role: "assistant", content: null,
+      tool_calls: [{ id, type: "function", function: { name: "report_progress", arguments: JSON.stringify({ kind: "result", summary: `Step ${modelCalls} done` }) } }],
+    }, { id, model: "cont-fixture" });
+  });
+
+  const apiToken = randomUUID();
+  const workerToken = randomUUID();
+  const worker = await spawnWorker(t, workerToken, { name: "cont-fixture", url: model.url, key: "local-fixture" });
+  const extension = join(directory, "cont-ext.mjs");
+  const source = new URL("../../packages/agent-core/dist/index.js", import.meta.url).href;
+  await writeFile(extension, `import { nativeFinalizationPlugin, nativeToolIterationsPlugin, nativeContinuationRoundsPlugin } from ${JSON.stringify(source)};
+    export default { apiVersion: 1, id: "cont-fixture", version: "1", plugins: [nativeToolIterationsPlugin(2), nativeFinalizationPlugin, nativeContinuationRoundsPlugin(2)] };`);
+  const profile = await writeProfile(directory, [extension], [], "personal");
+  const host = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(directory, "state.sqlite"), { HYPERBOT_PROFILE: profile });
+  const client = new HyperbotClient(host.address, apiToken);
+  const bot = await client.createBot("ContBot", "Work across continuation rounds.");
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Run a multi-round task", randomUUID());
+  const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(45_000));
+  assert.equal(result.id, run.id);
+  assert.equal(result.state, "succeeded", `error=${result.error}\n${worker.diagnostics()}\n${host.diagnostics?.() ?? ""}`);
+  assert.equal(result.output, "Finished in continuation round 2.", worker.diagnostics());
+  assert.equal(sawCheckpoint, true, "Round 2 should receive continuation_checkpoint from host");
+});
