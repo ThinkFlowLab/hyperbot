@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import test from "node:test";
+import { RecentTurns } from "../../packages/core/dist/index.js";
+import { Store } from "../../packages/persistence/dist/store.js";
+import { localAdmin } from "../../packages/persistence/dist/access.js";
+import { createExecutionSession } from "../../packages/execution/dist/session.js";
+import { RunProgressTools } from "../../packages/execution/dist/run-progress-tool.js";
+import { testDirectory } from "../support/process.mjs";
+
+const stubRetriever = { async retrieve() { return []; } };
+
+function waitFor(predicate, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      const value = predicate();
+      if (value) return resolve(value);
+      if (Date.now() > deadline) return reject(new Error("Timed out waiting for condition"));
+      setTimeout(tick, 20);
+    };
+    tick();
+  });
+}
+
+test("report_progress persists redacted milestones across restart and stays separate from final output", async (t) => {
+  const dir = await testDirectory(t, "run-progress-persist-");
+  const dbPath = join(dir, "state.sqlite");
+  const store = new Store(dbPath);
+  const bot = store.createBot("Planner", "Report meaningful milestones.");
+  const conv = store.createConversation(bot.id, "local-owner");
+
+  let step = 0;
+  const runtime = {
+    async execute(request) {
+      assert.ok(request.tools?.some((tool) => tool.name === "report_progress"), "report_progress should be offered to private root runs");
+      step++;
+      return {
+        protocol: 1,
+        runId: request.runId,
+        continuation: "c-1",
+        tools: [
+          { interruptId: "int-1", callId: "tc-1", name: "report_progress", parameters: { kind: "result", summary: "Collected 3 sources" } },
+          { interruptId: "int-2", callId: "tc-2", name: "report_progress", parameters: { kind: "blocker", summary: "Auth failed with Bearer secret-token-abcdef12345" } },
+        ],
+      };
+    },
+    async resume(runId) {
+      step++;
+      return { protocol: 1, runId, output: "Final answer ready." };
+    },
+  };
+
+  const session = createExecutionSession({
+    store,
+    runtime,
+    compressor: new RecentTurns(),
+    memories: store.memories,
+    retriever: stubRetriever,
+  });
+  let closed = false;
+  t.after(async () => { await session.close(); if (!closed) store.close(); });
+  await session.prepare();
+
+  const { run } = store.enqueue(bot.id, conv.id, "Analyze sources", "req-progress-1");
+  session.queue.wake();
+
+  const done = await waitFor(() => {
+    const current = store.getRun(run.id);
+    return current?.state === "succeeded" ? current : null;
+  });
+
+  assert.equal(step, 2);
+  assert.equal(done.output, "Final answer ready.");
+  assert.equal(done.progressUpdates?.length, 2);
+  assert.equal(done.progressUpdates[0].kind, "result");
+  assert.equal(done.progressUpdates[0].text, "Collected 3 sources");
+  assert.equal(done.progressUpdates[1].kind, "blocker");
+  assert.match(done.progressUpdates[1].text, /Bearer \[REDACTED\]/);
+  assert.doesNotMatch(done.progressUpdates[1].text, /secret-token-abcdef12345/);
+
+  const { events } = store.visibleRunEvents(localAdmin, { runId: run.id }, 0);
+  const progressEvents = events.filter((e) => e.type === "run.progress_updated");
+  assert.equal(progressEvents.length, 2);
+  assert.equal(progressEvents[0].update.sequence, 1);
+  assert.equal(progressEvents[1].update.sequence, 2);
+
+  assert.deepEqual(
+    store.recordRunProgress(run.id, { kind: "result", text: "Late update" }),
+    { recorded: false, reason: "terminal" },
+  );
+
+  await session.close();
+  closed = true;
+  store.close();
+  const reopened = new Store(dbPath);
+  t.after(() => reopened.close());
+  const reloaded = reopened.getRun(run.id);
+  assert.equal(reloaded?.output, "Final answer ready.");
+  assert.deepEqual(reloaded?.progressUpdates, done.progressUpdates);
+  const listed = reopened.listRuns(conv.id);
+  assert.deepEqual(listed[0]?.progressUpdates, done.progressUpdates);
+});
+
+test("periodic check-ins fire during running and waiting_child, and stop on cancel", async (t) => {
+  const dir = await testDirectory(t, "run-progress-checkin-");
+  const store = new Store(join(dir, "state.sqlite"));
+  const bot = store.createBot("Worker", "Work steadily.");
+  const conv = store.createConversation(bot.id, "local-owner");
+
+  let now = Date.now();
+  const hold = Promise.withResolvers();
+  let modelCalls = 0;
+  const runtime = {
+    async execute(request, target) {
+      modelCalls++;
+      await new Promise((resolve) => {
+        target.signal.addEventListener("abort", resolve, { once: true });
+        hold.promise.then(resolve);
+      });
+      return { protocol: 1, runId: request.runId, output: "done" };
+    },
+    async resume(runId) { return { protocol: 1, runId, output: "done" }; },
+  };
+
+  const session = createExecutionSession({
+    store,
+    runtime,
+    compressor: new RecentTurns(),
+    memories: store.memories,
+    retriever: stubRetriever,
+    clock: () => now,
+    progressPolicy: { checkinIntervalMs: 1_000, minIntervalMs: 0 },
+  });
+  t.after(async () => { hold.resolve(); await session.close(); store.close(); });
+  await session.prepare();
+
+  const { run } = store.enqueue(bot.id, conv.id, "Long task", "req-checkin-1");
+  session.queue.wake();
+
+  await waitFor(() => store.getRun(run.id)?.state === "running");
+  assert.equal(store.getRun(run.id)?.progressUpdates, undefined);
+
+  const milestone = store.recordRunProgress(run.id, { kind: "result", text: "Phase 1 complete", nowMs: now });
+  assert.equal(milestone.recorded, true);
+
+  now += 2_000;
+  session.queue.wake();
+  const afterRunningCheckin = await waitFor(() => {
+    const r = store.getRun(run.id);
+    return (r?.progressUpdates?.length ?? 0) >= 2 ? r : null;
+  });
+  assert.equal(afterRunningCheckin.progressUpdates[1].kind, "checkin");
+  assert.match(afterRunningCheckin.progressUpdates[1].text, /Still working/);
+  assert.match(afterRunningCheckin.progressUpdates[1].text, /Phase 1 complete/);
+  assert.equal(modelCalls, 1, "check-in must not invoke the model");
+
+  // Transition parent run to waiting_child via subagent_tasks + executing wait_call
+  const { run: child } = store.enqueue(bot.id, null, "Child research", "req-child-1");
+  const currentAttempt = store.getRun(run.id)?.attempt ?? 0;
+  store.db.prepare(
+    "INSERT INTO tool_calls (id, run_id, continuation, interrupt_id, model_call_id, name, version, parameters, status, attempt, effect) VALUES ('wait-tc-1', ?, 'c-wait', 'int-wait', 'm-wait', 'wait_agent', '1', '{}', 'executing', ?, 'read')",
+  ).run(run.id, currentAttempt);
+  store.db.prepare(
+    "INSERT INTO subagent_tasks (child_id, root_id, attempt, name, mode, role, wait_call) VALUES (?, ?, ?, 'researcher', 'spawn', 'research', 'wait-tc-1')",
+  ).run(child.id, run.id, currentAttempt);
+  assert.equal(store.getRun(run.id)?.state, "waiting_child");
+
+  now += 2_000;
+  session.queue.wake();
+  const afterChildCheckin = await waitFor(() => {
+    const r = store.getRun(run.id);
+    return (r?.progressUpdates?.length ?? 0) >= 3 ? r : null;
+  });
+  assert.equal(afterChildCheckin.progressUpdates[2].kind, "checkin");
+  assert.match(afterChildCheckin.progressUpdates[2].text, /Waiting on subagent/);
+
+  // Cancel run -> no further check-ins
+  store.cancelRun(store.getRun(run.id));
+  session.queue.cancel(run.id);
+  await waitFor(() => store.getRun(run.id)?.state === "cancelled");
+  const countAtCancel = store.getRun(run.id)?.progressUpdates?.length ?? 0;
+  now += 10_000;
+  session.queue.wake();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(store.getRun(run.id)?.progressUpdates?.length ?? 0, countAtCancel);
+
+  const toolProvider = new RunProgressTools(store);
+  assert.equal(toolProvider.definitions({ runId: run.id, botId: bot.id, userId: "local-owner", conversationId: conv.id, groupId: "g1" }).length, 0);
+  assert.equal(toolProvider.definitions({ runId: run.id, botId: bot.id, userId: "local-owner", conversationId: conv.id, hostExecution: true }).length, 0);
+});

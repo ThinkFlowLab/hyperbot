@@ -592,6 +592,7 @@ export interface Run {
   outputPreview?: string | null;
   outputRevision?: number;
   teamProgress?: GroupTeamProgress;
+  progressUpdates?: RunProgressUpdate[];
   error: string | null;
   /** Owner-only diagnostic for the last primary model call in this attempt. */
   lastModelFailure?: "model_http_401" | "model_http_402" | "model_http_403" | "model_http_429"
@@ -626,6 +627,14 @@ export interface HyperbotHealth {
   queue: { active: number; limit: number; queued: number; waitingUser: number; waitingChild: number; waitingComputer?: number };
   unavailableStage?: "worker";
 }
+export type RunProgressKind = "result" | "decision" | "blocker" | "plan_change" | "checkin";
+export interface RunProgressUpdate {
+  sequence: number;
+  kind: RunProgressKind;
+  text: string;
+  at: string;
+}
+
 export interface RunOutputChange {
   revision: number;
   /** Text to append or replace the preview with, or null to clear it. */
@@ -639,6 +648,7 @@ export type RunEvent = {
   at: string;
 } & ({ type: "run.state_changed"; state: RunState; attempt?: number; error?: string; failureStage?: RunFailureStage }
   | { type: "run.output_changed"; change: RunOutputChange }
+  | { type: "run.progress_updated"; update: RunProgressUpdate }
   | { type: "run.delivery_changed"; delivery: Pick<ResultDelivery, "id" | "artifactId" | "status"> }
   | { type: "artifact.published"; artifactId: string }) | ActionInboxEvent;
 
