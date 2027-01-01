@@ -225,12 +225,23 @@ class EvidenceFinalizationRail(DeepAgentRail):
     async def before_model_call(self, ctx):
         if ctx.extra.get("_finalizing_max_iterations") and self._state is not None:
             self._state["finalized_at_limit"] = True
-            if self._state.get("can_continue") and ctx.has_pending_steering():
+            if not self._state.get("can_continue"):
+                return
+            if ctx.has_pending_steering():
                 # A last-step approval can queue an update after Core's final
                 # steering drain. Release only this invocation's copy so Core
                 # can finalize the checkpoint. The host keeps it unacknowledged
                 # and HostSteeringRail pulls it again in the next round.
                 ctx.drain_steering()
+            # Core already makes a tool-free call here. Its reply becomes the
+            # next checkpoint (first 2,000 characters), or the user's answer
+            # if the host declines continuation. Keep it useful in either case.
+            await ctx.context.add_messages(UserMessage(
+                content="Keep the answer under 1,800 characters. Lead with verified outcomes and remaining work. "
+                        "Preserve exact non-sensitive references, completed changes, checks and their results. "
+                        "Distinguish failed or uncertain actions from confirmed ones. If unfinished, give the "
+                        "next safe step and any blocker. Omit internal notes, credentials and tool transcripts.",
+                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: "hyperbot_continuation_summary"}))
 
 
 class TurnBudgetRail(DeepAgentRail):

@@ -232,13 +232,12 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
         ) if threshold == 4 else ""
         return UserMessage(
             content=follow_up + "If there is more work, call report_progress before the next step. "
-                    "Use kind=result with a brief summary (under 280 characters) of a new verified finding "
-                    "and what comes next, in the user's language. If repeated attempts have failed, "
-                    "use kind=blocker and explain the obstacle and next approach. Never include secrets or account details. "
-                    "Skip this for final-only requests or if there is no useful update. "
-                    "Continue without waiting. Check each requested outcome against the available evidence, "
-                    "reserve time for verification and delivery, and respect denials. Never repeat a completed "
-                    "write. Do not write or save anything unless requested.",
+                    "In the user's language summarize a new verified finding (kind=result) or obstacle "
+                    "(kind=blocker) and what comes next, under 280 characters. Omit secrets and account details. "
+                    "Skip updates for final-only requests or if nothing new is known. Continue without waiting: "
+                    "include independent read-only checks in the same tool batch when possible. Wait for "
+                    "dependent results. Verify each requested outcome and deliver once complete. Respect "
+                    "denials. Never repeat a completed write or write without a request.",
             metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE, "hyperbot_milestone": run_id})
     if not latest or latest["run"] != run_id or latest["tool"] == "report_progress":
         return None

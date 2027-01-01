@@ -693,3 +693,19 @@ egress path. Run `node tests/support/search-preflight.mjs` with authorized
 configuration and check the per-case page counts. The [offline preflight
 tests](../../tests/st/web-search.test.mjs) run with
 `node --test --test-name-pattern=preflight tests/st/web-search.test.mjs`.
+
+## Keep verified results and visible updates separate across rounds
+
+In two independent private-task evaluations, the Worker repeated checks with
+unchanged results after resuming. In a separate trace the first round ended
+with multiple tool receipts but no finding shared with the user. A completed
+tool call proves neither that the task is done nor that the user has seen an
+update.
+
+The [native continuation test](../../tests/st/run-continuation.test.mjs)
+checks both a reported first round and a silent one. It verifies that the
+existing tool-free final call carries the summary, then pairs an update with
+an independent read in the resumed run. Run
+`node --test tests/st/run-continuation.test.mjs` and
+`.venv/bin/python tests/support/worker-stream.test.py` to check the final
+round, missing progress tools and denied capabilities as well.

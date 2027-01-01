@@ -323,12 +323,28 @@ test("cross-tool cycle detection allows changing polls and stops unchanged loops
 test("native Worker multi-round continuation automatically continues under the same runId", { timeout: 60_000 }, async (t) => {
   const directory = await testDirectory(t, "run-continuation-native-");
   let modelCalls = 0;
-  let sawCheckpoint = false, reminderCount = 0;
+  let sawCheckpoint = false, reminderCount = 0, summaryCalls = 0;
+  let silentStart = false, batchedUpdate = false;
   const model = await startFakeModel(t, (body, res) => {
     modelCalls++;
     const id = `cont-call-${modelCalls}`;
     const serialized = JSON.stringify(body.messages);
+    if (silentStart && serialized.includes("continuation_checkpoint")) {
+      assert.ok(serialized.includes("No finding has been shared"));
+      if (!batchedUpdate) {
+        batchedUpdate = true;
+        return modelReply(res, body, { role: "assistant", content: null, tool_calls: [
+          { id: "update", type: "function", function: { name: "report_progress",
+            arguments: JSON.stringify({ kind: "result", summary: "Four items checked. Verifying the last item." }) } },
+          { id: "verify", type: "function", function: { name: "lookup", arguments: '{"i":5}' } },
+        ] }, { id, model: "cont-fixture" });
+      }
+      assert.ok(body.messages.some(m => m.role === "tool" && m.tool_call_id === "verify"));
+      return modelReply(res, body, { role: "assistant", content: "Five items verified." }, { id, model: "cont-fixture" });
+    }
     if (serialized.includes("continuation_checkpoint")) {
+      assert.ok(serialized.includes("Report only new findings"));
+      assert.ok(!serialized.includes("No finding has been shared"));
       if (!sawCheckpoint) {
         sawCheckpoint = true;
         return modelReply(res, body, { role: "assistant", content: null,
@@ -342,8 +358,16 @@ test("native Worker multi-round continuation automatically continues under the s
         { id, model: "cont-fixture" });
     }
     if (!body.tools?.length || serialized.includes("Do not call any more tools")) {
+      assert.ok(serialized.includes("verified outcomes and remaining work"));
+      assert.equal(body.tools?.length ?? 0, 0);
+      summaryCalls++;
       return modelReply(res, body, { role: "assistant", content: "Round 1 partial summary." },
         { id, model: "cont-fixture" });
+    }
+    if (silentStart) {
+      return modelReply(res, body, { role: "assistant", content: null, tool_calls: [
+        { id, type: "function", function: { name: "lookup", arguments: JSON.stringify({ i: modelCalls }) } },
+      ] }, { id, model: "cont-fixture" });
     }
     // Distinct tool calls so cycle detector does not trigger
     return modelReply(res, body, {
@@ -379,9 +403,24 @@ test("native Worker multi-round continuation automatically continues under the s
   assert.equal(result.state, "succeeded", `error=${result.error}\n${worker.diagnostics()}\n${host.diagnostics?.() ?? ""}`);
   assert.equal(result.output, "Finished in continuation round 2.", worker.diagnostics());
   assert.equal(sawCheckpoint, true, "Round 2 should receive continuation_checkpoint from host");
+  assert.equal(summaryCalls, 1, "Reuse the native final call for the handoff");
   assert.equal(result.continuationRound, 1);
   assert.equal(result.progressUpdates.length, 4);
   assert.equal(reminderCount, 1, "Four parallel results in the new round should trigger one reminder");
+
+  // A separate conversation crosses the same boundary with receipts but no visible finding.
+  silentStart = true;
+  modelCalls = 0;
+  const second = await client.createConversation(bot.id);
+  const next = await client.sendMessage(second.id, "Verify five items", randomUUID());
+  const verified = await client.waitForRun(next.id, undefined, AbortSignal.timeout(45_000));
+  assert.equal(verified.state, "succeeded", verified.error);
+  assert.equal(verified.output, "Five items verified.");
+  assert.equal(verified.continuationRound, 1);
+  assert.equal(summaryCalls, 2);
+  assert.equal(modelCalls, 7, "Four reads, native summary, update with final read, then answer");
+  assert.deepEqual(verified.progressUpdates.filter(u => u.kind !== "checkin").map(u => u.text),
+    ["Four items checked. Verifying the last item."]);
 });
 
 test("continuation exposes continuationRound, passes remaining rounds, and replaces prior preview cleanly", async (t) => {
