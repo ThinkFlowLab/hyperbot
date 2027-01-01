@@ -73,18 +73,20 @@ export function detectToolCycle(
   const warnAt = policy.cycleWarnThreshold ?? defaultCycleWarnThreshold;
   const stopAt = policy.cycleStopThreshold ?? defaultCycleStopThreshold;
   if (calls.length < warnAt) return { status: "ok" };
-  const latest = calls[calls.length - 1]!;
-  let streak = 1;
-  for (let i = calls.length - 2; i >= 0; i--) {
-    const prev = calls[i]!;
-    if (prev.name === latest.name && prev.argsHash === latest.argsHash && prev.resultHash === latest.resultHash) {
-      streak++;
-    } else {
-      break;
-    }
+  // Compare whole suffixes, including arguments and results. A changed
+  // observation anywhere in a polling cycle breaks the streak.
+  const same = (a: ToolCallFingerprint, b: ToolCallFingerprint) =>
+    a.name === b.name && a.argsHash === b.argsHash && a.resultHash === b.resultHash && a.ok === b.ok;
+  for (let period = 1; period <= 3 && calls.length >= period * warnAt; period++) {
+    let length = period;
+    while (length < calls.length && same(calls[calls.length - length - 1]!, calls[calls.length - length - 1 + period]!)) length++;
+    const repeats = Math.floor(length / period);
+    if (repeats < warnAt) continue;
+    const tool = calls.slice(-period).map(call => call.name).join(" → ");
+    if (repeats >= stopAt) return { status: "stop", tool, repeats };
+    if (length === warnAt * period) return { status: "warn", tool, repeats };
+    break;
   }
-  if (streak >= stopAt) return { status: "stop", tool: latest.name, repeats: streak };
-  if (streak === warnAt) return { status: "warn", tool: latest.name, repeats: streak };
   return { status: "ok" };
 }
 

@@ -139,3 +139,24 @@ test("explicit decisions and quoted messages never become composer answers", asy
   assert.equal((await client.sendMessage(other.id, "Text", randomUUID())).state, "queued");
   assert.equal((await client.listActions(closed.run.id))[0].status, "pending");
 });
+
+test("private answers bind the displayed question, with status and explicit queue kept separate", async t => {
+  const { client, bot, ask, resumed } = await fixture(t);
+  const chat = await client.createConversation(bot.id);
+  const { run, action } = await ask("Ask free text", chat);
+  const dispatch = (input, answerToActionId, key = randomUUID()) =>
+    client.postMessage(chat.id, { input, answerToActionId, steerIfActive: !!answerToActionId }, key);
+  const status = await dispatch("进展怎么样？", action.id);
+  assert.match(status.reply.text, /等你确认/);
+  assert.deepEqual(status.runs, []);
+  const queued = await dispatch("Separate request", null);
+  assert.equal(queued.runs[0].state, "queued");
+  await assert.rejects(dispatch("Wrong request", randomUUID()), { status: 409 });
+  assert.equal((await client.listActions(run.id))[0].status, "pending");
+  const key = randomUUID();
+  const answer = await dispatch("Q1 report", action.id, key);
+  assert.equal(answer.runs[0].id, run.id);
+  assert.match((await client.waitForRun(run.id, undefined, AbortSignal.timeout(8000))).output, /Q1 report/);
+  assert.equal((await dispatch("Q1 report", action.id, key)).message.id, action.id);
+  assert.equal(resumed.length, 1);
+});

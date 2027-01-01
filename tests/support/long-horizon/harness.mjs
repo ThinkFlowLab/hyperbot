@@ -1,10 +1,9 @@
-import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
-import { spawnApi, spawnWorker, testDirectory } from "../process.mjs";
+import { spawnApi, spawnWorker, stop, testDirectory } from "../process.mjs";
 import { writeProfile } from "../profiles.mjs";
 import { loadTaskState, saveTaskState } from "./tracks.mjs";
 import { scoreTaskRun } from "./score.mjs";
@@ -15,7 +14,6 @@ export async function runLongHorizonTask(t, {
   arm = "continuation-on",
   maxIterations = 2,
   maxContinuationRounds = 3,
-  steeringDelayMs = 0,
   timeoutMs = 60_000,
 }) {
   const dir = await testDirectory(t, `lh-${task.id}-`);
@@ -25,12 +23,13 @@ export async function runLongHorizonTask(t, {
   const extension = join(dir, "lh-extension.mjs");
   const agentCoreUrl = JSON.stringify(new URL("../../../packages/agent-core/dist/index.js", import.meta.url).href);
   const tracksUrl = JSON.stringify(new URL("./tracks.mjs", import.meta.url).href);
-  const steeringUrl = JSON.stringify(new URL("../../../packages/steering/dist/index.js", import.meta.url).href);
+  const coreUrl = JSON.stringify(new URL("../../../packages/core/dist/index.js", import.meta.url).href);
   const rounds = arm === "continuation-off" ? 0 : maxContinuationRounds;
 
   await writeFile(extension, `
     import { nativeFinalizationPlugin, nativeToolIterationsPlugin, nativeContinuationRoundsPlugin } from ${agentCoreUrl};
     import { longHorizonToolDefinitions, executeLongHorizonTool } from ${tracksUrl};
+    import { ToolNotDispatched } from ${coreUrl};
     const registered = { id: "registered-tools" };
     const stateFile = ${JSON.stringify(stateFile)};
     export default {
@@ -48,7 +47,11 @@ export async function runLongHorizonTask(t, {
           activate(host) {
             host.contribute(registered, {
               definitions: () => longHorizonToolDefinitions(),
-              async execute(name, params) { return executeLongHorizonTool(stateFile, name, params); },
+              async execute(name, params) {
+                const result = executeLongHorizonTool(stateFile, name, params);
+                if (result.isError) throw new ToolNotDispatched(result.content);
+                return result;
+              },
             });
           },
         },
@@ -61,7 +64,15 @@ export async function runLongHorizonTask(t, {
   const tokens = { worker: randomUUID(), api: randomUUID() };
   const worker = await spawnWorker(t, tokens.worker, model, {}, undefined, { includeDiagnostics: false });
   const api = await spawnApi(t, worker, tokens, dbPath, { HYPERBOT_PROFILE: profile }, { includeDiagnostics: false });
-  const client = new HyperbotClient(api.address, tokens.api);
+  try {
+    return await evaluate(new HyperbotClient(api.address, tokens.api), task, arm, stateFile, timeoutMs);
+  } finally {
+    await stop(api.child);
+    await stop(worker.child);
+  }
+}
+
+async function evaluate(client, task, arm, stateFile, timeoutMs) {
   const bot = await client.createBot(
     `LH-${task.track}`,
     "Complete the multi-step task accurately. Call report_progress at milestones. Never repeat a completed write.",
@@ -72,79 +83,39 @@ export async function runLongHorizonTask(t, {
   const signal = AbortSignal.timeout(timeoutMs);
   const run = await client.sendMessage(chat.id, task.prompt, randomUUID());
 
-  let steered = false;
-  const steeringPromise = (task.steeringPrompt && steeringDelayMs > 0)
-    ? sleep(steeringDelayMs, undefined, { signal }).then(async () => {
-        try {
-          await client.sendMessage(chat.id, task.steeringPrompt, randomUUID());
-          steered = true;
-        } catch {
-          // Run may already have completed
-        }
-      }).catch(() => {})
-    : Promise.resolve();
-
-  const progressUpdates = [];
-  let terminal = false;
+  // Inject the correction while the original run is parked for approval.
+  // A second turn could repair a failed first run and hide its cost.
+  let steering;
   let finalRun;
-  try {
-    while (!terminal) {
-      finalRun = await client.getRun(run.id, signal);
-      if (finalRun.state === "waiting_user") {
-        const actions = await client.listActions(run.id);
-        for (const action of actions.filter((a) => a.status === "pending")) {
-          await client.resolveAction(action.id, { decision: "approve" }, signal);
+  while (true) {
+    finalRun = await client.getRun(run.id, signal);
+    if (finalRun.state === "waiting_user") {
+      const actions = (await client.listActions(run.id, signal)).filter(a => a.status === "pending");
+      for (const action of actions) {
+        if (action.kind !== "approval" || action.toolName !== "lh_mutate") {
+          throw new Error("Unexpected action in benchmark: " + action.toolName);
         }
-      } else if (["succeeded", "failed", "cancelled", "interrupted"].includes(finalRun.state)) {
-        terminal = true;
-        break;
-      }
-      await sleep(100, undefined, { signal });
-    }
-  } finally {
-    await steeringPromise;
-  }
-
-  // If task has a steering prompt and steering wasn't sent mid-run, send it as follow-up turn in same conversation
-  if (task.steeringPrompt && !steered) {
-    const followUp = await client.sendMessage(chat.id, task.steeringPrompt, randomUUID());
-    let done = false;
-    while (!done) {
-      const r2 = await client.getRun(followUp.id, signal);
-      if (r2.state === "waiting_user") {
-        const actions = await client.listActions(followUp.id);
-        for (const action of actions.filter((a) => a.status === "pending")) {
-          await client.resolveAction(action.id, { decision: "approve" }, signal);
+        if (task.steeringPrompt && !steering) {
+          steering = await client.steerRun(run.id, task.steeringPrompt, randomUUID(), finalRun.attempt);
         }
-      } else if (["succeeded", "failed", "cancelled", "interrupted"].includes(r2.state)) {
-        done = true;
-      } else {
-        await sleep(100, undefined, { signal });
+        await client.resolveAction(action.id, { decision: "approve" }, signal);
       }
-    }
+    } else if (["succeeded", "failed", "cancelled", "interrupted"].includes(finalRun.state)) break;
+    await sleep(100, undefined, { signal });
   }
-
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  let continuationRounds = 0;
-  try {
-    const rows = db.prepare("SELECT payload FROM events WHERE kind = 'run.progress_updated' ORDER BY id ASC").all();
-    for (const row of rows) progressUpdates.push(JSON.parse(row.payload));
-    continuationRounds = db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'run.continuation_checkpoint'").get().n;
-  } finally {
-    db.close();
-  }
-
+  const received = steering && (await client.runSteering(run.id)).some(r => r.id === steering.id && r.status === "received");
   const usage = await client.runUsage(run.id);
   const finalState = loadTaskState(stateFile);
   return scoreTaskRun(task, {
     arm,
     finalState,
-    continuationRounds,
+    ...(task.steeringPrompt && { recoveredFromFault: Boolean(received && finalState.steeringApplied) }),
+    continuationRounds: finalRun.continuationRound ?? 0,
     modelCalls: usage.totals.calls,
     totalTokens: (usage.totals.inputTokens ?? 0) + (usage.totals.outputTokens ?? 0),
-    progressUpdates,
+    progressUpdates: finalRun.progressUpdates ?? [],
     hadTransientFault: (task.initialState.transientFaultsRemaining ?? 0) > 0,
     ms: Date.now() - started,
-    error: finalRun?.state === "succeeded" ? null : (finalRun?.error ?? finalRun?.state ?? "unknown"),
+    error: finalRun.state === "succeeded" ? null : (finalRun.error ?? finalRun.state),
   });
 }

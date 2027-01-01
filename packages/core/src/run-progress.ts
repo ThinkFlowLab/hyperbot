@@ -1,7 +1,7 @@
 import type { RunProgressKind, RunState } from "@hyperbot/contracts";
 
-export const defaultProgressCheckinMs = 5 * 60_000;
-export const defaultProgressThrottleMs = 15_000;
+export const defaultProgressCheckinMs = 90_000;
+export const defaultProgressThrottleMs = 0;
 export const defaultMaxProgressUpdates = 24;
 export const maxProgressTextLength = 280;
 
@@ -49,7 +49,6 @@ export function detectProgressLocale(text?: string | null): ProgressLocale {
 }
 
 export function friendlyToolActivity(tool: string, locale: ProgressLocale = "en"): string {
-  const clean = tool.replace(/^mcp_/, "").replace(/_+/g, " ").trim() || "tool";
   const zh: Record<string, string> = {
     web_search: "搜索网页",
     fetch_webpage: "读取网页内容",
@@ -80,8 +79,8 @@ export function friendlyToolActivity(tool: string, locale: ProgressLocale = "en"
     read_tool_result: "reading more results",
     delegate: "coordinating a teammate",
   };
-  if (locale === "zh") return zh[tool] ?? `处理 ${clean}`;
-  return en[tool] ?? `working with ${clean}`;
+  if (locale === "zh") return zh[tool] ?? "处理下一步";
+  return en[tool] ?? "working on the next step";
 }
 
 export function redactProgressText(input: string): string {
@@ -117,6 +116,7 @@ export function evaluateProgressUpdate(
   const isCritical = criticalKinds.has(candidate.kind);
   const maxUpdates = policy.maxUpdates ?? defaultMaxProgressUpdates;
 
+  if (maxUpdates <= 0) return { accept: false, reason: "cap_reached" };
   if (!isCritical && candidate.kind !== "checkin") {
     const minIntervalMs = policy.minIntervalMs ?? defaultProgressThrottleMs;
     const lastNonCritical = [...existing].reverse().find((entry) => !criticalKinds.has(entry.kind) && entry.kind !== "checkin");
@@ -128,11 +128,15 @@ export function evaluateProgressUpdate(
     }
   }
 
+  const checkins = existing.filter((entry) => entry.kind === "checkin");
+  if (candidate.kind === "checkin" && checkins.length >= 2) {
+    return { accept: true, text, dedupeKey, evictSequence: checkins[0]!.sequence };
+  }
   if (existing.length >= maxUpdates) {
-    if (!isCritical) return { accept: false, reason: "cap_reached" };
-    const victim = existing.find((entry) => entry.kind === "checkin")
+    // Rotate old check-ins first, preserving blockers and plan changes.
+    const victim = checkins[0]
       ?? existing.find((entry) => !criticalKinds.has(entry.kind))
-      ?? existing[0];
+      ?? (isCritical ? existing[0] : undefined);
     if (!victim) return { accept: false, reason: "cap_reached" };
     return { accept: true, text, dedupeKey, evictSequence: victim.sequence };
   }
@@ -150,7 +154,7 @@ export function isCheckinDue(input: {
 }): boolean {
   if (!checkinStates.has(input.state)) return false;
   const maxUpdates = input.policy?.maxUpdates ?? defaultMaxProgressUpdates;
-  if (input.existingCount >= maxUpdates) return false;
+  if (maxUpdates <= 0) return false;
   const intervalMs = input.policy?.checkinIntervalMs ?? defaultProgressCheckinMs;
   if (intervalMs <= 0) return false;
   const anchor = Math.max(input.startedAtMs, input.lastVisibleUpdateAtMs ?? 0);
@@ -176,7 +180,7 @@ export function formatCheckinText(input: {
           ? `正在${friendlyToolActivity(input.activeTool, "zh")}`
           : "";
     const base = stage ? `还在处理中，${stage}，完成后马上发你。` : "还在处理中，完成后马上发你。";
-    return redactProgressText(milestone ? `${base}已完成：${milestone}` : base);
+    return redactProgressText(milestone ? `${base}最近进展：${milestone}` : base);
   }
   const stage = input.state === "waiting_child"
     ? "finishing a helper step"
@@ -252,8 +256,8 @@ export function formatInstantStatusReply(input: {
       ? "这边在等你确认一下上面的问题，回复后我马上继续。"
       : "I'm waiting on your reply to the question above — I'll continue as soon as you answer.";
   }
-  const latestUpdate = input.progressUpdates?.at(-1)?.text?.trim();
-  const latest = latestUpdate ? redactProgressText(latestUpdate).slice(0, 140) : "";
+  const latestUpdate = input.progressUpdates?.findLast((u) => u.kind !== "checkin")?.text.trim();
+  const latest = latestUpdate ? redactProgressText(latestUpdate).slice(0, 140).replace(/[.。]+$/u, "") : "";
   if (locale === "zh") {
     if (latest) return redactProgressText(`还在处理中，最新进展：${latest}。完成后马上发你。`);
     const stage = input.state === "waiting_child"

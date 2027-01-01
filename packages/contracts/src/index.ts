@@ -473,6 +473,10 @@ export interface GroupMessageInput {
   replyToMessageId?: string;
   steerIfActive?: boolean;
 }
+export interface MessageInput extends GroupMessageInput {
+  /** Private dispatch only. Bind a free-text answer to this question, or use null to queue explicitly. */
+  answerToActionId?: string | null;
+}
 export interface GroupSettings extends Group {
   mentionsOnly?: boolean;
   /** Whether this group permits eligible Bots to learn new decisions. Omitted without a group extractor. */

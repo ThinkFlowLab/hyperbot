@@ -535,7 +535,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False, prior_host_commands=False, prior_research=False, prior_result_first=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False, prior_host_commands=False, prior_research=False, prior_result_first=False, prior_progress=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         coordinator = (native_group and not prior_team and not prior_coordinator
@@ -708,6 +708,15 @@ class JiuwenRuntime:
             " Match spelling, precision, order, separators and position of units and currency codes."
             " Cite research sources. Include reasoning when asked."
         )
+        if not (native_group or prior_progress or prior_result_first) and "report_progress" in offered:
+            sections.append(
+                "For extended work, use report_progress after the first verified finding and at significant "
+                "milestones, changes of plan or blockers. Say what you found and what you will do next, "
+                "in the user's language. Skip routine steps, duplicate notices and short or answer-only tasks. "
+                "Continue working without waiting for a reply. Use the available tools until the requested "
+                "outcome is verified, a real blocker needs user input, or you must stop. "
+                "Do not end the task with a promise to continue later."
+            )
         context = []
         if owner_turn:
             context.append(coordinator_turn(offered))
@@ -925,7 +934,11 @@ class JiuwenRuntime:
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
         group = bool(native.agentHost.groupId)
-        previous = partial(self.agent_inputs, native.request, prior_result_first=True)
+        previous = partial(self.agent_inputs, native.request, prior_progress=True)
+        if not group and any(t.name == "report_progress" for t in native.request.tools or []):
+            system, _ = previous(group)
+            yield self.native_spec(native.request, system, native.agentHost)
+        previous = partial(previous, prior_result_first=True)
         if not group and any(t.name == "report_progress" for t in native.request.tools or []):
             system, _ = previous(group)
             if system != self.agent_inputs(native.request, group)[0]:

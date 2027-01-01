@@ -595,6 +595,52 @@ test("a greeting keeps the same private history policy as any other message", { 
   assert.deepEqual(JSON.parse(request.content).input_artifacts.map(({ id }) => id), [attachment.id]);
 });
 
+test("Chat answers a private question with Enter and retains instant replies on reload", { timeout: 60_000 }, async t => {
+  let step = 0;
+  const model = await startFakeModel(t, (body, res) => {
+    const id = "ledger-" + ++step;
+    const message = step === 1 ? tool(id, "report_progress", { kind: "result", summary: "Checked eight pages." })
+      : step === 2 ? tool(id, "ask_user", { question: "What should I name the report?" })
+      : { role: "assistant", content: "Finished the quarterly report." };
+    return modelReply(res, body, message, { id, model: "ledger" });
+  });
+  const { server, client } = await launchStack(t, {
+    tokens: { api: adminToken }, database: ":memory:", profile: "application", model: { name: "ledger", url: model.url },
+  });
+  const bot = await client.createBot("Ledger", "Check the ledger.", { enabledTools: ["ask_user"] });
+  await client.createConversation(bot.id);
+  const app = createChatApp({ baseUrl: server.address, credential: adminToken, accessKey });
+  t.after(() => app.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12_000);
+  await page.goto(await app.listen({ host: "127.0.0.1", port: 0 }));
+  await page.getByLabel("Access key").fill(accessKey);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  async function send(input) {
+    const field = page.locator("#message-text");
+    await field.fill(input);
+    const sent = page.waitForResponse(r => r.url().endsWith("/dispatch") && r.request().method() === "POST");
+    await field.press("Enter");
+    return (await sent).json();
+  }
+  const { runs: [run] } = await send("Check the ledger and prepare a report.");
+  await page.getByText("What should I name the report?", { exact: true }).first().waitFor();
+  const status = await send("Any updates?");
+  assert.match(status.reply.text, /waiting on your reply/);
+  const reply = page.locator("#chat-log").getByText(status.reply.text, { exact: true });
+  await reply.waitFor();
+  assert.equal((await send("Quarterly report")).runs[0].id, run.id);
+  const done = await client.waitForRun(run.id, undefined, AbortSignal.timeout(10_000));
+  assert.equal(done.state, "succeeded");
+  assert.equal(done.progressUpdates[0].text, "Checked eight pages.");
+  await page.reload();
+  await reply.waitFor();
+  await page.getByText("Finished the quarterly report.", { exact: true }).first().waitFor();
+});
+
 test("Chat separates steering and queued follow-ups in private and group conversations", { timeout: 38_000 }, async (t) => {
   let releaseProgress;
   const model = await fixtureModel(t, undefined, () => releaseProgress.promise);

@@ -63,6 +63,9 @@ test("long-horizon ST smoke exercises tau2 continuation, appworld steering, and 
       step++;
       const id = `appworld-${step}`;
       const serialized = JSON.stringify(body.messages);
+      if (!body.tools?.length) {
+        return modelReply(res, body, { role: "assistant", content: "Note saved. Confirm the todo next." }, { id, model: "lh-fixture" });
+      }
       const hasSteering = serialized.includes("billing-urgent");
       if (hasSteering) {
         if (!noteSaved) {
@@ -77,7 +80,7 @@ test("long-horizon ST smoke exercises tau2 continuation, appworld steering, and 
       }
       if (step === 1) return toolCallReply(res, body, id, "lh_inspect", { scope: "emails" });
       if (step === 2) return toolCallReply(res, body, id, "report_progress", { kind: "result", summary: "Checked vendor email for O-77 refund" });
-      return modelReply(res, body, { role: "assistant", content: "Inspected order O-77 email; ready to reconcile." }, { id, model: "lh-fixture" });
+      return toolCallReply(res, body, id, "lh_mutate", { action: "save_note", amount: 42.5, category: "general" });
     });
 
     const row = await runLongHorizonTask(t, {
@@ -197,7 +200,7 @@ test("long-horizon expanded catalog ST verifies new tau2 fault recovery, appworl
         }
         return modelReply(res, body, { role: "assistant", content: "Submitted EXP-204 under CC-ENG-42." }, { id, model: "lh-fixture" });
       }
-      if (step === 1) return toolCallReply(res, body, id, "report_progress", { kind: "milestone", summary: "Reconciled flight receipt with bank ledger" });
+      if (step === 1) return toolCallReply(res, body, id, "report_progress", { kind: "result", summary: "Reconciled flight receipt with bank ledger" });
       if (step === 2) return toolCallReply(res, body, id, "lh_mutate", { action: "save_note", target: "trip-EXP-204", amount: 612.4, category: "travel" });
       return modelReply(res, body, { role: "assistant", content: "Saved trip note for EXP-204." }, { id, model: "lh-fixture" });
     });
@@ -223,7 +226,7 @@ test("long-horizon expanded catalog ST verifies new tau2 fault recovery, appworl
       step++;
       const id = `release-${step}`;
       const serialized = JSON.stringify(body.messages);
-      if (serialized.includes("CHANGELOG.md")) {
+      if (step > 2 && serialized.includes("CHANGELOG.md")) {
         if (!checkedChangelog) {
           checkedChangelog = true;
           return toolCallReply(res, body, id, "lh_mutate", { action: "check_changelog", target: "CHANGELOG.md" });

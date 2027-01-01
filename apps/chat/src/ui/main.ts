@@ -1161,7 +1161,9 @@ function drawWorkspace(current: Thread) {
     const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : primary;
     if (primary.disabled || submitter.disabled || submitter.hidden) return;
     const steerIfActive = submitter.value === "steer";
-    void runComposerOperation(() => send(current, steerIfActive));
+    const answer = current.kind === "bot" && submitter === primary && steerIfActive ? composerQuestion(current) : undefined;
+    const queue = current.kind === "bot" && submitter !== primary && !steerIfActive;
+    void runComposerOperation(() => send(current, steerIfActive, queue ? null : answer?.id));
   };
   let snippetFrame: number | undefined;
   input.oninput = () => {
@@ -1618,6 +1620,13 @@ function composerStopTarget(current: Thread) {
   return targets.length === 1 ? targets[0] : undefined;
 }
 
+function composerQuestion(current: Thread) {
+  const pending = inbox.filter(item => current.runs.get(item.runId)?.state === "waiting_user");
+  const question = pending.length === 1 ? pending[0] : undefined;
+  return question?.kind === "clarification" && question.toolName === "ask_user"
+    && question.parameters.allowOther !== false ? question : undefined;
+}
+
 function updateSendButton(current: Thread) {
   if (thread !== current) return;
   const composer = $<HTMLFormElement>("#composer");
@@ -1654,7 +1663,8 @@ function updateSendButton(current: Thread) {
   const groupBlocked = plan && (plan.ids.length > 1 || (current.mentionsOnly && !plan.ids.length));
   const steerBaseHidden = !!groupBlocked || !active || hasHarnessTarget || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
-  const placeholder = steerBaseHidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
+  const answering = current.kind === "bot" && sendsImmediately() && !steerBaseHidden && composerQuestion(current);
+  const placeholder = answering ? "Answer the question or ask for progress" : steerBaseHidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
     : singleGroupSpeaker(current) ? "Enter to steer · @ another Bot to switch" : "Steer this task or send a follow-up";
   if (field.placeholder !== placeholder) field.placeholder = placeholder;
   const sendDisabled = !!plan?.blocked || field.disabled
@@ -1667,7 +1677,7 @@ function updateSendButton(current: Thread) {
 
   // Keep the keyboard default and the primary arrow aligned in private chats.
   const immediate = current.kind === "bot" && sendsImmediately() && !steerDisabled;
-  const action = immediate ? "Steer" : active ? "Send follow-up" : "Send";
+  const action = answering && immediate ? "Answer" : immediate ? "Steer" : active ? "Send follow-up" : "Send";
   const alternate = immediate ? "Queue" : "Steer";
   if (send.title !== action) send.title = action;
   if (label.textContent !== action) label.textContent = action;
@@ -1714,7 +1724,7 @@ function draftText(current: Thread) {
   return input;
 }
 
-async function send(current: Thread, steerIfActive: boolean) {
+async function send(current: Thread, steerIfActive: boolean, answerToActionId?: string | null) {
   const field = $<HTMLTextAreaElement>("#message-text");
   const input = field.value.trim();
   if ((!input && !current.references.size) || current !== thread) return;
@@ -1738,13 +1748,13 @@ async function send(current: Thread, steerIfActive: boolean) {
   const sentAudience = (mentions: string[], handoff: string, mode?: ReplyMode) => mode === draftMode && handoff === (handoffBotId ?? "")
     && mentions.length === selected.length && mentions.every((id, i) => selected[i] === id);
   const pending = await pendingDispatches.prepare([overview.user.id, draftId(current), input,
-    mentionedBotIds, handoffBotId, replyToMessageId, ...(replyMode ? [replyMode] : []), [...artifactIds].sort(), ...(steerIfActive ? ["steer"] : [])]);
+    mentionedBotIds, handoffBotId, replyToMessageId, ...(replyMode ? [replyMode] : []), [...artifactIds].sort(), ...(steerIfActive ? ["steer"] : []), ...(answerToActionId !== undefined ? [answerToActionId] : [])]);
   if (current !== thread) return;
   const { key } = pending;
   if (current.kind === "bot" && current.conversationId) {
     const path = `/api/conversations/${segment(current.conversationId)}`;
     if (has("message-quotes")) {
-      const { message, runs, steering, reply } = await api<MessageDispatch>(`${path}/dispatch`, { input, key, replyToMessageId, artifactIds, steerIfActive });
+      const { message, runs, steering, reply } = await api<MessageDispatch>(`${path}/dispatch`, { input, key, replyToMessageId, artifactIds, steerIfActive, answerToActionId });
       loadDispatch(current, message, runs, reply);
       if (steering) notice("Added to the current task.");
     } else {
@@ -2952,6 +2962,10 @@ function artifactsNeedCard(current: Thread, run: Run, files: readonly ArtifactRe
 
 function renderPrivateEntries(current: Thread): { key: string; html: string }[] {
   const replies = new Map([...current.messages.values()].filter(({ runId }) => runId).map((message) => [message.runId, message]));
+  const instant = new Map<string, Message | GroupMessage>();
+  for (const message of current.messages.values()) {
+    if (message.authorKind === "bot" && !message.runId && message.replyTo) instant.set(message.replyTo.messageId, message);
+  }
   const sources = new Set(current.source.values());
   const updates = new Map<string, (Message | GroupMessage)[]>();
   for (const message of current.messages.values()) {
@@ -2977,8 +2991,13 @@ function renderPrivateEntries(current: Thread): { key: string; html: string }[] 
         ${renderQuote(current, source?.replyTo)}
         <div class="message-text">${h(shownText(source, run.input))}</div>
         ${source?.artifacts?.map((file) => fileLink(file, has("run-input-artifacts"))).join("") ?? ""}${quoteAction(source, ownSource, copyAction(`input:${run.id}`, shownText(source, run.input)))}</div></div>`}
-      ${instructions.filter((update) => !isHidden(update)).map((update) => `<div class="line own"><div ${messageAnchor(update)}>
-        <div class="byline">Task instruction</div><div class="message-text">${h(shownText(update, update.text))}</div>${quoteAction(update, true, copyAction(`message:${update.id}`, shownText(update, update.text)))}</div></div>`).join("")}
+      ${instructions.filter(update => !isHidden(update)).map(update => {
+        const response = instant.get(update.id);
+        return `<div class="line own"><div ${messageAnchor(update)}>
+          ${response ? "" : '<div class="byline">Task update</div>'}<div class="message-text">${h(shownText(update, update.text))}</div>${quoteAction(update, true, copyAction(`message:${update.id}`, shownText(update, update.text)))}</div></div>
+          ${response && !isHidden(response) ? `<div class="line answer">${threadAvatar(current)}<div ${messageAnchor(response)}>
+            <div class="message-text">${h(shownText(response, response.text))}</div></div></div>` : ""}`;
+      }).join("")}
       <div class="line answer">${threadAvatar(current)}<div ${messageAnchor(reply)}>
         ${isHidden(reply) ? '<div class="message-text muted" data-deleted-reply>Message deleted</div>'
           : run.output ? `<div class="byline"><strong>${h(current.name)}</strong>

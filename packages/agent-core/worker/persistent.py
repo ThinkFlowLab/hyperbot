@@ -240,6 +240,10 @@ class TurnBudgetRail(DeepAgentRail):
         remaining = limit - iteration + 1
         if remaining > warn_at:
             return
+        # A normal text response ends the task. Only Agent Core's forced,
+        # tool-free finalization call sets finalizedAtLimit and starts a new round.
+        if self.can_continue:
+            return
         seen = {
             m.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA)
             for m in ctx.inputs.messages
@@ -250,10 +254,6 @@ class TurnBudgetRail(DeepAgentRail):
                 return
             source = TURN_BUDGET_FINAL_SOURCE
             notice = (
-                f"Hyperbot turn budget: this is the last iteration of this round ({limit}). "
-                "Do not call any more tools in this round. Briefly summarize verified progress and what remains "
-                "so the next automatic continuation round can resume cleanly."
-                if self.can_continue else
                 f"Hyperbot turn budget: this is your FINAL iteration before the limit ({limit}). "
                 "Do not call any more tools. Synthesize and output your complete final answer now "
                 "from the evidence already collected. If any part of the task remains unfinished, "
@@ -968,7 +968,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     RESUME_WINDOW: confirmation is not None,
                     HOST_HISTORY: (request, spec, query, grant, confirmation is not None),
                     EVIDENCE_FINALIZATION: finalization_state,
-                    TURN_BUDGET: (request.continuationRemainingRounds or 0) > 0},
+                    TURN_BUDGET: request.nativeFinalization == "final_answer" and (request.continuationRemainingRounds or 0) > 0},
         )
         room_key = f"pa:{request.bot.id}:{execution.session_id}:hyperbot_room"
         if confirmation is None:

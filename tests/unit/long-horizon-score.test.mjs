@@ -68,6 +68,12 @@ test("scorer enforces zero duplicate writes, recovery, and progress quality", ()
   assert.equal(appworldPass.passed, true);
   assert.equal(appworldPass.recoveredFromFault, true);
 
+  const valid = { reservation: { rebookedTo: "FL-810", status: "rebooked" }, vouchers: { "V-402": 75 } };
+  for (const trace of [{ finalState: valid }, { finalState: { ...valid, writes: tau2.expectedWrites }, error: "failed" }]) {
+    assert.equal(scoreTaskRun(tau2, trace).passed, false);
+    assert.equal(scoreTaskRun(tau2, trace).firstPass, false);
+  }
+
   const terminalOff = scoreTaskRun(terminal, {
     arm: "continuation-off", finalState: terminal.initialState, continuationRounds: 0, modelCalls: 2, totalTokens: 400, progressUpdates: [],
   });

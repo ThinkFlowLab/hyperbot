@@ -53,7 +53,7 @@ test("evaluateProgressUpdate coalesces rapid milestones and preserves critical n
   );
 
   // Rapid non-critical milestones coalesce/replace instead of silently dropping
-  const coalesced = evaluateProgressUpdate(stored, { kind: "decision", text: "Switched strategy", atMs: t0 + 5_000 }, "running");
+  const coalesced = evaluateProgressUpdate(stored, { kind: "decision", text: "Switched strategy", atMs: t0 + 5_000 }, "running", { minIntervalMs: 15_000 });
   assert.equal(coalesced.accept, true);
   assert.equal(coalesced.replaceSequence, 1);
 
@@ -66,9 +66,15 @@ test("evaluateProgressUpdate coalesces rapid milestones and preserves critical n
   assert.equal(planChange.accept, true);
   assert.equal(planChange.replaceSequence, undefined);
 
-  // Non-critical update at cap is rejected, while critical notices evict an older entry instead of dropping
+  // Distinct findings survive even when reported close together. Only
+  // explicit throttling replaces a finding in place.
+  assert.equal(evaluateProgressUpdate(stored, { kind: "result", text: "Next", atMs: t0 + 1 }, "running").replaceSequence, undefined);
+  assert.equal(evaluateProgressUpdate(stored, { kind: "result", text: "Next", atMs: t0 + 1 }, "running", { maxUpdates: 1 }).evictSequence, 1);
+  const heartbeat = { kind: "checkin", text: "Still working", atMs: t0 + 90_000 };
+  assert.equal(evaluateProgressUpdate(stored, heartbeat, "running", { maxUpdates: 1 }).evictSequence, 1);
+  const protectedEntry = [{ ...stored[0], kind: "blocker" }];
   assert.deepEqual(
-    evaluateProgressUpdate(stored, { kind: "result", text: "Another milestone", atMs: t0 + 60_000 }, "running", { maxUpdates: 1 }),
+    evaluateProgressUpdate(protectedEntry, { kind: "result", text: "Another milestone", atMs: t0 + 60_000 }, "running", { maxUpdates: 1 }),
     { accept: false, reason: "cap_reached" },
   );
   const withCheckin = [
@@ -110,7 +116,12 @@ test("isCheckinDue and localized formatCheckinText cover English and Chinese fri
   assert.match(bashCheckin, /Still working on this \(running a command\), will share once ready\./);
   assert.doesNotMatch(bashCheckin, /local_bash|elapsed/i);
   const zhCheckin = formatCheckinText({ elapsedMs: 300_000, state: "running", activeTool: "local_bash", userPrompt: "请排查服务日志", lastMilestone: "已收集 3 份日志" });
-  assert.match(zhCheckin, /还在处理中，正在运行命令，完成后马上发你。已完成：已收集 3 份日志/);
+  assert.match(zhCheckin, /还在处理中，正在运行命令，完成后马上发你。最近进展：已收集 3 份日志/);
+  const quiet = { state: "running", startedAtMs: t0, lastVisibleUpdateAtMs: null, existingCount: 0 };
+  assert.equal(isCheckinDue({ ...quiet, nowMs: t0 + 89_999 }), false);
+  assert.equal(isCheckinDue({ ...quiet, nowMs: t0 + 90_000 }), true);
+  assert.doesNotMatch(formatCheckinText({ elapsedMs: 90_000, state: "running", userPrompt: "分析",
+    lastMilestone: "准备重新核对", activeTool: "unfamiliar_api" }), /已完成|unfamiliar/);
   assert.doesNotMatch(zhCheckin, /长程|续跑|第.*轮|分钟/);
 
 });

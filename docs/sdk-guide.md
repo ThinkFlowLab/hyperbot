@@ -156,7 +156,7 @@ Check the returned run state before treating a withdrawal as successful. Keep ob
 
 Generate an idempotency key once per user action and persist it before submitting. If the response is lost, retry the same operation with the same payload and key. Generate a fresh key for a new message.
 
-Chat uses **Send follow-up** or Enter to queue a separate turn for the same Bot. Use `postMessage` with `steerIfActive: false` for that behavior. **Remove from queue** calls `cancelRun(run.id, run.attempt, { onlyIfQueued: true })`. **Edit queued message** withdraws it and restores the draft for resubmission. Cancelled runs remain in history.
+In a private chat, Enter normally steers active work. When one open-ended question is pending, Chat sends its `answerToActionId` with the answer so the same task resumes. Use **Queue** for a separate turn. The SDK equivalent is `postMessage(chat.id, { input, steerIfActive: false, answerToActionId: null }, key)`. **Remove from queue** calls `cancelRun(run.id, run.attempt, { onlyIfQueued: true })`. **Edit queued message** withdraws it and restores the draft for resubmission. Cancelled runs remain in history.
 
 For **Steer**, pass `steerIfActive: true` on a text message. The service checks the active conversation, eligibility, grants, quotes and attachments. A returned steering receipt belongs to the original run. When steering interrupts a model request, keep observing that run. Clear the previous preview on a `run.output_changed` event with a null delta and render the revised reply as it arrives. If the response contains new runs, track those IDs instead. A `pending` receipt records submission; query `runSteering(run.id)` to check subsequent receipt by the Worker.
 

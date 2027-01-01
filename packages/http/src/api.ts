@@ -470,14 +470,9 @@ export function createApi(options: Options) {
     const key = request.headers["idempotency-key"];
     const steerIfActive = value(request.body, "steerIfActive");
     if (steerIfActive !== undefined && typeof steerIfActive !== "boolean") return issue(reply, 400, "invalid_request");
-    if (!steerIfActive && input && requestKey(key) && !quote && files.length === 0 && (canonical ||
-      ["artifactIds", "mentionedBotIds", "handoffBotId"].every(name => value(request.body, name) === undefined))) {
-      const answered = store.answerChatQuestion?.(conversation.botId, conversation.id, input, key, principal);
-      if (answered) {
-        if (answered.created) queue.wake();
-        return reply.code(answered.created ? (canonical ? 201 : 202) : 200)
-          .send(canonical ? { message: answered.message, runs: [answered.run] } : answered.run);
-      }
+    const answerId = canonical ? value(request.body, "answerToActionId") : undefined;
+    if (answerId !== undefined && answerId !== null && (!isConversationResourceId(answerId) || quote || files.length)) {
+      return issue(reply, 400, "invalid_action_response");
     }
     if (canonical && steerIfActive && input && requestKey(key) && !quote && files.length === 0) {
       const intent = classifyActiveFollowUp(input);
@@ -490,6 +485,16 @@ export function createApi(options: Options) {
         }
       }
     }
+    if (answerId !== null && (!steerIfActive || answerId) && input && requestKey(key) && !quote && files.length === 0 && (canonical ||
+      ["artifactIds", "mentionedBotIds", "handoffBotId"].every(name => value(request.body, name) === undefined))) {
+      const answered = store.answerChatQuestion?.(conversation.botId, conversation.id, input, key, principal, answerId);
+      if (answered) {
+        if (answered.created) queue.wake();
+        return reply.code(answered.created ? (canonical ? 201 : 202) : 200)
+          .send(canonical ? { message: answered.message, runs: [answered.run] } : answered.run);
+      }
+    }
+    if (answerId) return issue(reply, 409, "action_unavailable");
     if (canonical && steerIfActive && canSteerConversation && input && requestKey(key) && !quote && files.length === 0) {
       const steered = steerMessage(store, canSteerConversation, request, reply, conversation.id, key, input);
       if (steered) return steered;
