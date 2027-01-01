@@ -27,7 +27,7 @@ export function deepSeekSearchPlugin(options: { apiKey: () => string | undefined
           });
           if (!response.ok || !response.body) {
             await response.body?.cancel();
-            return { status: "unavailable", sources: [] };
+            return { status: "unavailable", httpStatus: response.status, sources: [] };
           }
           const chunks = [];
           let bytes = 0;

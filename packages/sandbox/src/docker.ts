@@ -168,7 +168,9 @@ export async function dockerPythonRunner({ cli = "docker", image = defaultSandbo
           `--memory-swap=${memory}`, "--cpus=1", development ? "--pids-limit=64" : "--pids-limit=24", "--cap-drop=ALL",
           "--security-opt=no-new-privileges", "--user=10001:10001", "--workdir=/work",
           "--entrypoint=python3", imageId, ...(keep ? ["-I", "-c", "import time; time.sleep(3600)"] : args),
-        ], { timeout: image === defaultSandboxImage ? 20_000 : 8000, maxBuffer: 2048, signal }).catch(error => {
+        // Cold VFS checkouts can spend over 20s copying the developer image.
+        // Keep the outer tool deadline and caller cancellation authoritative.
+        ], { timeout: development ? 60_000 : image === defaultSandboxImage ? 20_000 : 8000, maxBuffer: 2048, signal }).catch(error => {
           throw commandFailure("create", started, error);
         });
         signal.throwIfAborted();

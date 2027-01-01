@@ -5,6 +5,27 @@ import { createTrackTasks } from "../support/long-horizon/tracks.mjs";
 import { aggregateBenchmarkReport } from "../support/long-horizon/score.mjs";
 import { runLongHorizonTask } from "../support/long-horizon/harness.mjs";
 
+import { adapter, progressTiming } from "../support/official/adapter.mjs";
+import { runHookServices } from "../../packages/core/dist/index.js";
+
+test("official simulator excludes unrelated execution tools while retaining progress", () => {
+  const bridge = adapter("http://127.0.0.1", "test").plugins.find(p => p.id === "official-bridge");
+  let policy;
+  bridge.activate({ contribute(service, value) { if (service === runHookServices.policies) policy = value; } });
+  const denied = ["local_bash", "export_local_file", "sandbox_bash", "sandbox_python", "create_bot"];
+  assert.deepEqual(policy({}, ["benchmark_action", "read_tool_result", "report_progress", ...denied]).deniedTools, denied);
+});
+
+test("progress timing counts observed substantive updates and includes silent tails", () => {
+  const timing = progressTiming(1000);
+  const row = (t, kind = "result") => ({ sequence: 1, kind, at: new Date(t).toISOString() });
+  timing.observe([row(800), row(1500, "checkin")]);
+  assert.deepEqual(timing.finish(8000), { progress: false, updates: 0, longestSilenceMs: 7000 });
+  timing.observe([row(2000), row(2000)]);
+  timing.observe([row(4000), row(12000), row(5500, "checkin")]);
+  assert.deepEqual(timing.finish(8000), { progress: true, updates: 2, firstProgressMs: 1000, longestSilenceMs: 4000 });
+});
+
 function toolCallReply(res, body, id, name, args) {
   return modelReply(res, body, {
     role: "assistant",

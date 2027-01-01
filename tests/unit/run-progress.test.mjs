@@ -121,6 +121,13 @@ test("isCheckinDue and localized formatCheckinText cover English and Chinese fri
   const quiet = { state: "running", startedAtMs: t0, lastVisibleUpdateAtMs: null, existingCount: 0 };
   assert.equal(isCheckinDue({ ...quiet, nowMs: t0 + 89_999 }), false);
   assert.equal(isCheckinDue({ ...quiet, nowMs: t0 + 90_000 }), true);
+  for (const userPrompt of ["只输出结果", "No updates"]) {
+    assert.equal(isCheckinDue({ ...quiet, userPrompt, nowMs: t0 + 90_000 }), false);
+  }
+  const ongoing = { elapsedMs: 90_000, state: "running", returnedSteps: 4 };
+  assert.match(formatCheckinText(ongoing), /4 steps have returned results/);
+  assert.match(formatCheckinText({ ...ongoing, userPrompt: "分析" }), /已收到 4 个步骤/);
+  assert.doesNotMatch(formatCheckinText({ ...ongoing, lastMilestone: "Verified" }), /4 steps/);
   assert.doesNotMatch(formatCheckinText({ elapsedMs: 90_000, state: "running", userPrompt: "分析",
     lastMilestone: "准备重新核对", activeTool: "unfamiliar_api" }), /已完成|unfamiliar/);
   assert.doesNotMatch(zhCheckin, /长程|续跑|第.*轮|分钟/);
@@ -177,6 +184,11 @@ test("an early check-in counts only distinct successful reads when no milestone 
   const first = reads.slice(0, 3);
   const check = (calls, prompt = "核对账单", policy) => firstReadCheckin(calls, 1, prompt, policy);
   assert.equal(check(first), undefined);
+  const actions = reads.slice(0, 4).map(call => ({ ...call, read: false }));
+  assert.match(check(actions), /正在核对/);
+  assert.equal(check(actions, "No updates"), undefined);
+  assert.equal(check([...actions.slice(0, 3), actions[0]]), undefined);
+  assert.equal(check([...actions.slice(0, 3), { ...actions[3], ok: false }]), undefined);
   for (const last of [first[0], { ...reads[3], ok: false }, { ...reads[3], read: false },
       { ...reads[3], name: "report_progress" }]) {
     assert.equal(check([...first, last]), undefined);

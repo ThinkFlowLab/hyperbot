@@ -1,7 +1,7 @@
 import { pluginService } from "@hyperbot/runtime";
 
 export interface WebSearchSource { title: string; url: string; snippet: string; date: string }
-export interface WebSearchReply { status: "ok" | "unavailable" | "missing_credentials"; sources: WebSearchSource[] }
+export interface WebSearchReply { status: "ok" | "unavailable" | "missing_credentials"; httpStatus?: number; sources: WebSearchSource[] }
 
 export interface WebSearchProvider {
   readonly id: string;

@@ -213,7 +213,12 @@ PYTHONPATH=/work python tests/runtests.py --parallel 1 -v 1 ${suite}`;
     };
     tasks.push(task("swe-bench", key, turn("Fix this Django issue. Inspect the attached repository source ZIP in the sandbox. "
       + "Deliver fix.patch via the text file tool, a git unified diff against django/*.py source files with a/ and b/ prefixes. "
-      + "Preserve tests. Include context and no fences.\n" + prompt, "fix.patch", text, check, [upload("django.zip", source)])));
+      + "Use sandbox_bash with workspace=task throughout. On the first call set artifact_ids to the attached "
+      + "ZIP ID in an array and workspace_zip=1 for a clean Git checkout. Batch related searches and source excerpts. "
+      + "Aim to localize in three calls. Edit, verify and run git diff --check HEAD. Preserve tests. "
+      + "Use intermediate_filename=fix.patch and git diff HEAD -- django/ > \"$HB_OUTPUT_DIR/fix.patch\". "
+      + "Submit the resulting source_artifact_id via save_text_artifact with format text and name fix.patch. "
+      + "Omit text. Leave two iterations for approval and confirmation.\n" + prompt, "fix.patch", text, check, [upload("django.zip", source)])));
   }
   return tasks;
 }

@@ -1,4 +1,5 @@
 import type { RunProgressKind, ToolDefinition } from "@hyperbot/contracts";
+import { runProgressBinding } from "@hyperbot/core";
 import type { BoundTool, ScopedToolProvider, ToolContext, ToolResult, ToolScope } from "@hyperbot/core";
 import type { RuntimeStore } from "@hyperbot/persistence";
 
@@ -21,7 +22,7 @@ const definition: ToolDefinition = {
   },
 };
 
-const boundTool: BoundTool = { definition, binding: "hyperbot:run-progress:v1" };
+const boundTool: BoundTool = { definition, binding: runProgressBinding };
 
 export class RunProgressTools implements ScopedToolProvider {
   constructor(private readonly store: RuntimeStore) {}

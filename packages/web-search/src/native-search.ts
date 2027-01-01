@@ -16,7 +16,14 @@ export function dshDeepSeekSearchPlugin({ apiKey, baseURL }: { apiKey: () => str
         id: "dsh-deepseek", available: () => provider.available(),
         async search(query, maxResults, signal) {
           if (!provider.available()) return { status: "missing_credentials", sources: [] };
-          const result = await provider.search({ query, maxResults }, signal);
+          const result = await provider.search({ query, maxResults }, signal).catch((error: unknown) => {
+            signal.throwIfAborted();
+            // DSH appends arbitrary provider diagnostics. Retain only its HTTP prefix.
+            const status = error instanceof Error && /^DeepSeek API error \(HTTP ([45]\d{2})\)/u.exec(error.message);
+            if (!status) throw error;
+            return { httpStatus: Number(status[1]) };
+          });
+          if ("httpStatus" in result) return { status: "unavailable", httpStatus: result.httpStatus, sources: [] };
           return { status: "ok", sources: result.sources.map(source => ({
             url: source.url, title: source.title || source.url, snippet: source.snippet ?? "", date: source.publishedAt ?? "",
           })) };

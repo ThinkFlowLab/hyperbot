@@ -683,3 +683,13 @@ provider input for the inline role, task fields and solo path with
 `node --test tests/st/automatic-routing.test.mjs`. Dispatch DeepSeek API
 acceptance with `team_checks` to verify real child runs. A corrected second
 call counts as a failed first pass, even when it selects the right session.
+
+## Verify page extraction independently of search
+
+The first four local AssistantBench cases produced 17 sourced searches and no
+successful page reads. A follow-up on the next four still had three cases
+with no usable page despite successful searches. The Worker needs its own
+egress path. Run `node tests/support/search-preflight.mjs` with authorized
+configuration and check the per-case page counts. The [offline preflight
+tests](../../tests/st/web-search.test.mjs) run with
+`node --test --test-name-pattern=preflight tests/st/web-search.test.mjs`.

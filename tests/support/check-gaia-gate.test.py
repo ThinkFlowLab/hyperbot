@@ -32,6 +32,20 @@ class GaiaComparisonTest(unittest.TestCase):
         return dict(attempt=1, total=165, finished=165, with_model_calls=165, states={"succeeded": 165},
                     browser_verified=165, correct=score, infrastructure={"tasks": 0}, efficiency=cost), provenance
 
+    def test_search_outage_prevents_benchmark_comparisons(self):
+        before = self.pair()
+        after = self.pair()
+        after[0]["search_diagnostics"] = {"unavailable_web_searches": 10, "distinct_web_searches": 0}
+        with self.assertRaisesRegex(ValueError, "web search"):
+            compare(before, after)
+        after[0]["search_diagnostics"]["distinct_web_searches"] = 10
+        compare(before, after)
+        after[0]["web_read_outcomes"] = {"fetch_webpage": {"unavailable": 18}}
+        with self.assertRaisesRegex(ValueError, "page retrieval"):
+            compare(before, after)
+        after[0]["web_read_outcomes"]["fetch_webpage"]["ok"] = 1
+        compare(before, after)
+
     def test_sample_cannot_replace_the_weekly_baseline(self):
         from unittest.mock import patch
         check = runpy.run_path(str(Path(__file__).with_name("check-gaia-gate.py")))["check"]

@@ -103,6 +103,10 @@ file, use the normal artifact and approval flow.
 
 With the default Docker image, set `workspace_zip` to the 1-based position
 of an archive in `artifact_ids`. For example, pass `1` for the first input.
+For a new task workspace with exactly one authorized attachment ending in
+`.zip`, `workspace_zip=1` can select that file when `artifact_ids` is omitted.
+An explicit empty list, a fresh workspace or multiple attachments require
+an explicit selection to open an archive.
 The sandbox expands that ZIP into a private directory and records a local
 Git commit before running the script there. The archive's directory
 structure is preserved. These commands can share one call.

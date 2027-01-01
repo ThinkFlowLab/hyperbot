@@ -931,13 +931,14 @@ test("task Bash rechecks authorization on each call and never accepts a caller's
 
 test("the built-in Bash profile resumes omitted inputs only after authorizing them again", async t => {
   let allowed = true, attempt = 1;
+  const uploads = [{ id: input, name: "items.zip", size: csv.length }];
   const calls = [];
   const host = await activatePlugins([{
     ...storage,
     activate(host) {
       host.provide(persistenceServices.store, {
         getRun: () => ({ attempt }), canExecute: () => true,
-        authorizedInputArtifacts: () => allowed ? [{ id: input, name: "items.zip", size: csv.length }] : [],
+        authorizedInputArtifacts: () => allowed ? uploads : [],
         tools: { artifacts: () => [], readContent: () => csv },
       });
       host.provide(persistenceServices.artifacts, {});
@@ -983,6 +984,22 @@ test("the built-in Bash profile resumes omitted inputs only after authorizing th
   allowed = true;
   assert.match((await run({ code: "bad path" })).next, /No inputs were staged/);
   assert.match((await run({ code: "bad path", artifact_ids: [input] })).next, /numbered filenames/);
+  const open = (fields = {}) => run({ workspace_zip: 1, ...fields });
+  assert.equal((await open()).status, "completed");
+  assert.deepEqual(calls.at(-1).taskWorkspace.artifactIds, [input]);
+  assert.equal(calls.at(-1).workspaceZip, 1);
+  const before = calls.length;
+  assert.equal((await open({ artifact_ids: [] })).status, "invalid_workspace");
+  assert.equal((await open({ workspace: "fresh" })).status, "invalid_workspace");
+  assert.equal((await open({ workspace_zip: 2 })).status, "invalid_workspace");
+  uploads[0].name = "notes.txt";
+  assert.equal((await open()).status, "invalid_workspace");
+  uploads[0].name = "items.zip";
+  uploads.push({ ...uploads[0], id: "second" });
+  assert.equal((await open()).status, "invalid_workspace");
+  allowed = false;
+  assert.equal((await open()).status, "invalid_workspace");
+  assert.equal(calls.length, before);
 });
 
 test("Python workspace selection checks current authorization independently of Bash", async t => {

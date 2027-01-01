@@ -254,6 +254,7 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
       async search(query, limit, signal) {
         signal.throwIfAborted();
         if (query === "offline") return { status: "unavailable", sources: [] };
+        if (query === "access") return { status: "unavailable", httpStatus: 402, sources: [] };
         if (query !== "TaskGroup" || limit !== 5) throw new Error("Unexpected search request");
         const source = { title: "Task groups", url: "https://example.org/task-groups", snippet: "Search result excerpt", date: "" };
         return { status: "ok", sources: [source, { ...source, url: source.url + "#examples" },
@@ -278,7 +279,8 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
       toolReplies.push(parsed);
       message.content = parsed.untrustedSources[0]?.url ?? "No sources.";
     } else if (offered) {
-      const queries = toolReplies.length ? ["TaskGroup", "TaskGroup", "offline"] : ["TaskGroup", "TaskGroup"];
+      const queries = toolReplies.length >= 2 ? ["access"]
+        : toolReplies.length ? ["TaskGroup", "TaskGroup", "offline"] : ["TaskGroup", "TaskGroup"];
       message = { role: "assistant", content: null, tool_calls: [{
         id: "search-task-groups", type: "function", function: { name: "web_search", arguments: JSON.stringify({ queries }) },
       }] };
@@ -310,6 +312,13 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
     { title: "Task groups", url: "https://example.org/task-groups", snippet: "Search result excerpt", date: "" },
   ] };
   assert.deepEqual(toolReplies, [expected, { ...expected, unavailableQueries: [3] }]);
+  const chat = await client.createConversation(bot.id);
+  const job = await client.sendMessage(chat.id, "Find the reference online", randomUUID());
+  const completed = await client.waitForRun(job.id, undefined, AbortSignal.timeout(9_000));
+  assert.equal(completed.state, "succeeded");
+  assert.equal(completed.progressUpdates?.length, 1);
+  assert.equal(completed.progressUpdates[0].kind, "blocker");
+  assert.match(completed.progressUpdates[0].text, /HTTP 402/);
 });
 
 test("the published DSH tool merges native DeepSeek searches and renders results for the Bot", async t => {
@@ -885,4 +894,96 @@ test("long research pages large extracts without losing searchable text or cross
     cursor = next.next_offset;
   }
   assert.equal(text, call.content);
+});
+
+test("web benchmark preflight requires actual sources and redacts diagnostics", async () => {
+  const { requireSearch } = await import("../support/search-preflight.mjs");
+  const pass = async reply => requireSearch({ async search() { return reply; } });
+  await pass({ status: "ok", sources: [{ title: "Docs", url: "https://docs.python.org/" }] });
+  await assert.rejects(pass({ status: "ok", sources: [] }), /no verified source/);
+  await assert.rejects(pass({ status: "unavailable", httpStatus: 402, sources: [] }), /HTTP 402/);
+  await assert.rejects(requireSearch({ async search() { throw Error("private diagnostic"); } }),
+    error => error.message.includes("withheld") && !error.message.includes("private"));
+});
+
+test("web preflight checks extracted text, falls back once and withholds network diagnostics", async () => {
+  const { requirePageRead } = await import("../support/search-preflight.mjs");
+  const urls = [];
+  await requirePageRead({ async readWebpage(url, signal) {
+    assert.ok(signal instanceof AbortSignal);
+    urls.push(url);
+    if (urls.length === 1) return { status: "ok", text: "Proxy login required" };
+    return { status: "ok", text: "Python is a programming language" };
+  } });
+  assert.deepEqual(urls.map(url => new URL(url).hostname), ["docs.python.org", "en.wikipedia.org"]);
+  let calls = 0;
+  await requirePageRead({ async readWebpage() { calls++; return { status: "ok", text: "Python 3 documentation" }; } });
+  assert.equal(calls, 1);
+  await assert.rejects(requirePageRead({ async readWebpage() {
+    if (++calls === 2) throw Error("private diagnostic");
+    return { status: "unavailable", text: "Python programming language" };
+  } }), error => /withheld/.test(error.message) && !error.message.includes("private"));
+  assert.equal(calls, 3);
+});
+
+test("DSH search isolates access failures per run without exposing upstream diagnostics", async t => {
+  const { dshDeepSeekSearchPlugin } = await import("../../packages/web-search/dist/index.js");
+  let calls = 0;
+  const server = await startFakeModel(t, (body, res) => {
+    calls++;
+    const code = Number(body.messages[0].content[0].text.split(" ").at(-1));
+    res.writeHead(code);
+    res.end(JSON.stringify({ error: { message: "private diagnostic" } }));
+  });
+  const host = await activatePlugins([
+    dshDeepSeekSearchPlugin({ apiKey: () => "fixture", baseURL: server.origin }),
+    webSearchToolPlugin({ dshOutput: true }),
+  ]);
+  t.after(() => host.close());
+  const [{ value: tool }] = host.collect(toolServices.registered);
+  const search = async (runId, code) => {
+    const { content } = await tool.execute("web_search", { queries: [String(code)] }, { runId, signal: t.signal });
+    assert.doesNotMatch(content, /private diagnostic/);
+    return JSON.parse(content);
+  };
+  for (const status of [401, 402, 403]) {
+    const run = randomUUID();
+    assert.equal((await search(run, status)).httpStatus, status);
+    for (let i = 0; i < 12; i++) {
+      const reply = await search(run, 422);
+      assert.equal(reply.httpStatus, status);
+      assert.match(reply.next, /blocker/);
+    }
+  }
+  assert.equal(calls, 3);
+  const run = randomUUID();
+  for (let i = 0; i < 5; i++) assert.equal((await search(run, 422)).httpStatus, 422);
+  assert.equal(calls, 6);
+});
+
+test("search shares a transient retry, cools down on repeated failures and respects cancellation", async t => {
+  const { searchTool } = await import("../../packages/web-search/dist/search-tool.js");
+  const { ResearchSessions } = await import("../../packages/web-search/dist/research-progress.js");
+  const sessions = new ResearchSessions();
+  t.after(() => sessions.close());
+  const progress = sessions.forRun("run");
+  let calls = 0;
+  const tool = searchTool({ async search(query) {
+    calls++;
+    if (calls === 2) return { status: "ok", sources: [{ url: "https://example.org", title: "ok" }] };
+    return { status: "unavailable", httpStatus: Number(query), sources: [] };
+  } }, 12, false);
+  const run = async (query, signal = t.signal) => JSON.parse((await tool.execute([query], signal, progress)).content);
+  const replies = await Promise.all([run("503"), run("503")]);
+  assert(replies.every(r => r.status === "ok"));
+  assert.equal(calls, 2);
+  assert.equal((await run("429")).httpStatus, 429);
+  assert.equal(calls, 4);
+  assert.equal((await run("500")).httpStatus, 429);
+  assert.equal((await run("503")).status, "ok");
+  assert.equal(calls, 4);
+  progress.health.retryAfter = 0.1;
+  await assert.rejects(run("500", AbortSignal.timeout(100)), { name: "TimeoutError" });
+  assert.equal(calls, 5);
+  assert(!progress.searches.has("500"));
 });

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import runpy
 
 
 def test_counts(path):
@@ -12,6 +13,8 @@ def test_counts(path):
     try:
         summary = json.loads(path.read_text())
         if not isinstance(summary, dict) or summary.get("attempt", 1) != 1:
+            return None
+        if runpy.run_path(str(Path(__file__).with_name("check-gaia-gate.py")))["search_outage"](summary):
             return None
         total, finished, correct = (summary[key] for key in ("total", "finished", "correct"))
     except (ValueError, KeyError, TypeError):
@@ -34,6 +37,8 @@ def publish(summary, output, env):
     counts = test_counts(summary)
     if env.get("CREDENTIALS_OUTCOME") == "failure":
         status, reason = "error", "Missing authorized GAIA evaluation credentials"
+    elif env.get("SEARCH_OUTCOME") == "failure":
+        status, reason = "error", "Web search or page extraction preflight failed"
     elif env.get("PREPARE_OUTCOME") == "failure":
         status, reason = "error", "The pinned GAIA dataset or scorer could not be prepared"
     elif env.get("BROWSER_OUTCOME") == "failure":

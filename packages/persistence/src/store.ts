@@ -47,7 +47,7 @@ import { defaultBotInstructions, isTerminal, type ActionInboxEvent, type ActionR
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
   type ModelCallPurpose, type RunFailureStage, type RunOutputChange, type RunProgressKind, type RunProgressUpdate, type UsageDimension, type RunState, type RunSummary,
   type Schedule, type ScheduleOccurrence, type ToolDefinition, type Turn, type WebhookReceipt, type WorkerToolCall } from "@hyperbot/contracts";
-import { conversationScheduleTool, evaluateProgressUpdate, formatCancelConfirmation, formatInstantStatusReply, materializeContext, redactProgressText, type ActiveFollowUpIntent, type ProgressPolicy, type ToolCallFingerprint, type ApplicationSubject, type MemoryStore, type ResultPublisher,
+import { runProgressBinding, conversationScheduleTool, evaluateProgressUpdate, formatCancelConfirmation, formatInstantStatusReply, materializeContext, redactProgressText, type ActiveFollowUpIntent, type ProgressPolicy, type ToolCallFingerprint, type ApplicationSubject, type MemoryStore, type ResultPublisher,
   type ToolContext, type ToolScope } from "@hyperbot/core";
 import { failureStage, prefixInvalidations, runTrace, type DiagnosticActivity, type DiagnosticObserver } from "./run-diagnostics.js";
 
@@ -5036,12 +5036,13 @@ export class Store implements MemoryStore {
     );
   }
 
-  recentToolFingerprints(runId: string, attempt: number, limit = 16): ToolCallFingerprint[] {
+  recentToolFingerprints(runId: string, attempt: number, limit = 16, scope: "all" | "work" = "all"): ToolCallFingerprint[] {
     const rows = this.db.all<{ name: string; effect: string | null; parameters: string; status: string; content: string | null }>(`
       SELECT name, effect, parameters, status, content FROM tool_calls
       WHERE run_id = ? AND attempt = ? AND status IN ('complete', 'failed')
+        AND (? OR binding IS NOT ?)
       ORDER BY rowid DESC LIMIT ?
-    `, runId, attempt, limit).reverse();
+    `, runId, attempt, Number(scope === "all"), runProgressBinding, limit).reverse();
     return rows.map((row) => ({
       name: row.name,
       read: row.effect === "read",
@@ -5053,16 +5054,17 @@ export class Store implements MemoryStore {
 
   buildContinuationCheckpoint(run: ClaimedRun, nextRound: number, maxRounds: number, previousSummary: string): ContinuationCheckpoint {
     const attempt = run.attempt ?? 0;
-    const progressUpdates = this.progressUpdatesFor(run.id).slice(-8).map((u) => u.text);
+    const progressUpdates = this.progressUpdatesFor(run.id).filter(u => u.kind !== "checkin").slice(-8).map((u) => u.text);
     const toolRows = this.db.all<{ name: string; effect: string | null; status: string; content: string | null }>(`
       SELECT name, effect, status, content FROM tool_calls WHERE rowid IN (
         SELECT position FROM (
           SELECT rowid AS position, effect, status,
             row_number() OVER (ORDER BY rowid DESC) AS recency
           FROM tool_calls WHERE run_id = ? AND attempt = ? AND status IN ('complete', 'failed')
+            AND binding IS NOT ?
         ) ORDER BY (recency <= 8) DESC, (effect = 'write' AND status = 'complete') DESC, position DESC LIMIT 24
       ) ORDER BY rowid
-    `, run.id, attempt);
+    `, run.id, attempt, runProgressBinding);
     const completedTools: ContinuationToolReceipt[] = toolRows.map((row) => ({
       name: row.name,
       ...(row.effect ? { effect: row.effect as ContinuationToolReceipt["effect"] } : {}),
@@ -5155,6 +5157,7 @@ export class Store implements MemoryStore {
     lastVisibleAt: string | null;
     activeTool: string | null;
     activeChildren: number;
+    returnedSteps: number;
     existingCount: number;
     lastMilestone: string | null;
   }[] {
@@ -5166,6 +5169,7 @@ export class Store implements MemoryStore {
       lastVisibleAt: string | null;
       activeTool: string | null;
       activeChildren: number;
+      returnedSteps: number;
     }>(`
       SELECT
         runs.id AS id,
@@ -5174,6 +5178,8 @@ export class Store implements MemoryStore {
         (SELECT MIN(e.at) FROM events e WHERE e.run_id = runs.id AND e.kind = 'run.state_changed' AND e.state = 'running') AS startedAt,
         (SELECT MAX(e.at) FROM events e WHERE e.run_id = runs.id AND (e.kind = 'run.progress_updated' OR (e.kind = 'run.output_changed' AND json_extract(e.payload, '$.delta') IS NOT NULL))) AS lastVisibleAt,
         (SELECT tc.name FROM tool_calls tc WHERE tc.run_id = runs.id AND tc.status IN ('executing', 'ready', 'pending') ORDER BY tc.rowid DESC LIMIT 1) AS activeTool,
+        (SELECT COUNT(*) FROM tool_calls tc WHERE tc.run_id = runs.id AND tc.attempt = runs.execution_attempt
+          AND tc.status = 'complete' AND tc.name != 'report_progress') AS returnedSteps,
         (SELECT COUNT(*) FROM subagent_tasks st JOIN runs cr ON cr.id = st.child_id
           WHERE st.root_id = runs.id AND cr.state IN ('queued', 'running')) AS activeChildren
       FROM runs

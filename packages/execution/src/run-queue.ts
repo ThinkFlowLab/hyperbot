@@ -1,4 +1,4 @@
-import { canContinueRun, defaultMaxContinuationRounds, defaultProgressCheckinMs, detectToolCycle, firstReadCheckin, formatCheckinText, formatCycleBlockerText, isCheckinDue, type ContinuationPolicy, type ProgressPolicy } from "@hyperbot/core";
+import { runProgressBinding, canContinueRun, defaultMaxContinuationRounds, defaultProgressCheckinMs, detectToolCycle, firstReadCheckin, searchAccessBlocker, formatCheckinText, formatCycleBlockerText, isCheckinDue, type ContinuationPolicy, type ProgressPolicy } from "@hyperbot/core";
 import { roomChoice, roomChoicePrompt } from "@hyperbot/agent-core";
 import { workspaceOffers, harnessOffers, supportsTools, toolRevision, type HarnessTools } from "./harness-tools.js";
 import { harnessOutput, readHarnessFiles } from "./harness-files.js";
@@ -260,6 +260,7 @@ export class Queue {
         lastVisibleUpdateAtMs,
         nowMs,
         existingCount: candidate.existingCount,
+        userPrompt: candidate.input,
         policy: this.progressPolicy,
       })) continue;
       const text = formatCheckinText({
@@ -267,6 +268,7 @@ export class Queue {
         state: candidate.state,
         activeTool: candidate.activeTool,
         activeChildren: candidate.activeChildren,
+        returnedSteps: candidate.returnedSteps,
         lastMilestone: candidate.lastMilestone,
         userPrompt: candidate.input,
       });
@@ -1099,7 +1101,7 @@ export class Queue {
     const attempt = run.attempt ?? 0;
     const currentRound = this.store.latestContinuationCheckpoint(run.id)?.round ?? 0;
     const maxRounds = this.continuationPolicy?.maxRounds ?? defaultMaxContinuationRounds;
-    const cycle = detectToolCycle(this.store.recentToolFingerprints(run.id, attempt), this.continuationPolicy);
+    const cycle = detectToolCycle(this.store.recentToolFingerprints(run.id, attempt, undefined, "work"), this.continuationPolicy);
     const decision = canContinueRun({
       finalizedAtLimit: true,
       round: currentRound,
@@ -1175,22 +1177,35 @@ export class Queue {
     const prepared = this.offered.get(run.id);
     const canPage = !!prepared?.tools.has("read_tool_result") && !prepared.hooks?.deniedTools.includes("read_tool_result");
     const toolResultLimits = this.store.hostExecutionRequest?.(run.id)?.toolResultLimits;
-    const replies = this.store.tools.calls(pause).map(call => ({
+    const completed = this.store.tools.calls(pause);
+    const replies = completed.map(call => ({
       interruptId: call.interruptId, ok: call.status === "complete", content: toolReply(call, canPage, toolResultLimits),
       ...(call.imageRef ? { imageRef: call.imageRef } : {}),
     }));
     if (this.isContinuationEligible(run) && replies.length) {
-      const recent = this.store.recentToolFingerprints(run.id, run.attempt ?? 0);
-      const cycle = detectToolCycle(recent, this.continuationPolicy);
+      // Acknowledgments can change on every report even when the work is stuck.
+      // Still check report-only batches for repeated identical reports.
+      const work = completed.flatMap((call, i) => call.binding === runProgressBinding ? [] : [i]);
+      const recent = this.store.recentToolFingerprints(run.id, run.attempt ?? 0, undefined, work.length ? "work" : "all");
+      const cycleCalls = work.length ? recent : recent.slice(recent.findLastIndex(call => call.name !== "report_progress") + 1);
+      const cycle = detectToolCycle(cycleCalls, this.continuationPolicy);
       if (cycle.status === "ok" && prepared?.tools.has("report_progress")
           && !prepared.hooks?.deniedTools.includes("report_progress")) {
-        const text = firstReadCheckin(recent, replies.length, run.input, this.progressPolicy);
+        for (const [index, call] of completed.entries()) {
+          if (call.name !== "web_search" || call.status !== "complete") continue;
+          const blocker = searchAccessBlocker(run.input, replies[index]!.content);
+          if (blocker) {
+            this.store.recordRunProgress(run.id, { kind: "blocker", text: blocker, dedupeKey: "search-access" }, this.progressPolicy);
+            break;
+          }
+        }
+        const text = firstReadCheckin(recent, work.length, run.input, this.progressPolicy);
         if (text && !this.store.getRun(run.id)?.progressUpdates?.length) {
           this.store.recordRunProgress(run.id, { kind: "checkin", text, dedupeKey: "first-reads" }, this.progressPolicy);
         }
       }
       if (cycle.status === "warn") {
-        const last = replies[replies.length - 1]!;
+        const last = replies[work.at(-1) ?? replies.length - 1]!;
         last.content = `${last.content}\n[Loop warning: repeated identical ${cycle.tool} call returned unchanged results (${cycle.repeats}x). Change approach, use a different tool, or report the blocker.]`;
       } else if (cycle.status === "stop") {
         const blockerText = formatCycleBlockerText(cycle.tool, cycle.repeats, run.input);
