@@ -10,7 +10,7 @@ import { Store } from "../../../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { createChatApp } from "../dist/server.js";
 
-test("propose_bot actionCard renders editable preview fields with safe defaults and HTML escaping", () => {
+test("propose_bot actionCard renders editable preview fields with all available tools and HTML escaping", () => {
   const card = actionCard({
     id: "act-1",
     runId: "run-1",
@@ -21,17 +21,32 @@ test("propose_bot actionCard renders editable preview fields with safe defaults 
     parameters: { name: '<b>Omni</b> "Bot"', instructions: "Use <script> safely." },
     expiresAt: "2099-01-01T00:00:00.000Z",
     resolution: null,
-  }, "Assistant", { availableTools: ["ask_user", "save_text_artifact", "get_utc_time"], allowPersonalCapture: true });
+  }, "Assistant", { availableTools: ["ask_user", "save_text_artifact", "get_utc_time", "computer_use", "computer_request_takeover"], allowPersonalCapture: true });
 
   assert.match(card, /class="propose-bot-form" data-id="act-1"/);
   assert.ok(!card.includes("<b>Omni</b>"));
   assert.ok(card.includes("&lt;b&gt;Omni&lt;/b&gt;"));
   assert.match(card, /name="enabledTools" value="ask_user" checked/);
   assert.match(card, /name="enabledTools" value="save_text_artifact" checked/);
-  assert.match(card, /name="enabledTools" value="get_utc_time">/);
+  assert.match(card, /name="enabledTools" value="get_utc_time" checked/);
+  assert.match(card, /name="enabledTools" value="computer_use" checked/);
+  assert.match(card, /name="enabledTools" value="computer_request_takeover" checked/);
   assert.match(card, /name="personalCapture" checked/);
   assert.match(card, /Create Bot<\/button>/);
   assert.match(card, /data-decision="deny">Decline<\/button>/);
+});
+
+test("Bot proposals preserve explicit tool choices and the Chat opt-out", () => {
+  const availableTools = ["ask_user", "get_utc_time", "computer_use"];
+  function selected(parameters, preselectTools = true) {
+    const card = actionCard({ id: "proposal", toolName: proposeBotTool, parameters }, "Helper",
+      { availableTools, preselectTools });
+    return [...card.matchAll(/name="enabledTools" value="([^"]+)" checked/g)].map(match => match[1]);
+  }
+  assert.deepEqual(selected({}, false), []);
+  assert.deepEqual(selected({ enabledTools: [] }), []);
+  assert.deepEqual(selected({ enabledTools: ["get_utc_time"] }), ["get_utc_time"]);
+  assert.deepEqual(selected({ enabledTools: ["ask_user", "computer_shell"] }), ["ask_user"]);
 });
 
 test("Chat UI renders editable propose_bot card, preserves edits across re-renders, creates Bot, and supports Decline", { timeout: 45_000 }, async (t) => {

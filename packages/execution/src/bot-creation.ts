@@ -18,7 +18,7 @@ const proposeBotDefinition: ToolDefinition = {
         items: { type: "string", minLength: 1, maxLength: 100 },
         uniqueItems: true,
         maxItems: 50,
-        description: "Optional built-in tool names to enable for the new Bot (for example ask_user, save_text_artifact, get_utc_time). Omit to use default safe tools.",
+        description: "Optional built-in tool names to enable for the new Bot (for example ask_user, save_text_artifact, get_utc_time). Omit to use the creation form’s default selection. Pass an empty list to propose no tools.",
       },
       personalCapture: {
         type: "boolean",

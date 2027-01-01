@@ -2262,6 +2262,14 @@ async function refreshArtifacts(current: Thread, ids: string[], { requireFiles =
   if (changed && thread === current) drawLog(current);
 }
 
+function chatActionCard(item: ActionRequest, botName: string) {
+  return actionCard(item, botName, {
+    reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps(),
+    availableTools: overview.starterTools ?? [], preselectTools: overview.preselectTools,
+    allowPersonalCapture: has("bot-memory-capture"),
+  });
+}
+
 function updateInbox(items: ActionRequest[]) {
   const nextFingerprint = JSON.stringify(items);
   const unchanged = nextFingerprint === inboxFingerprint && inbox.length === items.length;
@@ -2480,7 +2488,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
       </div>` : "";
       return preview + buttons;
     })()}
-    ${action.map((item) => actionCard(item, nameOf(item.botId), { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps(), availableTools: overview.starterTools ?? [], allowPersonalCapture: has("bot-memory-capture") })).join("")}
+    ${action.map((item) => chatActionCard(item, nameOf(item.botId))).join("")}
     ${artifacts.map((item) => current.kind === "bot" ? fileLink(item, has("run-input-artifacts"))
       : groupFileLink(item, owned, pending)).join("")}</section>`;
 }
@@ -3316,7 +3324,7 @@ async function newEntry(kind: "bot" | "group", example?: typeof botExamples[numb
         </div><small role="status"></small>
       </div>
       <div class="starter-grid">${overview.starterTools.map(name => `<label class="inline-form">
-        <input type="checkbox" name="tool" value="${h(name)}" ${overview.preselectTools ? "checked" : ""}>
+        <input type="checkbox" name="tool" value="${h(name)}" ${overview.preselectTools !== false ? "checked" : ""}>
         ${h(toolTitle(name))}</label>`).join("")}</div>
       <small>Adjust anytime in Settings → Tools.</small></fieldset>` : ""}
     ${bot && has("bot-memory-capture") ? `<label class="inline-form"><input type="checkbox" name="personalCapture" checked>${has("scoped-group-memory")
@@ -3587,7 +3595,7 @@ async function openAction(id: string) {
       ${failureStage ? `<p class="muted">${h(failureStageName[failureStage])}</p>` : ""}
       ${current.error && current.state !== "cancelled" ? `<p class="muted">${h(runFailure(current))}</p>` : ""}
       </section>
-      ${actions.map((item) => actionCard(item, botName, { reviewGmail: true, reviewRules: true, reviewConnectors: canOpenApps(), availableTools: overview.starterTools ?? [], allowPersonalCapture: has("bot-memory-capture") })).join("")}
+      ${actions.map((item) => chatActionCard(item, botName)).join("")}
       ${output ? `<section class="panel-section settings-section"><h3>Result</h3><p class="panel-text">${h(output)}</p></section>` : ""}
       ${files.length ? `<section class="panel-section settings-section"><h3>Files</h3>
         ${files.map((item) => artifactLink(item, { viewer: true, canPreview: has("artifact-preview") })).join("")}</section>` : ""}`;
