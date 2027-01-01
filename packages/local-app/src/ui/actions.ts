@@ -97,21 +97,24 @@ function answerChoices(action: ActionRequest, options: string[]) {
     <form class="inline-form answer-form choice choice-other" data-id="${h(action.id)}"><span class="choice-letter" aria-hidden="true">${choiceLetter(options.length)}</span><input name="answer" maxlength="2000" required aria-label="Something else" placeholder="Something else"><button type="submit">Submit answer</button></form></div>`;
 }
 
-const defaultProposedBotTools = ["ask_user", "save_text_artifact"] as const;
+type ActionCardOptions = {
+  reviewGmail?: boolean;
+  reviewConnectors?: boolean;
+  reviewRules?: boolean;
+  availableTools?: readonly string[];
+  preselectTools?: boolean;
+  allowPersonalCapture?: boolean;
+};
 
-function proposeBotCard(action: ActionRequest, botName: string, availableTools: readonly string[], allowPersonalCapture: boolean) {
+function proposeBotCard(action: ActionRequest, botName: string, {
+  availableTools, preselectTools = true, allowPersonalCapture = false,
+}: ActionCardOptions) {
   const name = typeof action.parameters.name === "string" ? action.parameters.name : "";
   const instructions = typeof action.parameters.instructions === "string" ? action.parameters.instructions : "";
-  const hasProposedTools = Array.isArray(action.parameters.enabledTools);
-  const proposedTools = hasProposedTools
-    ? (action.parameters.enabledTools as unknown[]).filter((tool): tool is string => typeof tool === "string")
-    : [];
-  const toolChoices = availableTools.length
-    ? [...availableTools, ...proposedTools.filter((tool) => !availableTools.includes(tool))]
-    : [...new Set(proposedTools)];
-  const selectedTools = new Set(hasProposedTools
-    ? proposedTools
-    : defaultProposedBotTools.filter((tool) => toolChoices.includes(tool)));
+  const requested = action.parameters.enabledTools;
+  const proposed = Array.isArray(requested) ? requested.filter((tool): tool is string => typeof tool === "string") : undefined;
+  const toolChoices = availableTools ?? [...new Set(proposed)];
+  const selectedTools = new Set(proposed ?? (preselectTools ? toolChoices : []));
   const showPersonalCapture = allowPersonalCapture || typeof action.parameters.personalCapture === "boolean";
   const personalCapture = typeof action.parameters.personalCapture === "boolean" ? action.parameters.personalCapture : true;
   return `<section class="action-card propose-bot-card" data-action-id="${h(action.id)}"
@@ -130,11 +133,9 @@ function proposeBotCard(action: ActionRequest, botName: string, availableTools: 
     </form></section>`;
 }
 
-export function actionCard(action: ActionRequest, botName: string, {
-  reviewGmail = false, reviewConnectors = false, reviewRules = false,
-  availableTools = [] as readonly string[], allowPersonalCapture = false,
-} = {}) {
-  if (action.toolName === proposeBotTool) return proposeBotCard(action, botName, availableTools, allowPersonalCapture);
+export function actionCard(action: ActionRequest, botName: string, cardOptions: ActionCardOptions = {}) {
+  if (action.toolName === proposeBotTool) return proposeBotCard(action, botName, cardOptions);
+  const { reviewGmail = false, reviewConnectors = false, reviewRules = false } = cardOptions;
   if (action.toolName === requestConnectorTool) return `<section class="action-card" data-action-id="${h(action.id)}"
     aria-label="Connect an app" tabindex="-1"><h3>Connect an app</h3>
     <p>${h(botName)} requests a connection to <strong>${h(action.parameters.toolkit)}</strong>.

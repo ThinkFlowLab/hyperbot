@@ -4,6 +4,11 @@ import test from "node:test";
 import { chromium } from "playwright";
 import { launchStack } from "../../../tests/support/process.mjs";
 import { createChatApp } from "../dist/server.js";
+import { createDesktopTestApi } from "../../../tests/support/computer-lifecycle.mjs";
+import { ComputerManager } from "../../../packages/execution/dist/computers.js";
+import { KeywordMemories, RecentTurns } from "../../../packages/core/dist/index.js";
+import { Store } from "../../../packages/persistence/dist/index.js";
+import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 
 test("New Bot enables all available tools by default and supports explicit opt-out", { timeout: 60000 }, async t => {
   const credential = randomUUID();
@@ -88,5 +93,40 @@ test("New Bot enables all available tools by default and supports explicit opt-o
     await search.fill("Read public webpages");
     assert.equal(await page.getByLabel(/Read public webpages/).isChecked(), expectChecked);
     await page.close();
+  }
+});
+
+test("New Bot offers desktop tools only to Chat clients with Computer access", async t => {
+  const token = randomUUID();
+  const store = new Store(":memory:");
+  const api = await createDesktopTestApi({
+    store, token, runtime: {}, memories: store, retriever: new KeywordMemories(), compressor: new RecentTurns(),
+    computers: new ComputerManager(store, {
+      width: 1024, height: 768, running: async () => [], computerUse: async () => "unused",
+    }),
+  });
+  t.after(() => api.close());
+  const baseUrl = await api.listen({ host: "127.0.0.1", port: 0 });
+  const admin = new HyperbotClient(baseUrl, token);
+  const user = await admin.createUser("Owner");
+  for (const withComputer of [true, false]) {
+    const app = await admin.createApplication("Chat " + withComputer, withComputer ? ["bots", "computers"] : ["bots"]);
+    const credential = await admin.issueAppCredential(app.id, user.id);
+    const accessKey = randomUUID();
+    const chat = createChatApp({ baseUrl, credential, accessKey });
+    t.after(() => chat.close());
+    const origin = await chat.listen({ host: "127.0.0.1", port: 0 });
+    const signIn = await fetch(origin + "/api/sign-in", {
+      method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ key: accessKey }),
+    });
+    assert.equal(signIn.status, 204);
+    const cookie = signIn.headers.get("set-cookie").split(";")[0];
+    const response = await fetch(origin + "/api/overview", { headers: { cookie } });
+    assert.equal(response.status, 200);
+    const { starterTools, preselectTools } = await response.json();
+    assert.equal(preselectTools, true);
+    assert.ok(starterTools.includes("get_utc_time"));
+    assert.equal(starterTools.includes("computer_use"), withComputer);
+    assert.equal(starterTools.includes("computer_request_takeover"), withComputer);
   }
 });

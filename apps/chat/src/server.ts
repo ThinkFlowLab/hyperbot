@@ -10,10 +10,11 @@ const starterOrder = [
   "computer_read_task_file", "computer_request_takeover", "computer_use_reset", "computer_browser_fill_secret",
 ];
 
-function availableStarterTools(botTools: readonly string[] | undefined): string[] {
+function availableStarterTools(botTools: readonly string[] | undefined, hasComputer: boolean): string[] {
   if (!botTools?.length) return [];
   const order = new Map(starterOrder.map((name, index) => [name, index]));
-  return [...new Set(botTools)].sort((a, b) =>
+  const available = hasComputer ? botTools : botTools.filter(name => !name.startsWith("computer_"));
+  return [...new Set(available)].sort((a, b) =>
     (order.get(a) ?? starterOrder.length) - (order.get(b) ?? starterOrder.length));
 }
 
@@ -139,7 +140,7 @@ export function createChatApp(options: LocalAppOptions & {
       features.includes("direct-runs") ? client.listBots() : [],
       features.includes("group-chat") ? client.listGroups() : [],
     ]);
-    const starterTools = availableStarterTools(botTools);
+    const starterTools = availableStarterTools(botTools, features.includes("bot-computer"));
     return { user, features, bots, groups, starterTools, localHarnesses, preselectTools,
       hosted: "hosted" in options || undefined,
       groupDirectory: groupDirectory ? true : undefined,
