@@ -701,24 +701,16 @@ class JiuwenRuntime:
             " Cite sources in reports. Explain if asked."
             + ("" if native_group or prior_result_first or "report_progress" not in offered else
                " Lead with the outcome first, then concise supporting details."
-               " If a task ends incomplete or blocked, state clearly what finished, what remains, and the next step.")
+               " If a task ends incomplete or blocked, state clearly what finished, what remains, and the next step."
+               if prior_progress else
+               " On long tasks call report_progress at the first finding. Continue until verified or blocked."
+               " Lead with results, unfinished work and next steps.")
             if not prior_format else
             "## Output Format\n"
             "For field-only or value-only replies, return raw values without Markdown, labels or commentary."
             " Match spelling, precision, order, separators and position of units and currency codes."
             " Cite research sources. Include reasoning when asked."
         )
-        if not (native_group or prior_progress or prior_result_first) and "report_progress" in offered:
-            sections.append(
-                "For multi-step work, call report_progress as soon as the first meaningful result is verified. "
-                "For sequential reads such as a long document or paginated data, report an interim finding "
-                "by the third read if more work remains. Give a verified partial result and what is next, "
-                "in the user's language. Report further significant findings, plan changes and blockers. "
-                "Skip routine steps, duplicate notices and short or answer-only tasks. "
-                "Continue working without waiting for a reply. Use the available tools until the requested "
-                "outcome is verified, a real blocker needs user input, or you must stop. "
-                "Do not end the task with a promise to continue later."
-            )
         context = []
         if owner_turn:
             context.append(coordinator_turn(offered))
