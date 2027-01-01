@@ -187,7 +187,7 @@ test("an interrupted live batch retains safe progress, never a partial score or 
     await assert.rejects(memoryStep("chinese", 7, 3, async () => { calls++; throw error; }, progress, env), /No score/);
     assert.equal(calls, 1);
     const result = JSON.parse(await readFile(env.MEMORY_REPORT, "utf8"));
-    assert.deepEqual(result, { ...progress, complete: false, evaluated: 30, expected: 200,
+    assert.deepEqual(result, { ...progress, complete: false, evaluated: 30, expected: 115,
       interruption: { group: "chinese", first: 7, count: 3, reason } });
     assert.doesNotMatch(await readFile(env.GITHUB_STEP_SUMMARY, "utf8"), /private/);
   }

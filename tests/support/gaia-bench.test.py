@@ -370,6 +370,15 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertEqual(lane_of({"name": "Hyperbot release candidate", "event": "workflow_dispatch"}, rules), "release")
 
 
+    def test_assistantbench_preserves_partial_credit_and_excludes_search_outages(self):
+        report = dict(version=1, track="assistantbench", mode="sample", selected=4, pool=33, fixed=1,
+                      cases=[dict(index=0, status="passed", score=1), dict(index=1, status="miss", score=0.4),
+                             dict(index=2, status="provider"), dict(index=3, status="provider")])
+        metrics = parse_public_zip(zip_json("assistantbench-results.json", report))["assistantbench"]
+        self.assertEqual(metrics["mean"], 0.7)
+        self.assertEqual(metrics["score"], {"correct": 1, "total": 4})
+        self.assertEqual(metrics["provider"], 2)
+
     def test_public_banks_separate_incomplete_runs_from_graded_failures(self):
         report = dict(version=1, track="locomo", mode="sample", selected=5, pool=1986, fixed=1,
                       cases=[dict(index=0, status="passed", score=1, progress=True, rounds=1),

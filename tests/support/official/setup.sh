@@ -34,6 +34,12 @@ case "$TRACK" in
     npm install --prefix mcp @modelcontextprotocol/server-filesystem@2026.7.10 --ignore-scripts
     python -m pip install duckdb==2.0.1
     ;;
+  assistantbench)
+    checkout_dataset browsergym ServiceNow/BrowserGym 2706238abbbb9793cd55193b3417aae207979128
+    curl -fsSL --retry 3 -o assistantbench.jsonl https://huggingface.co/datasets/AssistantBench/AssistantBench/resolve/482cbbc0400f6d048438c4021727f21a10cbff49/assistant_bench_v1.0_dev.jsonl
+    echo 'c1abd710b99d6f810e2ce95cb6c43f31828dacd778c9e4d9dd4ddad2eaee6ac4  assistantbench.jsonl' | sha256sum -c
+    python -m pip install scipy==1.15.3 numpy==2.2.6
+    ;;
   locomo)
     checkout_dataset locomo snap-research/locomo 3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376
     python -m pip install nltk==3.10.4 regex numpy

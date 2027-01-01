@@ -14,5 +14,8 @@ export function rotate(rows, size, fixed = 1, index = day) {
 
 export function sampleGroups(rows, group, take) {
   if (!sampling) return rows;
-  return Object.values(Object.groupBy(rows, group)).flatMap(bucket => rotate(bucket, take(bucket)));
+  return Object.values(Object.groupBy(rows, group)).flatMap(bucket => {
+    const count = take(bucket);
+    return rotate(bucket, count, count === 1 ? 0 : 1);
+  });
 }
