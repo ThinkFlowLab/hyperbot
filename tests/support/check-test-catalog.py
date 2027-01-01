@@ -186,6 +186,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
             (deepseek, "tests/live/prefix-pressure.test.mjs", set()),
             (deepseek, "tests/live/memory-benchmark.mjs", set()),
             (deepseek, "tests/live/long-memory.mjs", set()),
+            (deepseek, "tests/live/project-revisions.mjs", set()),
         ],
         "L4-composio": [(composio_act, "tests/live/composio.test.mjs", set())],
         "L4-live-group": [(live_group, "tests/live/desktops.test.mjs", set())],

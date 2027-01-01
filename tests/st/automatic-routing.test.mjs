@@ -98,11 +98,22 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     if (starting) {
       assert.match(first.system, /delegate.*bot_id=new.*role/);
       assert.match(first.system, /explicitly reserved for you/);
+      assert.match(first.system, /before calculating.*single fact or operation/);
+      assert.match(first.system, /comparing alternatives or checking constraints.*delegate with bot_id=new/);
+      assert.match(first.system, /without solving it first/);
     }
     assert.ok(!first.system.includes("When the host has scheduled speakers"));
     assert.doesNotMatch(first.system, /invite.*separate line: @Name/);
     const data = JSON.parse(first.prompt);
     assert.equal(data.current_request, input);
+    if (starting) {
+      assert.equal(data.first_assignment.bot_id, "new");
+      assert.deepEqual(data.first_assignment.role_fields, ["name", "description", "instructions", "capabilities"]);
+      assert.deepEqual(data.first_assignment.task_fields, ["project", "instruction", "summary"]);
+      assert.match(data.first_assignment.direct, /explicit solo/);
+      assert.match(data.first_assignment.delegate, /intermediate results/);
+    } else assert.equal(data.first_assignment, undefined);
+    if (data.deliveries.length) assert.match(data.revision_rule, /request_project even when it equals project/);
     assert.deepEqual(data.coordination, {
       direct: ["simple_answer", "conversation", "status", "clarification", "solo_request"],
       multi_step: {tool:"delegate", channel:"public", create_with:"new", can_reuse:!starting},
@@ -174,6 +185,8 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   await ask("Revise " + alpha, beta, {receipt:b, assignment:"Rework " + alpha, reject:true});
   await ask("Revise " + alpha, beta, {receipt:b, requestProject:alpha, reject:true});
   await ask("Revise " + alpha, beta, {receipt:b, requestProject:beta, reject:true});
+  // Empty evidence must not silently resume B when the owner names A.
+  await ask("Revise " + alpha, beta, {receipt:b, requestProject:"", assignment:"Rework " + alpha, reject:true});
   await ask("Revise " + alpha, beta, {receipt:b, quote:b, requestProject:alpha, reject:true});
   await ask("Wrong project", beta, {receipt:a,reject:true});
   await ask("Wrong receipt", alpha, {receipt:randomUUID(),reject:true});
@@ -255,6 +268,15 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     assert.ok(!matches(a, nextA), "future reference");
     assert.ok(!matchesReplySession(sql, team.id, quotedOrigin(nextA), owner, a));
     assert.ok(matchesReplySession(sql, original.id, origin, owner, a));
+    // Check an overlapping reference on a fresh connection. Only the longer
+    // label has independent evidence here, and empty evidence cannot select B.
+    const named = db.prepare("SELECT id FROM messages WHERE conversation_id=? AND text=? AND author_kind='user'").get(original.id, "Revise " + alpha);
+    const check = (project, reference, alternatives) => matchesReplySession(sql, original.id,
+      named.id, owner, a, {project, reference, alternatives});
+    assert.ok(!check("alpha", "alpha", [alpha.toLowerCase()]));
+    assert.ok(!check(beta.toLowerCase(), "", [alpha.toLowerCase()]));
+    assert.ok(check(alpha.toLowerCase(), alpha, ["alpha"]));
+    assert.ok(check(beta.toLowerCase(), "", ["rev", "pha"]));
     const earlier = recentDeliveries(sql, original.id, origin, home.id, owner);
     assert.deepEqual(earlier.map(row => row.resume_from), [a]);
     assert.deepEqual(recentDeliveries(sql, original.id, origin, home.id, randomUUID()), []);

@@ -52,3 +52,41 @@ for (const language of ["en", "zh"]) {
     assert.deepEqual(turns.map(r=>r.calls),[1,1,1,1], "recovery is not a first-pass success");
   });
 }
+
+// No teammate hint on the comparison. Check persisted dispatch, including
+// failed calls, before evaluating any revision or follow-up.
+for (const [label, task] of [
+  ["procurement", "采购 120 件。甲每件 32 元，满 3000 元打九五折，运费 90 元。乙每件 31 元，运费 60 元。预算 3800 元。比较含运费总价、核对预算并推荐，只写三行。"],
+  ["meeting", "Compare two venues for 45 guests under a $900 cap. A costs $300 plus $13 per guest. B charges $18 per guest plus a 12% fee. Give totals and recommend a feasible option."],
+  ["procurement repeat", "采购 80 件。甲单价 24 元，满 1800 元打九折，运费 80 元。乙单价 23 元，包邮。比较总价，核对 1850 元预算并推荐。"],
+]) {
+  test("first implicit comparison with an empty roster, " + label, { timeout: 180000 }, async t => {
+    const { model, url, key } = deepSeekSettings();
+    const database = join(await testDirectory(t, "first-assignment-"), "test.sqlite");
+    const {client} = await launchStack(t, { model:{name:model,url:url.href,key}, profile:"application", database });
+    const home = await client.createBot("Home", "Coordinate independent reviews.");
+    const team = await client.createAutomaticTeam("Planning", home.id, randomUUID());
+    const db = new DatabaseSync(database, {readOnly:true});
+    t.after(() => db.close());
+    async function send(input, expected) {
+      const {runs:[parent]} = await client.postGroupMessage(team.id, {input, mentionedBotIds:[home.id]}, randomUUID());
+      const result = await client.waitForRun(parent.id, undefined, AbortSignal.timeout(80000));
+      assert.equal(result.state, "succeeded", result.lastModelFailure ?? result.error);
+      const {runs, reply} = await client.groupRunContext(team.id, parent.id);
+      const children = runs.filter(r => r.parentRunId === parent.id);
+      const calls = db.prepare("SELECT count(*) n FROM tool_calls WHERE run_id=? AND name='delegate'").get(parent.id).n;
+      t.diagnostic("delegate calls " + calls + ", children " + children.length);
+      assert.equal(calls, expected);
+      assert.equal(children.length, expected);
+      assert.ok(reply?.text.trim());
+      if (expected) {
+        assert.equal(children[0].state, "succeeded");
+        assert.notEqual(children[0].botId, home.id);
+        assert.equal(reply.authorId, children[0].botId);
+      } else assert.equal(reply.authorId, home.id);
+    }
+    await send("What is 4 + 5? Answer with the number.", 0);
+    assert.equal((await client.listBots()).length, 1);
+    await send(task, 1);
+  });
+}

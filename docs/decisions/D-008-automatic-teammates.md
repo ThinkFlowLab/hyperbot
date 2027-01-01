@@ -23,3 +23,11 @@ The owner-visible group remains the delivery address. Managed child Runs use a n
 ## Evidence
 
 See [automatic teammate tests](../../tests/st/automatic-teams.test.mjs) and [schema migration tests](../../tests/st/sqlite-baseline.test.mjs).
+
+For first-turn acceptance, dispatch DeepSeek API acceptance on main with
+`team_checks`. The [live probe](../../tests/live/project-revisions.mjs)
+starts three independent teams. A simple answer leaves the roster empty.
+The next request asks for a decision under constraints without mentioning
+a teammate. Check for one delegate call, one successful child and a public
+answer by that child. Score corrected calls separately from first passes.
+The probe also checks interleaved revisions in English and Chinese.

@@ -88,10 +88,41 @@ export function recentDeliveries(db: Sqlite, group: string, origin: string, home
   `, group, origin, group, home, owner);
 }
 
+// A conflicting label can veto a proposed continuation, never choose a
+// recipient. Only consider eligible public deliveries from before this turn.
+function supportsReference(text: string, project: string, reference: string, alternatives: string[]) {
+  const boundaries = new Set([text.length]);
+  for (const { index } of new Intl.Segmenter("und", { granularity: "word" }).segment(text)) {
+    boundaries.add(index);
+  }
+  function* spans(label: string) {
+    if (!label) return;
+    for (let i = text.indexOf(label); i >= 0; i = text.indexOf(label, i + 1)) {
+      if (boundaries.has(i) && boundaries.has(i + label.length)) yield i;
+    }
+  }
+  // An occurrence inside a longer project label cannot prove its prefix.
+  const ends = new Uint32Array(text.length);
+  for (const other of new Set(alternatives)) {
+    if (other === project) continue;
+    for (const start of spans(other)) {
+      if (!reference) return false;
+      ends[start] = Math.max(ends[start], start + other.length);
+    }
+  }
+  if (!reference) return true;
+  let covered = 0, cursor = 0;
+  for (const start of spans(project)) {
+    while (cursor <= start) covered = Math.max(covered, ends[cursor++]);
+    if (covered < start + project.length) return true;
+  }
+  return false;
+}
+
 // A quote narrows a verified continuation. It never grants access to a project.
 // A previous answer and a newer delivery may refer to the same session.
 export function matchesReplySession(db: Sqlite, group: string, origin: string, owner: string, receipt: string,
-                                    target?: { project: string; reference?: string }) {
+                                    target?: { project: string; reference?: string; alternatives?: string[] }) {
   const request = db.get<{ quote: string | null; sequence: number; text: string }>(`
     SELECT reply_to_id AS quote, sequence, text FROM messages
     WHERE id = ? AND conversation_id = ? AND author_kind = 'user' AND author_id = ?
@@ -102,8 +133,10 @@ export function matchesReplySession(db: Sqlite, group: string, origin: string, o
   if (target) {
     const { reference, project } = target;
     if (reference === undefined && request.quote === null) return false;
-    if (reference !== undefined && reference !== "" &&
-        (roleKey(reference) !== project || (request.quote === null && !roleKey(request.text).includes(project)))) return false;
+    if (reference && roleKey(reference) !== project) return false;
+    if (request.quote === null) {
+      return supportsReference(roleKey(request.text), project, reference ?? "", target.alternatives ?? []);
+    }
   }
   if (request.quote === null) return true;
   return !!db.get(`

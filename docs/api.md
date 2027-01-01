@@ -548,8 +548,10 @@ must appear in that message and match the selected project after label
 normalization. A reply link can supply the evidence when the message
 omits the name. A supplied name must still agree. Use an empty string
 only for a clearly unnamed follow-up. Omit the field for new work.
-The coordinator distinguishes target names from captions and asks when
-uncertain. The host never selects a project from message text.
+Without a reply link, a label embedded in another delivered project name
+is insufficient evidence. An empty reference conflicts with a different
+eligible project label in the request. If another project's name appears
+only as a caption, reply to the intended delivery to disambiguate. The host never selects a project from message text.
 A conflict creates no assignment. The coordinator can correct
 the call. A new group starts fresh even with the same Bot and label.
 A specialist receives up to 32 previously completed turns in that

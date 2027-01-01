@@ -674,6 +674,16 @@ Run `node --test tests/st/memory-cases.test.mjs` to check that a second
 answer waits for the [first grade and its retry](../../tests/st/memory-cases.test.mjs)
 and that a failed grade releases the queue. Preserve the zero-error gate.
 
+## Verify ownership before solving a comparison
+
+[The emulator](https://github.com/ThinkFlowLab/hyperbot/issues/913)
+and the [first SDK probe](https://github.com/ThinkFlowLab/hyperbot/actions/runs/53099027081)
+both recorded a direct answer on an implicit comparison. Check the actual
+provider input for the inline role, task fields and solo path with
+`node --test tests/st/automatic-routing.test.mjs`. Dispatch DeepSeek API
+acceptance with `team_checks` to verify real child runs. A corrected second
+call counts as a failed first pass, even when it selects the right session.
+
 ## Verify page extraction independently of search
 
 The first four local AssistantBench cases produced 17 sourced searches and no

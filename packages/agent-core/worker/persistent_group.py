@@ -331,10 +331,23 @@ def with_team_deliveries(request, snapshot, query, actions=None):
         delegate = next(t for t in request.tools if t.name == "delegate")
         properties = delegate.parameters["properties"]
         eligible = set(properties["bot_id"]["enum"]) - {"new"}
+        if not eligible and "role" in properties:
+            # Give the first decision the same concrete action shape as a
+            # revision. This describes the grant, never a choice of recipient.
+            data["first_assignment"] = {
+                "direct": "A single fact or operation, conversation, status, clarification or explicit solo work.",
+                "delegate": "If any conclusion depends on intermediate results, hand off the whole task before "
+                            "computing them. Comparing derived values is multi-step even for a one-line answer.",
+                "bot_id": "new",
+                "role_fields": properties["role"].get("required", []),
+                "task_fields": ["project", "instruction", "summary"],
+            }
         if deliveries and "request_project" in properties:
             data["revision_rule"] = (
-                "When resuming, set request_project from current_request first (empty string if unnamed), "
-                "then copy the matching delivery's bot_id, project and resume_from together."
+                "For a revision include all four fields in one delegate call. First copy request_project "
+                "verbatim from current_request (empty string only when unnamed). Then copy the matching "
+                "public delivery's bot_id, project and resume_from together. Keep request_project even when "
+                "it equals project. Include the revised instruction and a nonempty summary."
             )
         for item in deliveries:
             item["channel"] = "public"

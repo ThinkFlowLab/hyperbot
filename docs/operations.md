@@ -502,6 +502,11 @@ Sunday runs all 115 live synthetic cases. Unit CI covers 85 deterministic state 
   total input tokens for the final turns of each layout. The default must
   retain at least 95% of the control hit rate. Cache eviction and timing can
   change the difference.
+  The [December 31 live comparison](https://github.com/ThinkFlowLab/hyperbot/actions/runs/53014152027/job/164151036441)
+  on `466c4e501f5d` measured 4,608 of 4,995 input tokens cached with
+  the default layout (92.25%) and 512 of 4,981 with inline history
+  (10.28%). This covers four warmed turns in a 12-call probe. The job
+  later failed in the separate LongMemEval grading step.
 - The pressure scenario allows at most 12 calls. It checks more than 64 KiB
   of shared history, a session search, a matched summary request and a
   short acceptance of the latest offer. The lookup value and project PIN

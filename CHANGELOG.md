@@ -44,3 +44,7 @@ commit. Include model, profile, tools, concurrency, timeouts, scorer revision,
 first-pass correct out of 165, retries, infrastructure failures and weighted
 tokens per accepted task. Compare like-for-like conditions to the prior release
 and explain changes. Explicitly mark missing measurements as unavailable.
+
+For a release with its own live integration run, check the warmed private
+history comparison in the candidate evidence. Record both layouts and the
+exact attempt. Keep this 12-call probe separate from GAIA cache usage.
