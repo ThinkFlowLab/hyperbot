@@ -91,6 +91,25 @@ class RunnerTests(unittest.TestCase):
         recorded = {d["suite"]: [r["id"] for r in d["records"]] for d in json.loads(ids.read_text())}
         self.assertEqual(recorded, {"alpha-one.test.py": ["__main__.T.test_ok"], "beta.test.py": ["__main__.T.test_bad"]})
 
+    def test_junit_surfaces_failed_subtests_and_early_exits(self):
+        self.suite("sub.test.py", PASSING.replace("        pass", """        for i in range(2):
+            with self.subTest(i=i):
+                self.assertEqual(i, 0)"""))
+        self.suite("broken.test.py", BROKEN)
+        self.suite("empty.test.py", EMPTY)
+        self.suite("expected.test.py", FAILING.replace("    def test_bad", "    @unittest.expectedFailure\n    def test_bad"))
+        junit, ids = self.root / "report.xml", self.root / "out/ids.json"
+        result = self.run_runner("--junit", str(junit), "--ids", str(ids))
+        self.assertNotEqual(result.returncode, 0)
+        cases = {s.get("name"): s for s in ElementTree.parse(junit).iter("testsuite")}
+        self.assertEqual(cases["sub.test.py"].get("failures"), "1")
+        self.assertIn("i=1", cases["sub.test.py"].find("testcase").get("name"))
+        for name in ("broken.test.py", "empty.test.py"):
+            self.assertIsNotNone(cases[name].find("./testcase/error"))
+        self.assertEqual(cases["expected.test.py"].get("skipped"), "1")
+        self.assertIsNotNone(cases["expected.test.py"].find("./testcase/skipped"))
+        self.assertEqual(len(json.loads(ids.read_text())), 4)
+
     def test_list_matches_repository_discovery_and_exclusions(self):
         result = subprocess.run([sys.executable, str(RUNNER), "--list"], cwd=ROOT,
                                 capture_output=True, text=True, timeout=60)

@@ -37,7 +37,7 @@ jobs:
       - run: python tests/support/check-test-catalog.py
 
   redlines:
-    name: L1 · Red-line cases
+    name: L1 · Red-line cases and fast units
     needs: static
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -55,6 +55,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: python tests/support/redlines.py
+      - run: python tests/support/fast_units.py
+        id: fast-units
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && steps.fast-units.outcome != 'skipped' }}
+        with:
+          name: fast-unit-results
+          path: test-results/fast-units.xml
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -220,7 +228,18 @@ jobs:
         run: |
           python -m pip install ./packages/python-sdk
           # The runner discovers tests/support/*.test.py and skips the suites declared in its EXCLUDED_SUITES.
-          python tests/support/run-python-tests.py
+          python tests/support/run-python-tests.py --junit test-results/python.xml --ids test-results/python-ids.json
+          test -s test-results/python.xml
+          test -s test-results/python-ids.json
+      - name: Upload Python boundary evidence
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: python-boundary-results
+          path: |
+            test-results/python.xml
+            test-results/python-ids.json
+          if-no-files-found: error
       - name: Resume paused runs across Agent Core upgrades
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
@@ -303,7 +322,7 @@ jobs:
           else
             MODE="fast PR (L0-L1; L2-L3 deferred to merge queue or full-ci label)"
           fi
-          printf 'Mode: `%s` (`%s`)\n\n| Check | Result |\n| --- | --- |\n| L0 Static | %s |\n| L1 Red lines | %s |\n| L2 Headless base | %s |\n| L3 Linux desktops | %s |\n| L3 Reference apps | %s |\n| L3 Python and isolated sandbox | %s |\n' \
+          printf 'Mode: `%s` (`%s`)\n\n| Check | Result |\n| --- | --- |\n| L0 Static | %s |\n| L1 Red lines and fast units | %s |\n| L2 Headless base | %s |\n| L3 Linux desktops | %s |\n| L3 Reference apps | %s |\n| L3 Python and isolated sandbox | %s |\n' \
             "$MODE" "$EVENT_NAME" "$STATIC" "$REDLINES" "$BASE" "$DESKTOPS" "$REFERENCE" "$SANDBOX" >> "$GITHUB_STEP_SUMMARY"
           test "$STATIC" = success
           test "$REDLINES" = success

@@ -21,10 +21,10 @@ Hyperbot uses the `L0–L5` CI tier model (aligned with `openJiuwen-ai/DigitalMa
 | Tier | Lane IDs & check names | Trigger | Purpose |
 | --- | --- | --- | --- |
 | `L0` (Static & catalog) | `L0-static` (`L0 · Static checks`) | PR, merge queue, `main` push | Build, SDK reference check, doc link check, test catalog governance. |
-| `L1` (Fast red-lines & UT) | `L1-redlines` (`L1 · Red-line cases`) | PR, merge queue, `main` push | Mandatory security/correctness red-lines; future fast UT gate. |
+| `L1` (Fast red-lines & UT) | `L1-redlines`, `L1-unit` (`L1 · Red-line cases and fast units`) | PR, merge queue, `main` push | Named red-line cases and Node unit suites that run without the Python Worker. |
 | `L2` (Headless ST & packaging) | `L2-base` (`L2 · Headless base`) | Merge queue, `main` push, or PR with `full-ci` label | Full Node unit/system suite, Worker reader UT, bundle and minimal install checks, V8 coverage. |
 | `L3` (Sandbox, apps & desktops) | `L3-sandbox`, `L3-reference`, `L3-desktops` | Merge queue, `main` push, or PR with `full-ci` label | Docker sandbox ST, Python boundary UTs, performance baseline, reference apps, Linux desktop ST/E2E. |
-| `L4` (Nightly trusted integration) | `L4-deepseek`, `L4-composio`, `L4-live-group`, `L4-advanced-e2e`, `L4-desktops-live` | Nightly / dispatch on `main` | Live DeepSeek, live Composio, multi-Bot group briefing, advanced Chromium E2E, live browser basics. |
+| `L4` (Nightly trusted integration) | `L4-deepseek`, `L4-composio`, `L4-live-group`, `L4-advanced-e2e`, `L4-desktops-live` | Nightly / dispatch on `main` | DeepSeek, multi-Bot group briefing, advanced Chromium E2E and live browser basics. The standalone Composio read check is manual only. |
 | `L5` (Heavy benchmarks & release) | `L5-gaia-nightly`, `L5-execution-nightly`, `release-candidate`, `dashboard` | Nightly / release / path-filtered | Official GAIA 2023 validation, 58-task execution & repository benchmarks, packaged v1-DB release gate, dashboard collectors. |
 
 ### Merge-gate invariant
@@ -35,10 +35,36 @@ The `main` branch ruleset (`Hyperbot main merge queue`) requires the single aggr
 
 `Hyperbot CI` splits fast pull-request feedback from full pre-merge validation so changes do not run heavy suites twice before landing on `main`:
 
-- **Pull requests (`L0–L1` fast check)**: Ordinary `pull_request` runs execute `L0 · Static checks` and `L1 · Red-line cases`, deferring `L2–L3` to the merge queue. Add the `full-ci` label to a pull request to run all `L0–L3` jobs on the PR before enqueuing.
+- **Pull requests (`L0–L1` fast check)**: Ordinary `pull_request` runs execute `L0 · Static checks` and `L1 · Red-line cases and fast units`, deferring `L2–L3` to the merge queue. Add the `full-ci` label to a pull request to run all `L0–L3` jobs on the PR before enqueuing.
 - **Merge queue and `main` pushes (`L0–L3` full gate)**: `merge_group`, pushes to `main`, and `workflow_call` runs always require all six `L0–L3` jobs (`static`, `redlines`, `base`, `desktops`, `reference-chat`, `sandbox`) to succeed before `Hyperbot required checks` passes.
 - **Post-merge only (`L4–L5`)**: Nightly trusted integration (`L4`) and heavy benchmarks / release verification (`L5`) stay outside the merge queue because they depend on live model/connector credentials and exceed the 45-minute merge queue timeout.
 - **Batching**: Multiple green PRs can enqueue together (`ALLGREEN`, up to 3 built and 3 merged per batch using merge commits). If a PR fails in the queue, only that PR is evicted and subsequent PRs re-test on the updated tree.
+
+## Reproduce the PR checks
+
+After a frozen install and `pnpm build`, run the two mandatory L1 commands from the repository root.
+
+```sh
+python tests/support/redlines.py
+python tests/support/fast_units.py
+```
+
+The first command requires one pass for each named case. The second runs
+`tests/unit/*.test.mjs` except the [Worker suites](../../tests/support/fast_units.py)
+that start the Python Worker through `nativeProduct()`. A new file in this directory
+joins L1 and L2 by default. Register both lanes in the catalog. Review any exception
+alongside its dependency and retain L2 coverage. The full L2 run still includes
+the whole directory for V8 coverage.
+
+The `redline-results` and `fast-unit-results` artifacts contain separate JUnit
+reports. In L1-unit, each selected file must report named passing cases with
+unique names within that file. Missing files, empty modules, skipped cases,
+failures and duplicate results block the job.
+
+L3 uploads `python-boundary-results` with `python.xml` and `python-ids.json`.
+The JSON retains individual subtests. JUnit represents successful subtests
+through their parent and records failing subtests explicitly. Use the suite
+file and test ID together when comparing executions.
 
 ## Test catalog rules
 

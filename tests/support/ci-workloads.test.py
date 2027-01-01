@@ -60,13 +60,31 @@ class WorkflowTests(unittest.TestCase):
                 if "github.event_name == 'pull_request'" in condition:
                     self.assertIn("github.event_name == 'merge_group'", condition, step["name"])
 
+    def test_fast_unit_and_python_evidence(self):
+        jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+        steps = jobs["redlines"]["steps"]
+        units, = [step for step in steps if step.get("run") == "python tests/support/fast_units.py"]
+        self.assertNotIn("if", units)
+        self.assertNotIn("continue-on-error", units)
+        boundary, = [step for step in jobs["sandbox"]["steps"]
+                     if "python tests/support/run-python-tests.py" in step.get("run", "")]
+        self.assertIn("--junit test-results/python.xml --ids test-results/python-ids.json", boundary["run"])
+        for job, artifact, paths in [
+            ("redlines", "fast-unit-results", ["test-results/fast-units.xml"]),
+            ("sandbox", "python-boundary-results", ["test-results/python.xml", "test-results/python-ids.json"]),
+        ]:
+            upload, = [s for s in jobs[job]["steps"] if s.get("with", {}).get("name") == artifact]
+            self.assertEqual(upload["with"]["path"].splitlines(), paths)
+            self.assertEqual(upload["with"]["if-no-files-found"], "error")
+            self.assertNotIn("continue-on-error", upload)
+
     def test_only_success_unblocks_the_next_level(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
         gate = jobs.pop("required-checks")
         self.assertCountEqual(gate["needs"], jobs)
         self.assertIn("always()", gate["if"])
         self.assertEqual(jobs["static"]["name"], "L0 · Static checks")
-        self.assertEqual(jobs["redlines"]["name"], "L1 · Red-line cases")
+        self.assertEqual(jobs["redlines"]["name"], "L1 · Red-line cases and fast units")
         self.assertEqual(jobs["base"]["name"], "L2 · Headless base")
         self.assertEqual(jobs["redlines"]["needs"], "static")
         self.assertIn("python tests/support/redlines.py", [s.get("run") for s in jobs["redlines"]["steps"]])
