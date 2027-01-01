@@ -98,6 +98,9 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     if (starting) {
       assert.match(first.system, /delegate.*bot_id=new.*role/);
       assert.match(first.system, /explicitly reserved for you/);
+      assert.match(first.system, /before calculating.*single fact or operation/);
+      assert.match(first.system, /comparing alternatives or checking constraints.*delegate with bot_id=new/);
+      assert.match(first.system, /without solving it first/);
     }
     assert.ok(!first.system.includes("When the host has scheduled speakers"));
     assert.doesNotMatch(first.system, /invite.*separate line: @Name/);
