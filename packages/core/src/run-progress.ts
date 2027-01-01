@@ -1,6 +1,7 @@
 import type { RunProgressKind, RunState } from "@hyperbot/contracts";
 import type { ToolCallFingerprint } from "./run-continuation.js";
 
+export const runProgressBinding = "hyperbot:run-progress:v1";
 export const defaultProgressCheckinMs = 90_000;
 export const defaultProgressThrottleMs = 0;
 export const defaultMaxProgressUpdates = 24;

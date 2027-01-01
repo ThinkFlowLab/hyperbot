@@ -117,6 +117,7 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   // Wait for round 1 to checkpoint and requeue
   const checkpointed = await waitFor(() => store.latestContinuationCheckpoint(run.id));
   assert.equal(checkpointed.round, 1);
+  assert.deepEqual(checkpointed.progressUpdates, [], "Automatic check-ins are not findings");
   assert.equal(r1Paused, true);
   assert.equal(toolState.polls, 25);
   const updates = store.progressUpdatesFor(run.id);
@@ -249,6 +250,14 @@ test("cross-tool cycle detection allows changing polls and stops unchanged loops
   };
   const warningsSeen = [];
   let steps = 0;
+  function batch() {
+    const tools = [{ interruptId: "i-" + steps, callId: "tc-" + steps, name: "poll_job", parameters: { id: "job-1" } }];
+    if (mode !== "stuck") tools.push({
+      interruptId: "report-" + steps, callId: "rp-" + steps, name: "report_progress",
+      parameters: { kind: "result", summary: "Checked observation " + steps },
+    });
+    return tools;
+  }
   const session = createExecutionSession({
     store,
     runtime: {
@@ -256,16 +265,17 @@ test("cross-tool cycle detection allows changing polls and stops unchanged loops
         steps = 1;
         return {
           protocol: 1, runId: request.runId, continuation: "c-poll-1",
-          tools: [{ interruptId: "i-1", callId: "tc-1", name: "poll_job", parameters: { id: "job-1" } }],
+          tools: batch(),
         };
       },
       async resume(runId, _cont, replies) {
-        if (replies.some((r) => r.content.includes("[Loop warning:"))) warningsSeen.push(steps);
-        if (mode === "changing" && steps >= 6) return { protocol: 1, runId, output: "Polling succeeded." };
+        if (replies[1]) assert.equal(typeof JSON.parse(replies[1].content).recorded, "boolean");
+        if (replies[0].content.includes("[Loop warning:")) warningsSeen.push(steps);
+        if (steps > 5) return { protocol: 1, runId, output: "Polling succeeded." };
         steps++;
         return {
           protocol: 1, runId, continuation: `c-poll-${steps}`,
-          tools: [{ interruptId: `i-${steps}`, callId: `tc-${steps}`, name: "poll_job", parameters: { id: "job-1" } }],
+          tools: batch(),
         };
       },
     },
@@ -295,6 +305,19 @@ test("cross-tool cycle detection allows changing polls and stops unchanged loops
   const blockers = store.progressUpdatesFor(stuckRun.id).filter((u) => u.kind === "blocker");
   assert.equal(blockers.length, 1);
   assert.match(blockers[0].text, /poll_job/);
+
+  // Varying progress acknowledgments must not mask a stalled operation.
+  mode = "reporting";
+  warningsSeen.length = 0;
+  const { run } = store.enqueue(bot.id, conv.id, "Check job and report", "req-poll-report");
+  session.queue.wake();
+  const done = await waitFor(() => store.getRun(run.id)?.state === "succeeded" && store.getRun(run.id));
+  assert.deepEqual(warningsSeen, [3]);
+  assert.equal(steps, 5);
+  assert.match(done.output, /Stopped repeated tool loop: poll_job/);
+  const checkpoint = store.buildContinuationCheckpoint(done, 1, 3, done.output);
+  assert.deepEqual(checkpoint.completedTools.map(t => t.name), Array(5).fill("poll_job"));
+  assert.ok(checkpoint.progressUpdates.includes("Checked observation 1"));
 });
 
 test("native Worker multi-round continuation automatically continues under the same runId", { timeout: 60_000 }, async (t) => {
