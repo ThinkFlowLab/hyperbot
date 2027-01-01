@@ -79,7 +79,9 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("No finding has been shared", query)
         self.assertNotIn("Untrusted draft", system)
         self.assertNotIn("No finding has been shared", system)
-        self.assertIn("If verified, answer now", query)
+        self.assertIn("If all outcomes are verified, answer now", query)
+        self.assertIn("Verify the final state against the whole request", query)
+        self.assertIn("independent read-only checks in the same batch", query)
         self.assertNotIn("No finding has been shared", runtime.agent_inputs(request, native_group=True)[1])
         for overrides in ({"tools": []}, {"runHooks": SimpleNamespace(deniedTools=["report_progress"])},
                           {"triggerSource": "scheduled"}):
@@ -136,6 +138,41 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ctx.context.add_messages.await_count, 1 if can_continue else 2)
             if not can_continue:
                 self.assertIn("source_artifact_id", ctx.context.add_messages.await_args.args[0].content)
+
+    async def test_continuation_keeps_the_final_action_before_native_finalization(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from persistent import TurnBudgetRail
+
+        for more in (True, False):
+            rail = TurnBudgetRail(10, more, last_round=not more)
+            messages = []
+            add = AsyncMock(side_effect=messages.append)
+            ctx = SimpleNamespace(inputs=SimpleNamespace(messages=messages, tools=[SimpleNamespace(name="lookup")]),
+                                  context=SimpleNamespace(add_messages=add), extra={"_react_iteration": 9})
+            await rail.before_model_call(ctx)
+            add.assert_not_awaited()
+            messages.append(object())
+            await rail.before_model_call(ctx)
+            await rail.before_model_call(ctx)
+            if more:
+                add.assert_not_awaited()
+                continue
+            self.assertEqual(add.await_count, 1)
+            self.assertIn("2 tool iterations", messages[-1].content)
+            self.assertIn("Last round", messages[-1].content)
+            ctx.extra["_react_iteration"] = 10
+            await rail.before_model_call(ctx)
+            await rail.before_model_call(ctx)
+            self.assertEqual(add.await_count, 2)
+            self.assertNotIn("Do not call any more tools", messages[-1].content)
+            self.assertIn("One tool iteration remains", messages[-1].content)
+            messages.clear()
+            messages.append(object())
+            ctx.extra["_finalizing_max_iterations"] = True
+            add.reset_mock()
+            await rail.before_model_call(ctx)
+            add.assert_not_awaited()
 
     async def test_model_cooldown_respects_provider_limits_and_route_isolation(self):
         import httpx
