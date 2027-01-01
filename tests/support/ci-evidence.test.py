@@ -63,12 +63,13 @@ class EvidenceTests(unittest.TestCase):
             self.assertIn("DeepSeek (live) — passed", text)
             self.assertIn("Composio (live) — not run", text)
             self.assertNotIn("private", text)
-        with patch.dict(os.environ, NIGHTLY_GAIA="14", NIGHTLY_INTEGRATION="15"), patch.object(
+        with patch.dict(os.environ, CHANNEL="nightly", NIGHTLY_GAIA="14", NIGHTLY_INTEGRATION="15",
+                        GAIA_STATUS="success", INTEGRATION_STATUS="success"), patch.object(
                 release, "gh", return_value=json.dumps({"workflow_runs": [{**run, "id": 16}, run]})), patch.object(
                 release, "download", return_value=[score, source]) as download:
             text = release.notes("org/repo", "abc", 10, 2)
             self.assertIn("runs/14) scored", text)
-            self.assertIn("runs/15) passed", text)
+            self.assertIn("runs/15) — success", text)
             self.assertNotIn("runs/16", text)
             download.assert_called_once_with(14, "gaia-validation-aggregate", "summary.json", "provenance.json")
         for change in [dict(event="pull_request"), dict(head_sha="other"), dict(run_attempt=2),
@@ -115,6 +116,20 @@ class EvidenceTests(unittest.TestCase):
                 self.assertIn("100.00 weighted tokens", text)
                 self.assertIn(f"quality {quality}, unit cost {usage}", text)
                 self.assertIn("workflow failed", text)
+            with patch.dict(os.environ, REQUIRE_STABLE="true", NIGHTLY_GAIA="14"):
+                with self.assertRaisesRegex(SystemExit, "complete"):
+                    render()
+                run["conclusion"] = "success"
+                baseline.write_text(json.dumps(dict(pinned, correct=143)))
+                with self.assertRaisesRegex(SystemExit, "quality regression"):
+                    render()
+                baseline.write_text(json.dumps(pinned))
+                self.assertIn("+0 correct", render())
+                source["modified"] = True
+                with self.assertRaisesRegex(SystemExit, "complete"):
+                    render()
+                source["modified"] = False
+                run["conclusion"] = "failure"
             source["concurrency"] = 5
             self.assertIn("comparison unavailable", render())
             self.assertIn("100.00 weighted tokens", render())
@@ -130,6 +145,15 @@ class EvidenceTests(unittest.TestCase):
             score["states"]["timed_out"] = 1
             self.assertIn("1 encountered infrastructure errors", render())
             self.assertIn("comparison unavailable", render())
+
+    def test_nightly_never_borrows_a_score_or_claims_failed_checks_passed(self):
+        with patch.dict(os.environ, CHANNEL="nightly", NIGHTLY_INTEGRATION="10", NIGHTLY_GAIA="",
+                        INTEGRATION_STATUS="failure", GAIA_STATUS="different commit"), patch.object(release, "gh") as gh:
+            text = release.notes("org/repo", "abc", 11, 1)
+            self.assertIn("runs/10) — failure", text)
+            self.assertIn("GAIA — different commit", text)
+            self.assertIn("first pass unavailable", text)
+            gh.assert_not_called()
 
     def test_release_source(self):
         run = dict(id=14, event="push", head_branch="main", head_sha="abc", head_repository={"full_name": "org/repo"},
