@@ -710,9 +710,11 @@ class JiuwenRuntime:
         )
         if not (native_group or prior_progress or prior_result_first) and "report_progress" in offered:
             sections.append(
-                "For extended work, use report_progress after the first verified finding and at significant "
-                "milestones, changes of plan or blockers. Say what you found and what you will do next, "
-                "in the user's language. Skip routine steps, duplicate notices and short or answer-only tasks. "
+                "For multi-step work, call report_progress as soon as the first meaningful result is verified. "
+                "For sequential reads such as a long document or paginated data, report an interim finding "
+                "by the third read if more work remains. Give a verified partial result and what is next, "
+                "in the user's language. Report further significant findings, plan changes and blockers. "
+                "Skip routine steps, duplicate notices and short or answer-only tasks. "
                 "Continue working without waiting for a reply. Use the available tools until the requested "
                 "outcome is verified, a real blocker needs user input, or you must stop. "
                 "Do not end the task with a promise to continue later."

@@ -1,4 +1,5 @@
 import type { RunProgressKind, RunState } from "@hyperbot/contracts";
+import type { ToolCallFingerprint } from "./run-continuation.js";
 
 export const defaultProgressCheckinMs = 90_000;
 export const defaultProgressThrottleMs = 0;
@@ -142,6 +143,29 @@ export function evaluateProgressUpdate(
   }
 
   return { accept: true, text, dedupeKey };
+}
+
+// A model may keep reading without reporting. Count distinct completed
+// reads in the existing loop-detection window, never exposing the contents.
+export function firstReadCheckin(
+  recent: readonly ToolCallFingerprint[], batchSize: number, prompt: string, policy: ProgressPolicy = {},
+): string | undefined {
+  if (recent.length < 4 || (policy.checkinIntervalMs ?? defaultProgressCheckinMs) <= 0) return;
+  if (/只(?:需)?(?:输出|回复|返回)|不要(?:汇报|报告)|无需(?:汇报|报告)|(?:answer|result) only|no (?:updates|commentary)|only (?:return|output|reply)/iu.test(prompt)) return;
+  const reads = new Set<string>();
+  for (const [index, call] of recent.entries()) {
+    if (index === recent.length - batchSize && reads.size >= 4) return;
+    if (call.name === "report_progress") return;
+    if (call.read && call.ok) reads.add(call.name + ":" + call.argsHash);
+  }
+  if (reads.size < 4) return;
+  const zh = detectProgressLocale(prompt) === "zh";
+  if (batchSize > recent.length) {
+    return zh ? "已完成多次读取，正在继续处理。" : "Several reads have finished. I'm continuing with the task.";
+  }
+  return zh
+    ? `已完成 ${reads.size} 次读取，正在继续处理。`
+    : `Finished ${reads.size} reads. I'm continuing with the task.`;
 }
 
 export function isCheckinDue(input: {

@@ -1,4 +1,4 @@
-import { canContinueRun, defaultMaxContinuationRounds, defaultProgressCheckinMs, detectToolCycle, formatCheckinText, formatCycleBlockerText, isCheckinDue, type ContinuationPolicy, type ProgressPolicy } from "@hyperbot/core";
+import { canContinueRun, defaultMaxContinuationRounds, defaultProgressCheckinMs, detectToolCycle, firstReadCheckin, formatCheckinText, formatCycleBlockerText, isCheckinDue, type ContinuationPolicy, type ProgressPolicy } from "@hyperbot/core";
 import { roomChoice, roomChoicePrompt } from "@hyperbot/agent-core";
 import { workspaceOffers, harnessOffers, supportsTools, toolRevision, type HarnessTools } from "./harness-tools.js";
 import { harnessOutput, readHarnessFiles } from "./harness-files.js";
@@ -1180,7 +1180,15 @@ export class Queue {
       ...(call.imageRef ? { imageRef: call.imageRef } : {}),
     }));
     if (this.isContinuationEligible(run) && replies.length) {
-      const cycle = detectToolCycle(this.store.recentToolFingerprints(run.id, run.attempt ?? 0), this.continuationPolicy);
+      const recent = this.store.recentToolFingerprints(run.id, run.attempt ?? 0);
+      const cycle = detectToolCycle(recent, this.continuationPolicy);
+      if (cycle.status === "ok" && prepared?.tools.has("report_progress")
+          && !prepared.hooks?.deniedTools.includes("report_progress")) {
+        const text = firstReadCheckin(recent, replies.length, run.input, this.progressPolicy);
+        if (text && !this.store.getRun(run.id)?.progressUpdates?.length) {
+          this.store.recordRunProgress(run.id, { kind: "checkin", text, dedupeKey: "first-reads" }, this.progressPolicy);
+        }
+      }
       if (cycle.status === "warn") {
         const last = replies[replies.length - 1]!;
         last.content = `${last.content}\n[Loop warning: repeated identical ${cycle.tool} call returned unchanged results (${cycle.repeats}x). Change approach, use a different tool, or report the blocker.]`;

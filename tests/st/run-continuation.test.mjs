@@ -119,6 +119,9 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   assert.equal(checkpointed.round, 1);
   assert.equal(r1Paused, true);
   assert.equal(toolState.polls, 25);
+  const updates = store.progressUpdatesFor(run.id);
+  assert.deepEqual(updates.map((u) => u.kind), ["checkin"]);
+  assert.doesNotMatch(updates[0].text, /16|poll_job/, "A truncated window cannot give an exact count");
   assert.equal(toolState.writes.length, 1);
   // Stop before round 2 executes to simulate restart between rounds
   await session.close();

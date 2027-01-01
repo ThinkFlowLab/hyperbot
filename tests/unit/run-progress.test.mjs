@@ -7,6 +7,7 @@ import {
   formatInstantStatusReply,
   evaluateProgressUpdate,
   formatCheckinText,
+  firstReadCheckin,
   friendlyToolActivity,
   isCheckinDue,
   redactProgressText,
@@ -168,4 +169,22 @@ test("formatInstantStatusReply and formatCancelConfirmation speak plainly withou
 
   assert.match(formatCancelConfirmation("停下"), /已经停下来了/);
   assert.match(formatCancelConfirmation("stop"), /stopped/i);
+});
+
+test("an early check-in counts only distinct successful reads when no milestone was sent", () => {
+  const reads = Array.from({ length: 5 }, (_, i) =>
+    ({ name: "private_records", argsHash: String(i), resultHash: "hidden", ok: true, read: true }));
+  const first = reads.slice(0, 3);
+  const check = (calls, prompt = "核对账单", policy) => firstReadCheckin(calls, 1, prompt, policy);
+  assert.equal(check(first), undefined);
+  for (const last of [first[0], { ...reads[3], ok: false }, { ...reads[3], read: false },
+      { ...reads[3], name: "report_progress" }]) {
+    assert.equal(check([...first, last]), undefined);
+  }
+  const four = reads.slice(0, 4);
+  assert.equal(check(four), "已完成 4 次读取，正在继续处理。");
+  assert.equal(check(four, "只输出金额"), undefined);
+  assert.equal(check(four, "Check receipts", { checkinIntervalMs: 0 }), undefined);
+  assert.equal(check(reads), undefined);
+  assert.match(firstReadCheckin(reads, 2, "Check receipts"), /5 reads/);
 });

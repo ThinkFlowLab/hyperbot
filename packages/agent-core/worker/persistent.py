@@ -219,6 +219,12 @@ class EvidenceFinalizationRail(DeepAgentRail):
     async def before_model_call(self, ctx):
         if ctx.extra.get("_finalizing_max_iterations") and self._state is not None:
             self._state["finalized_at_limit"] = True
+            if self._state.get("can_continue") and ctx.has_pending_steering():
+                # A last-step approval can queue an update after Core's final
+                # steering drain. Release only this invocation's copy so Core
+                # can finalize the checkpoint. The host keeps it unacknowledged
+                # and HostSteeringRail pulls it again in the next round.
+                ctx.drain_steering()
 
 
 class TurnBudgetRail(DeepAgentRail):
@@ -951,7 +957,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             history = {key: data.pop(key) for key in ("history_summaries", "prior_turns") if key in data}
             prefix = history_messages(history.get("history_summaries"), history.get("prior_turns", []))
             query = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-        finalization_state = {}
+        finalization_state = {"can_continue": (request.continuationRemainingRounds or 0) > 0}
         context = PersistentBuildContext(
             execution=execution,
             session=create_agent_session(session_id=execution.session_id, card=spec.card, checkpointer=NoopCheckpointer()),

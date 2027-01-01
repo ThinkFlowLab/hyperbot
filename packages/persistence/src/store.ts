@@ -5036,13 +5036,14 @@ export class Store implements MemoryStore {
   }
 
   recentToolFingerprints(runId: string, attempt: number, limit = 16): ToolCallFingerprint[] {
-    const rows = this.db.all<{ name: string; parameters: string; status: string; content: string | null }>(`
-      SELECT name, parameters, status, content FROM tool_calls
+    const rows = this.db.all<{ name: string; effect: string | null; parameters: string; status: string; content: string | null }>(`
+      SELECT name, effect, parameters, status, content FROM tool_calls
       WHERE run_id = ? AND attempt = ? AND status IN ('complete', 'failed')
       ORDER BY rowid DESC LIMIT ?
     `, runId, attempt, limit).reverse();
     return rows.map((row) => ({
       name: row.name,
+      read: row.effect === "read",
       argsHash: createHash("sha256").update(row.parameters ?? "").digest("hex").slice(0, 16),
       resultHash: createHash("sha256").update(`${row.status}:${row.content ?? ""}`).digest("hex").slice(0, 16),
       ok: row.status === "complete",

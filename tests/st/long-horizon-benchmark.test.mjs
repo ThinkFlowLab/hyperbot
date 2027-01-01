@@ -222,19 +222,28 @@ test("long-horizon expanded catalog ST verifies new tau2 fault recovery, appworl
   {
     let step = 0;
     let checkedChangelog = false;
+    let verified = false;
     const model = await startFakeModel(t, (body, res) => {
       step++;
       const id = `release-${step}`;
       const serialized = JSON.stringify(body.messages);
-      if (step > 2 && serialized.includes("CHANGELOG.md")) {
+      if (!body.tools?.length) {
+        return modelReply(res, body, { role: "assistant", content: "Checkpoint saved. Continue verification." }, { id, model: "lh-fixture" });
+      }
+      if (step === 1) return toolCallReply(res, body, id, "lh_inspect", { scope: "files" });
+      // The correction arrives during approval of the last tool in this round.
+      if (step === 2) return toolCallReply(res, body, id, "lh_mutate", { action: "patch_file", target: "dist/manifest.json", value: "0.0.4" });
+      if (!verified) {
+        verified = true;
+        return toolCallReply(res, body, id, "lh_mutate", { action: "verify_workspace" });
+      }
+      if (serialized.includes(termRelease.steeringPrompt)) {
         if (!checkedChangelog) {
           checkedChangelog = true;
           return toolCallReply(res, body, id, "lh_mutate", { action: "check_changelog", target: "CHANGELOG.md" });
         }
         return modelReply(res, body, { role: "assistant", content: "Recorded CHANGELOG.md verification." }, { id, model: "lh-fixture" });
       }
-      if (step === 1) return toolCallReply(res, body, id, "lh_mutate", { action: "patch_file", target: "dist/manifest.json", value: "0.0.4" });
-      if (step === 2) return toolCallReply(res, body, id, "lh_mutate", { action: "verify_workspace" });
       return modelReply(res, body, { role: "assistant", content: "Manifest patched and bundle verified." }, { id, model: "lh-fixture" });
     });
 
@@ -242,10 +251,11 @@ test("long-horizon expanded catalog ST verifies new tau2 fault recovery, appworl
       model: { name: "lh-fixture", url: model.url, key: "local-fixture" },
       task: termRelease,
       arm: "continuation-on",
-      maxIterations: 4,
+      maxIterations: 2,
       maxContinuationRounds: 2,
     });
     assert.equal(row.passed, true, JSON.stringify(row));
+    assert.equal(row.continuationRounds, 2);
     assert.equal(row.recoveredFromFault, true);
     assert.equal(row.zeroDuplicateWrites, true);
     rows.push(row);

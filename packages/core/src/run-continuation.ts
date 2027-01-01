@@ -51,6 +51,7 @@ export function canContinueRun(input: ContinuationEligibilityInput): Continuatio
 }
 
 export interface ToolCallFingerprint {
+  read?: boolean;
   name: string;
   argsHash: string;
   resultHash: string;

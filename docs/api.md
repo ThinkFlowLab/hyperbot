@@ -652,6 +652,14 @@ Use `replyToMessageId` to quote a message in the same conversation. Use `artifac
 
 ## Events and actions
 
+In a personal chat, read `progressUpdates` on the run for intermediate results.
+The Worker can call `report_progress` while it continues working. With automatic
+continuation and check-ins enabled, a quiet run can also emit a `checkin` after
+four distinct successful reads or 90 seconds of silence by default. A check-in
+reports activity only. Use the final run state and output to determine completion.
+Automatic continuation keeps the run ID and preserves pending owner updates,
+including edits submitted during approval of the last tool in a round.
+
 The run owner can read execution metadata using `client.executionEvents(runId, cursor, signal)` or
 `GET /v1/runs/:id/execution-events`. Use the last event ID from this stream as its next cursor.
 A `tool.state_changed` event with status `skipped` means the call was ready

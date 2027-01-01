@@ -131,3 +131,18 @@ test("all 15 tasks execute cleanly through lh_mutate with transient fault recove
     assert.equal(scored.zeroDuplicateWrites, true, `Task ${task.id} had duplicate writes`);
   }
 });
+
+test("rejected benchmark mutations leave both state and write counts intact", async (t) => {
+  const file = join(await testDirectory(t, "invalid-lh-"), "state.json");
+  for (const [taskId, params] of [
+    ["terminal-config-migration", { action: "patch_file", target: "services/api.json", value: '{"schemaVersion":2}' }],
+    ["terminal-dependency-audit-fix", { action: "patch_file", target: "package.json", value: "{}" }],
+    ["tau2-retail-exchange-refund", { action: "issue_refund", target: "ORD-310", amount: 34 }],
+    ["appworld-bill-split-settlement", { action: "record_balance", target: "Dan", value: "100" }],
+  ]) {
+    const [task] = createTrackTasks("all", { taskId });
+    saveTaskState(file, task.initialState);
+    assert.equal(executeLongHorizonTool(file, "lh_mutate", params).isError, true);
+    assert.deepEqual(loadTaskState(file), task.initialState);
+  }
+});
