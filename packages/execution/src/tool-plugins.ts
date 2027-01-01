@@ -184,7 +184,7 @@ export function createRunTools({ store, memories, retriever, artifacts, computer
   ].filter((provider) => provider !== undefined), [
     features.enabled("bot-memory") ? selected.memorySearch : undefined,
     features.privateMessaging ? selected.handoff : undefined,
-    features.enabled("bot-creation") ? selected.botCreation : undefined, selected.attachments, new RunProgressTools(store), connector, submitted,
+    features.enabled("bot-creation") ? selected.botCreation : undefined, selected.attachments, features.enabled("bot-creation") && features.enabled("bundled-tools") ? new RunProgressTools(store) : undefined, connector, submitted,
     ...(enabledLocal ? scopedToolProviders : []),
   ].filter((provider) => provider !== undefined), bindings, connector);
   return { registry, desktopTools, desktopBinding: (desktopTools && bindings.get(desktopTools)) ?? null };

@@ -27,7 +27,7 @@ export class RunProgressTools implements ScopedToolProvider {
   constructor(private readonly store: RuntimeStore) {}
 
   definitions(scope: ToolScope): readonly BoundTool[] {
-    if (!scope.conversationId || scope.groupId || scope.hostExecution || !scope.runId) return [];
+    if (!scope.conversationId || scope.groupId || scope.appId || scope.hostExecution || !scope.runId) return [];
     const run = this.store.getRun(scope.runId);
     if (!run || run.groupId || run.parentRunId || !run.conversationId) return [];
     if (this.store.specialist(scope.runId) || this.store.privateBotSender?.(scope.runId)) return [];
