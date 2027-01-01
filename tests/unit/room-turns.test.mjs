@@ -69,6 +69,110 @@ test("room addresses respect explicit scope, quoted speech, names, email and amb
   assert.deepEqual(addresses("@everyone Hi\nAsk @Atlas\n> @Reviewer\n@Editor, your view?", bots, "bot"), [c]);
 });
 
+test("only the live selector can end an open turn without replying", async t => {
+  const { store, id, post, bots: [a, b], finish } = await room(t);
+  const op = { operation: "quietRoom" };
+  const original = post("Solo una anotación. Que nadie conteste.", "unique");
+  const first = store.claim();
+  chooseRoom(store, first, [b.id], false);
+  assert.equal(store.agentStateOperation({ ...first, leaseId: "expired" }, op), undefined);
+  assert.equal(store.agentStateOperation(first, op), true);
+  store.releaseRunLease(first);
+  assert.equal(store.getRun(first.id).state, "succeeded");
+  assert.deepEqual(store.groupChatPage(id).messages.map(m => m.id), [original.message.id]);
+  assert.equal(post(original.message.text, "unique").runs[0].id, first.id);
+  assert.equal(store.claim(), undefined);
+  post("@Atlas ask Reviewer to check");
+  const directed = store.claim();
+  chooseRoom(store, directed, [b.id], false);
+  assert.equal(store.agentStateOperation(directed, op), false);
+  finish(directed, "Done");
+  const quote = store.groups.replyForRun(id, directed.id);
+  for (const text of ["@Atals 请核对。", "＠Reviewre, check.", "@Atals. Check."]) {
+    const saved = post(text, text, quote.id);
+    assert.deepEqual(saved.message.routing, { kind: "quiet", botIds: [] });
+    assert.deepEqual(saved.runs, []);
+  }
+  const reply = post("Follow up", "follow", quote.id);
+  assert.equal(reply.runs[0].botId, a.id);
+  const next = store.claim();
+  chooseRoom(store, next, [b.id], false);
+  assert.equal(store.agentStateOperation(next, op), false);
+  finish(next, "Here");
+});
+
+test("inline mentions are references until assigned, independent of language", async t => {
+  const { store, post, bots: [a, b, c], finish, addresses } = await room(t);
+  const members = [a, b, c];
+  for (const input of ["@Atlas 只回复确认，不要 @everyone 。", "@Atlas 不要@Reviewer参与。",
+    "@Atlas solo tú, sin avisar a @Reviewer.", "@Atlas parler de @Reviewer et de @Editor",
+    "@Atlas Please have @Reviewer verify this.", "@Atlas 读例子 'ask @Reviewer here'",
+    "@Atlas 発言はあなただけで @Editor には回さないで"]) {
+    assert.deepEqual(addresses(input, members, "user"), [a.id], input);
+  }
+  assert.deepEqual(addresses("@全员 汇报", members, "user"), members.map(m => m.id));
+  assert.deepEqual(addresses("**@Reviewer** Hi", members, "user"), [b.id]);
+  assert.deepEqual(addresses("@Reviewer/@Atlas Hi", members, "user"), [b.id, a.id]);
+  assert.deepEqual(addresses("@Reviewer review. @Atlas edit.", members, "user"), [b.id, a.id]);
+  assert.deepEqual(addresses("https://example.org/@Reviewer", members, "user"), []);
+  const msg = post("@Atlas 回答，不要@Reviewer参与。");
+  assert.deepEqual(msg.runs.map(r => r.botId), [a.id]);
+  const lead = store.claim();
+  chooseRoom(store, lead, [b.id, c.id], false);
+  const key = `pa:${lead.botId}:${store.nativeAgentSessionId(lead)}:hyperbot_room`;
+  store.agentStateOperation(lead, { operation: "put", key, data: { encoding: "text", data: "direct" } });
+  assert.deepEqual(store.invitationTargets(lead.id), []);
+  finish(lead, "@Reviewer join\n@Editor please check", 1, 2);
+  assert.equal(store.claim(), undefined);
+  post("@Atlas in your reply invite @Reviewer to check the result.");
+  finish(store.claim(), "Ready.\n@Reviewer please check", 1);
+  const next = store.claim();
+  assert.equal(next.botId, b.id);
+  finish(next, "Checked.");
+  assert.equal(store.claim(), undefined);
+  post("@Atlas draft and have @Reviewer follow with an independent check.");
+  const start = store.claim();
+  assert.equal(chooseRoom(store, start, [b.id, c.id], false).openFloor.directed, true);
+  assert.equal(store.agentStateOperation(start, { operation: "selectSpeakers", names: [a.name, b.name] }), true);
+  store.releaseRunLease(start);
+  for (const bot of [a, b]) {
+    const next = store.claim();
+    assert.equal(next.botId, bot.id);
+    finish(next, "Published.");
+  }
+  assert.equal(store.claim(), undefined);
+});
+
+test("word boundaries and longest unique names handle compact addresses", async t => {
+  const { addresses } = await room(t);
+  const bots = ["小苏", "小苏助理", "Writer", "田中"].map(name => ({ id: name, name }));
+  for (const input of ["@小苏把这个转换成表格", "＠小苏，核实", "@小苏🙏", "@小苏帮我看看"]) {
+    assert.deepEqual(addresses(input, bots, "user"), ["小苏"]);
+  }
+  assert.deepEqual(addresses("@小苏助理请复核", bots, "user"), ["小苏助理"]);
+  assert.deepEqual(addresses("@Writer帮我写一句", bots, "user"), ["Writer"]);
+  assert.deepEqual(addresses("@田中お願いします", bots, "user"), ["田中"]);
+  for (const input of ["@WriterExtra", "hello@Writer.com", "「@小苏帮我」", "> @小苏帮我"]) {
+    assert.deepEqual(addresses(input, bots, "user"), []);
+  }
+  assert.deepEqual(addresses("@小苏帮我", bots, "bot"), []);
+});
+
+test("compound handles cannot wake a shorter member or broadcast to the room", async t => {
+  const { addresses, bots, post } = await room(t);
+  for (const token of ["Atlas-Ops", "Atlas.team", "Atlas+ops", "Atlas_qa", "Atlas@host", "Atlas/sdk",
+    "Atlas--2", "Atlas－部署", "Atlas.研究", "Atlas．研究", "everyone.team", "all.hands"]) {
+    const text = "@" + token + " report";
+    for (const author of ["user", "bot"]) assert.deepEqual(addresses(text, bots, author), [], text);
+    assert.deepEqual(post(text).runs, [], text);
+    const peer = { name: token, id: "full" };
+    assert.deepEqual(addresses(text, [...bots, peer], "user"), [peer.id], text);
+  }
+  assert.deepEqual(addresses("@Atlas. Ready?", bots, "user"), [bots[0].id]);
+  assert.deepEqual(addresses("Review now. @Atlas.研究请复核", [...bots, { id: "cn", name: "Atlas.研究" }], "user"), ["cn"]);
+  assert.deepEqual(addresses("@Atlas/@Reviewer", bots, "user"), bots.slice(0, 2).map(b => b.id));
+});
+
 test("a public invitation relays the draft once, with a stable human dispatch and no late history", async t => {
   const { store, id, bots: [a, b, c], post, finish } = await room(t);
   const start = post("@Atlas 写一首诗");
@@ -378,6 +482,7 @@ test("steering invalidates a pending selection before any teammate is scheduled"
   const update = store.steerConversation(id, true, localAdmin, "change", "Actually, stop here.", [], () => true);
   assert.equal(update.dispatch.steering.runId, lead.id);
   assert.equal(store.agentStateOperation(lead, { operation: "selectSpeakers", names: [b.name] }), false);
+  assert.equal(store.agentStateOperation(lead, { operation: "quietRoom" }), false);
   finish(lead, "Stopping.");
   assert.equal(store.claim(), undefined);
 });
@@ -385,6 +490,7 @@ test("steering invalidates a pending selection before any teammate is scheduled"
 test("repeating a quoted address does not invite a peer, but a direct invitation still works", async t => {
   const { store, post, finish, bots: [, b] } = await room(t);
   for (const text of ['@Atlas Repeat “@Reviewer Please respond”', '@Atlas Explain `@Reviewer Please respond`',
+    "@Atlas Quote 'call @Reviewer'",
     '@Atlas Translate\n> @Reviewer Please respond']) {
     post(text);
     finish(store.claim(), "@Reviewer Please respond");
@@ -545,6 +651,9 @@ test("mentions only keeps unaddressed messages quiet but permits direct and quot
   const run = store.claim();
   finish(run, "Here");
   const quote = store.groups.replyForRun(id, run.id);
+  const su = store.createBot("小苏", "Help");
+  store.groups.addMember(id, "bot", su.id);
+  assert.equal(post("@小苏帮我写一句广告语。").runs[0].botId, su.id);
   assert.equal(post("Follow up", "q", quote.id).runs[0].botId, a.id);
   assert.equal(post("Thank you").runs.length, 0);
   store.updateGroupSettings(id, localAdmin.userId, { mentionsOnly: false });
@@ -585,6 +694,22 @@ test("even changing invitation text has a finite public round budget", async t =
   post("@Atlas start");
   for (let i = 0; i < 32; i++) finish(store.claim(), (i % 2 ? "@Atlas " : "@Reviewer ") + i, i % 2 ? 0 : 1);
   assert.equal(store.claim(), undefined);
+});
+
+test("the native selector and speaker opt into public roles together", async t => {
+  const { store, id, bots: [a, b], post } = await room(t);
+  const set = (bot, label) => store.updateGroupSettings(id, localAdmin.userId, { botRole: { botId: bot.id, label } });
+  set(a, "Editor");
+  set(b, "Reviewer");
+  post("Who can help?");
+  const run = store.claim();
+  const legacy = chooseRoom(store, run, [b.id], false);
+  assert(!("roles" in legacy.openFloor) && !("responsibility" in legacy));
+  const read = () => store.agentStateOperation(run, { operation: "group", includeResponsibility: true });
+  assert.deepEqual(read().openFloor.roles, [{ name: a.name, label: "Editor" }, { name: b.name, label: "Reviewer" }]);
+  assert.equal(read().responsibility, "Editor");
+  set(a, "");
+  assert.equal(read().responsibility, null);
 });
 
 test("native context marks only queued visible requests and passes references without quote bodies", async t => {

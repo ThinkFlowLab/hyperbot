@@ -32,6 +32,26 @@ class HostGroupChat:
         self.background = None
         self.assignment = None
         self.message_context = True
+        self.turn = {}
+
+    def bind_turn(self, snapshot, source):
+        if "responsibility" in snapshot:
+            self.turn["responsibility"] = snapshot["responsibility"]
+        if source.sender_kind == "human" and any(
+                m["authorKind"] == "user" and m["authorId"] != source.sender_id for m in snapshot["messages"]):
+            self.turn.update(author=source.sender_name, authorId=source.sender_id)
+
+    def prepare_dialogue(self, session, bot_id):
+        self.attribute_dialogue(session, bot_id)
+        if not self.turn:
+            return
+        # Keep public labels and names out of system instructions. Place verified
+        # turn data next to the question, after history, without rewriting the question.
+        window = (session.get_state(CONTEXT_STATE_KEY) or {}).get(CONTEXT_ID) or {}
+        note = UserMessage(content=json.dumps({"room": self.turn}, ensure_ascii=False))
+        session.update_state({CONTEXT_STATE_KEY: {CONTEXT_ID: {
+            **window, "messages": [*(window.get("messages") or []), note],
+        }}})
 
     def attribute_dialogue(self, session, bot_id):
         """Project the current Bot's own public turns into Core's temporary window."""
@@ -60,22 +80,33 @@ class HostGroupChat:
                     and not item.queued_request and not item.attachment_refs and item.status == "normal"):
                 history.append(AssistantMessage(content=item.text))
             else:
-                history.append(UserMessage(content=window_assembly._group_line(item)))
+                line = window_assembly._group_line(item)
+                if item.sender_kind == "human" and "authorId" in self.turn:
+                    line = ("[Current requester] " if item.sender_id == self.turn["authorId"]
+                            else "[Other sender] ") + line
+                history.append(UserMessage(content=line))
         session.update_state({CONTEXT_STATE_KEY: {CONTEXT_ID: {
             **window, "messages": [*messages[:-1], *history],
         }}})
 
-    async def snapshot(self, *, deliveries=False):
+    async def snapshot(self, *, deliveries=False, responsibility=False):
         options = {"includeDeliveries": True, "includeProjectRefs": True} if deliveries else {}
         if self.message_context:
             options["includeMessageContext"] = True
+        if responsibility:
+            options["includeResponsibility"] = True
         try:
             data = await self.host.call("group", **options)
         except httpx.HTTPStatusError as exc:
             # During a rolling upgrade a v1 host can reject the optional field.
             # Retry this read only on a schema rejection, never on a lost grant.
-            if (not self.message_context or exc.response.status_code != 400
+            if (exc.response.status_code != 400
                     or exc.response.json() != {"error": "invalid_agent_state"}):
+                raise
+            if responsibility:
+                # Preserve quote and queued-message metadata on pre-label hosts.
+                return await self.snapshot(deliveries=deliveries)
+            if not self.message_context:
                 raise
             self.message_context = False
             options.pop("includeMessageContext")
@@ -150,6 +181,7 @@ def install_host_participation():
 _room_prompts = json.loads(Path(__file__).with_name("room-prompts.json").read_text(encoding="utf-8"))
 ROOM_CHOICE = _room_prompts["ROOM_CHOICE"]
 ROOM_VOICE = _room_prompts["ROOM_VOICE"]
+ROOM_ROLE = _room_prompts["ROOM_ROLE"]
 OPEN_TURN = _room_prompts["OPEN_TURN"]
 JOINT_TURN = _room_prompts["JOINT_TURN"]
 SCHEDULED_TURN = _room_prompts["SCHEDULED_TURN"]
@@ -198,6 +230,8 @@ async def room_choice(snapshot, model, host, speaker):
         "history": [{"from": m["authorName"], "text": m["text"][:500]} for m in recent],
         "new_message": {"from": snapshot["source"]["authorName"], "text": message["text"]},
     }
+    if message.get("roles"):
+        state["roles"] = message["roles"]
     try:
         helpers = getattr(host, "auxiliary_models", None)
         route = (helpers and helpers.roomRouting) or model.model_request_config.model_name
@@ -214,6 +248,14 @@ async def room_choice(snapshot, model, host, speaker):
             or not choice["intent"].strip()):
         return None
     audience, names = choice.get("audience"), choice.get("names", [])
+    if audience == "NONE":
+        if not message.get("directed") and choice.get("participation") == "silent" and choice.get("names") == []:
+            return audience
+        return None
+    if audience == "SOLO":
+        if message.get("directed") and choice.get("participation") == "individual" and choice.get("names") == []:
+            return audience
+        return None
     if audience == "ALL" and names == [] and choice.get("participation") == "collective":
         return None if message.get("directed") else audience
     if audience != "SELECT" or not isinstance(names, list) or not names:

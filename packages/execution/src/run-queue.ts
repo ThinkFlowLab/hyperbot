@@ -420,7 +420,7 @@ export class Queue {
             timeout, verifyRoute).catch(() => undefined);
           verifyRoute();
           const choice = !timeout.aborted && advice && roomChoice(advice, floor);
-          if (choice && group.apply(choice) && choice !== "ALL") return;
+          if (choice && group.apply(choice) && (choice === "NONE" || Array.isArray(choice))) return;
         }
         const files = await readHarnessFiles(this.registry, scope, inputArtifacts ?? [], signal);
         const input = delegatedInput ?? run.input;

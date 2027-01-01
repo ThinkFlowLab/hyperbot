@@ -678,6 +678,8 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
     assert.equal(await message(page).inputValue(), draft);
   }
   assert.equal(await page.locator("[data-unmention]").count(), 8);
+  const mode = page.getByLabel("Reply mode");
+  assert.equal(await mode.inputValue(), "sequential");
   assert(await trigger.isHidden());
   for (const [width, height] of [[320, 568], [740, 320]]) {
     await page.setViewportSize({ width, height });
@@ -686,6 +688,7 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await page.setViewportSize({ width: 320, height: 568 });
+  await mode.selectOption("parallel");
   await sendButton(page).click();
   const progress = page.locator(".group-progress").filter({ hasText: "8 parallel tasks" });
   try {
@@ -839,15 +842,27 @@ scenario("50f-reply-plan", "Mixed addresses require confirmation and preserve th
   await select(page, "Editorial team");
   await page.setViewportSize({ width: 320, height: 568 });
   const field = message(page);
+  await field.fill("@Atals check");
+  await page.locator("#reply-plan").filter({ hasText: "No matching Bot" }).waitFor();
+  await field.fill("@Atlas 只要你回答，不要 @everyone 。");
+  await page.locator("#reply-plan").filter({ hasText: "Replies · Atlas" }).waitFor();
+  assert.equal(await page.locator("#reply-mode").count(), 0);
+  await field.fill("");
   await field.pressSequentially("@Atlas");
   await field.press("Tab");
+  await field.fill("Please don't invite ");
+  await field.pressSequentially("@Qui");
+  await field.press("Tab");
+  assert.equal((await field.inputValue()).trim(), "Please don't invite @Quill");
+  assert.equal(await page.locator("[data-unmention]").count(), 1);
+  assert(await sendButton(page).isEnabled());
+  await field.fill("");
   await field.pressSequentially("@Quill Review");
   assert(await sendButton(page).isDisabled());
   assert.equal((await sdk.groupChat(group.id)).messages.length, 0);
   await button(page, "Include Quill").click();
   const mode = page.getByLabel("Reply mode");
-  assert.equal(await mode.inputValue(), "parallel");
-  await mode.selectOption("sequential");
+  assert.equal(await mode.inputValue(), "sequential");
   await page.getByLabel("Move Bot to start").selectOption(quill.id);
   await button(page, "Open navigation").click();
   await select(page, "Atlas");
@@ -868,10 +883,16 @@ scenario("50f-reply-plan", "Mixed addresses require confirmation and preserve th
   await mode.selectOption("parallel");
   await sendButton(page).click();
   await page.locator(".room-activity > summary").nth(1).filter({ hasText: /Atlas \+ Quill|Quill \+ Atlas/ }).waitFor();
+  await field.fill("@Atals check");
+  await page.locator("#reply-plan").filter({ hasText: "No matching Bot" }).waitFor();
+  await field.press("Enter");
+  await text(page, "No Bot assigned").waitFor();
+  const quiet = (await sdk.groupChat(group.id)).messages.find(m => m.text === "@Atals check");
+  assert.deepEqual(quiet.routing, { kind: "quiet", botIds: [] });
   await sdk.updateGroupSettings(group.id, { mentionsOnly: true });
   await page.locator("#reply-plan").filter({ hasText: "Mentions only" }).waitFor();
   await send(page, "Thanks");
-  await text(page, "No Bot assigned").waitFor();
+  await text(page, "No Bot assigned").nth(1).waitFor();
   assert.equal((await sdk.groupChat(group.id)).runs.length, 4);
 }, { ...members, routing: true });
 

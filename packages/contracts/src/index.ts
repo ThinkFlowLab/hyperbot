@@ -318,12 +318,20 @@ export interface ScheduleOccurrence {
 }
 export interface Group { id: string; name: string; ownerId: string }
 export type MemberKind = "user" | "bot";
-const separator = /^(?:$|[\s,，、:：!?！？。.;；])/u;
-// Only structural address positions dispatch. Prose around an @mention
-// is never classified as an invitation, a negation or an example.
-const invitationStart = /(?:^|[。！？!?；;])\s*$/u;
-const addressStart = /(?:^|[。！？!?；;，、,])\s*$/u;
-const broadcast = /^(?:everyone|all|所有人|全体成员)(?=$|[\s,，、:：!?！？。.;；])/iu;
+const roomWords = new Intl.Segmenter("und", { granularity: "word" });
+const roomSentences = new Intl.Segmenter("und", { granularity: "sentence" });
+const roomBroadcasts = ["everyone", "all", "所有人", "全体成员", "全员"];
+const addressMark = (c: string) => c === "@" || c === "＠";
+const addressSeparator = (c: string) => !c.trim() || ",，、:：!?！？。.;；".includes(c);
+
+// Word segmentation can split a single handle at punctuation. Keep joined
+// components together while allowing sentence punctuation and @A/@B lists.
+function continuesAddress(suffix: string, words: Intl.Segments, offset: number) {
+  if (suffix.startsWith("/") && addressMark(suffix.charAt(1))) return false;
+  let end = 0;
+  while (end < suffix.length && ".．-_+/@＠／－＿＋".includes(suffix.charAt(end))) end++;
+  return end > 0 && !!words.containing(offset + end)?.isWordLike;
+}
 
 // Prefer a unique exact spelling. A case-insensitive fallback is safe only
 // when it identifies a single member. Never break ties by roster position.
@@ -336,61 +344,109 @@ export function roomMember<T extends { name: string }>(members: readonly T[], na
 
 /** Resolve the entire audience before enforcing limits. Bot address highlighting is independent of invitation receipts. */
 export function groupAddresses(text: string, members: readonly { id: string; name: string }[], author: "bot" | "user", explicit = false) {
-  const ids = new Set<string>();
+  return groupAddressPlan(text, members, author, explicit).ids;
+}
+
+// Resolve addresses by position and roster identity. Never infer the author's
+// intent from the words next to a name. A list can start a sentence or line.
+export function groupAddressPlan(text: string, members: readonly { id: string; name: string }[], author: "bot" | "user", explicit = false) {
+  const ids = new Set<string>(), references = new Set<string>();
+  const human = author === "user";
   const names = members.map(({ id, name }) => ({ id, name: name.trim() }))
     .filter(({ name }) => name).sort((a, b) => b.name.length - a.name.length);
   const { addressedText } = roomProse(text);
+  let unmatched = false;
   for (const line of addressedText.split("\n")) {
-    if (/^\s*>|^ {4}/.test(line)) continue;
+    if (line.trimStart().startsWith(">") || line.startsWith("    ")) continue;
     const input = line.trim();
-    let identified = false;
-    if (author === "bot") {
-      // A model may repeat the exact roster identifier as part of a direct address.
-      for (const { id, name } of names) {
-        if (explicit && !/^[@＠]/u.test(input)) continue;
-        const bare = input.replace(/^[@＠]/u, "");
-        if (!bare.toLowerCase().startsWith(name.toLowerCase())) continue;
-        const suffix = bare.slice(name.length).trimStart().toLowerCase();
-        if (["(" + id.toLowerCase() + ")", "（" + id.toLowerCase() + "）"].some(token =>
-          suffix.startsWith(token) && separator.test(suffix.slice(token.length)))) {
-          ids.add(id);
-          identified = true;
-        }
+    if (!human) {
+      // Highlight a Bot's exact roster reference without scheduling a turn.
+      const marked = addressMark(input.charAt(0));
+      if (marked || !explicit) {
+        const bare = marked ? input.slice(1) : input;
+        const exact = names.find(({ id, name }) => {
+          if (bare.slice(0, name.length).toLowerCase() !== name.toLowerCase()) return false;
+          const suffix = bare.slice(name.length).trimStart().toLowerCase();
+          return ["(" + id.toLowerCase() + ")", "（" + id.toLowerCase() + "）"].some(token =>
+            suffix.startsWith(token) && addressSeparator(suffix.charAt(token.length)));
+        });
+        if (exact) { ids.add(exact.id); continue; }
       }
     }
-    let addressedThrough = 0;
-    for (const match of input.matchAll(/(?:^|[\s，、,：:。！？；;!?])([@＠])/gu)) {
-      const addressIndex = match.index + match[0].length - 1;
-      const prefix = input.slice(addressedThrough, addressIndex);
-      const tail = input.slice(match.index + match[0].length);
-      // A standalone broadcast is an explicit audience token. Keep the
-      // recipient limit active even when the first token follows prose.
-      if (broadcast.test(tail)) {
-        if (author === "user" && (!ids.size || addressStart.test(prefix))) return members.map(({ id }) => id);
-        continue;
-      }
-      if (!(author === "bot" ? invitationStart : addressStart).test(prefix)) continue;
-      // An explicit roster ID already resolved this leading address.
-      if (identified && match.index === 0) continue;
-      const folded = tail.toLowerCase();
-      const found = names.find(({ name }) => folded.startsWith(name.toLowerCase()) && separator.test(tail.slice(name.length)));
-      if (!found) continue;
-      const member = roomMember(names, tail.slice(0, found.name.length));
-      if (member) {
-        ids.add(member.id);
-        if (author === "user") addressedThrough = addressIndex + 1 + found.name.length;
+    if (!input.includes("@") && !input.includes("＠")) continue;
+    // A semicolon can start a new address in a Bot's displayed reply.
+    const prose = human ? input : input.replaceAll(";", "。").replaceAll("；", "。");
+    const words = roomWords.segment(prose);
+    for (const { segment, index } of roomSentences.segment(prose)) {
+      const sentence = segment.trimStart();
+      const start = index + segment.length - sentence.length;
+      let end = 0;
+      let inList = true;
+      for (let i = 0; i < sentence.length; i++) {
+        if (!addressMark(sentence.charAt(i))) continue;
+        const gap = sentence.slice(end, i).trim();
+        if (!human && (end || gap)) continue;
+        const bold = human && gap.endsWith("**");
+        const between = bold ? gap.slice(0, -2).trim() : gap;
+        // Preserve explicit separators supported by the standard router.
+        inList = (inList && [...between].every(c => addressSeparator(c) || c === "/"))
+          || (human && !!between && ",，、;；".includes(between.at(-1)!));
+        // A Unicode sentence can end inside a handle such as @Atlas.研究.
+        // Use the sentence for list position and the full line for identity.
+        const offset = start + i + 1;
+        const tail = prose.slice(offset);
+        const broadcast = roomBroadcasts.find(token => tail.slice(0, token.length).toLowerCase() === token
+          && addressSeparator(tail.charAt(token.length)) && !continuesAddress(tail.slice(token.length), words, offset + token.length));
+        if (broadcast) {
+          // A standalone broadcast may follow introductory words. Never expand
+          // an existing direct address from a reference in the body.
+          const standalone = !ids.size && !unmatched && addressSeparator(sentence.charAt(i - 1));
+          if (human) for (const member of members) (inList || standalone ? ids : references).add(member.id);
+          end = i + 1 + broadcast.length;
+          i = end - 1;
+          continue;
+        }
+        const found = names.find(({ name }) => tail.slice(0, name.length).toLowerCase() === name.toLowerCase());
+        const name = found ? tail.slice(0, found.name.length) : "";
+        const suffix = tail.slice(name.length);
+        const boundary = addressSeparator(suffix.charAt(0)) || (human && (bold && suffix.startsWith("**")
+          || suffix.startsWith("/") && addressMark(suffix.charAt(1))
+          || words.containing(offset + name.length)?.index === offset + name.length));
+        const member = name && boundary && !continuesAddress(suffix, words, offset + name.length) && roomMember(names, name);
+        if (!member) {
+          const first = words.containing(offset);
+          if (human && i === 0 && first?.isWordLike && (found || tail.charAt(first.segment.length) !== "/")) unmatched = true;
+          inList = false;
+          continue;
+        }
+        (human && !inList ? references : ids).add(member.id);
+        end = i + 1 + member.name.length + (bold && suffix.startsWith("**") ? 2 : 0);
+        i = end - 1;
       }
     }
   }
-  return [...ids];
+  for (const id of ids) references.delete(id);
+  return { ids: [...ids], references, unresolved: unmatched && !ids.size };
 }
 
 // Keep quoted speech and code out of the audience decision. The speaker
-// still receives the original message, including any material to discuss.
+// still receives the complete message, including any material to discuss.
+const closingQuote = new Map([["“", "”"], ["「", "」"], ["『", "』"], ['"', '"'], ["‘", "’"], ["'", "'"], ["`", "`"]]);
 export function roomProse(text: string) {
-  const prose = text.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, " ");
-  const addressedText = prose.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, " ");
-  return { addressedText };
+  let addressedText = "", start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charAt(i);
+    const fence = text.startsWith("```", i) || text.startsWith("~~~", i);
+    const closing = fence ? text.slice(i, i + 3) : closingQuote.get(c);
+    if (!closing || (c === "'" && !addressSeparator(text.charAt(i - 1)))) continue;
+    const end = text.indexOf(closing, i + (fence ? 3 : 1));
+    if (end < 0 && !fence) continue;
+    if (!fence && (c === "`" || c === "'") && text.slice(i, end).includes("\n")) continue;
+    addressedText += text.slice(start, i) + " ";
+    start = end < 0 ? text.length : end + closing.length;
+    i = start - 1;
+  }
+  return { addressedText: addressedText + text.slice(start) };
 }
 
 export interface GroupMember {

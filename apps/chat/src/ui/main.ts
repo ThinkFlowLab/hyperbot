@@ -3,7 +3,7 @@ import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./nav
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, ExpiredApprovalSummary, Conversation, ConversationPage, ConversationRunSnapshot, ConversationSearchHit, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupSettings, GroupSettingsEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
-import { parseChatCommand, groupAddresses, roomMember, hostExecutionInputLimit } from "@hyperbot/contracts";
+import { parseChatCommand, groupAddressPlan, groupAddresses, roomMember, hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, expiredApprovalCard, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { groupPreview, navIcon } from "./navigation.js";
@@ -41,7 +41,7 @@ type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; m
 type Draft = { replyMode?: ReplyMode; row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
 type Thread = Selection & {
-  parsedAddresses?: { members: GroupMember[]; text: string; explicit: boolean; ids: string[] };
+  parsedAddresses?: { members: GroupMember[]; text: string; explicit: boolean; plan: ReturnType<typeof groupAddressPlan> };
   replyMode?: ReplyMode; mentionsOnly?: boolean; standardAddresses?: boolean;
   refreshMentionChoices?: () => void;
   name: string; conversations: Conversation[]; members: GroupMember[]; mentions: Set<string>; handoff: string;
@@ -1374,18 +1374,20 @@ function groupPlan(current: Thread, text: string) {
   let cached = current.parsedAddresses;
   if (!cached || cached.text !== text || cached.explicit !== explicit || cached.members !== current.members) {
     const members = current.members;
-    const parse = /[@＠]/u.test(text);
-    const ids = parse ? groupAddresses(text, members.filter(m => m.kind === "bot"), "user", explicit) : [];
-    cached = current.parsedAddresses = { members, text, explicit, ids };
+    const plan = groupAddressPlan(text, members.filter(m => m.kind === "bot"), "user", explicit);
+    cached = current.parsedAddresses = { members, text, explicit, plan };
   }
-  const typed = cached.ids;
+  const { ids: typed, references, unresolved } = cached.plan;
+  const quiet = !!current.standardAddresses && !selected.length && unresolved;
   const extra = selected.length ? typed.filter(id => !current.mentions.has(id)) : [];
   const ids = selected.length ? selected : current.standardAddresses ? typed : [];
-  const overflow = Math.max(typed.length, selected.length + extra.length) > mentionLimit;
+  const overflow = Math.max(typed.length, selected.length + extra.length) > mentionLimit
+    || (!selected.length && !typed.length && references.size > mentionLimit);
   const mode = ids.length > 1 && current.standardAddresses !== undefined
-    ? current.replyMode ?? (selected.length ? "parallel" : "sequential") : undefined;
+    ? current.replyMode ?? "sequential" : undefined;
   const blocked = overflow || !!extra.length;
-  return { ids, extra, overflow, mode, blocked, count: overflow ? current.members.filter(m => m.kind === "bot").length : 0 };
+  return { ids, extra, quiet, overflow, mode, blocked,
+    count: overflow ? current.members.filter(m => m.kind === "bot").length : 0 };
 }
 
 const previewKeys = new WeakMap<HTMLElement, string>();
@@ -1398,6 +1400,8 @@ function previewGroupPlan(current: Thread, text: string) {
   const names = (list: string[]) => list.map(id => nameOf(id)).join(", ");
   if (plan.overflow) {
     html = `<span class="mention-limit" role="status">This group has ${count} Bots. Choose up to ${mentionLimit} and remove extra addresses before sending.</span>`;
+  } else if (plan.quiet) {
+    html = "No matching Bot · Select a recipient or send without a reply";
   } else if (extra.length) {
     const label = names(extra);
     html = `<span class="mention-limit" role="status">Remove the extra address or
@@ -1470,9 +1474,18 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     field.removeAttribute("aria-activedescendant");
   }
   function select(index: number) {
-    const id = choices[index]?.id;
+    const bot = choices[index];
     close();
-    if (!id || !current.members.some(item => item.kind === "bot" && item.id === id)) return;
+    if (!bot || !current.members.some(item => item.kind === "bot" && item.id === bot.id)) return;
+    const id = bot.id;
+    // Complete a reference in the message body in place. Only the explicit
+    // picker or a leading address turns a Bot into a selected recipient.
+    if (start !== undefined && current.standardAddresses && field.value.slice(0, start).trim()) {
+      field.setRangeText("@" + bot.name + " ", start, field.selectionStart, "end");
+      field.dispatchEvent(new Event("input"));
+      field.focus();
+      return;
+    }
     if (current.mentions.size >= mentionLimit && !current.mentions.has(id)) return notice(`A message can mention up to ${mentionLimit} bots.`);
     current.mentions.add(id);
     if (current.mentions.size !== 1 || current.handoff === id) current.handoff = "";
@@ -1510,9 +1523,12 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
   function refresh(event: Event) {
     if (event instanceof InputEvent && event.isComposing) return close();
     const prefix = field.value.slice(0, field.selectionStart);
-    const token = /(?:^|[\s，、,：:。！？])[@＠]([^\s@＠]*)$/u.exec(prefix);
-    if (!token) return close();
-    show(token[1]!.toLowerCase(), prefix.length - token[1]!.length - 1);
+    const index = Math.max(prefix.lastIndexOf("@"), prefix.lastIndexOf("＠"));
+    const before = prefix.charAt(index - 1);
+    const token = prefix.slice(index + 1);
+    if (index < 0 || (before.trim() && !",，、:：。！？".includes(before))
+        || [...token].some(c => !c.trim())) return close();
+    show(token.toLowerCase(), index);
   }
   trigger.onmousedown = e => e.preventDefault();
   trigger.onclick = () => {
@@ -1660,7 +1676,7 @@ function updateSendButton(current: Thread) {
   if (composer.classList.contains("compact") !== compact) composer.classList.toggle("compact", compact);
   const srOnly = !active;
   if (label.classList.contains("sr-only") !== srOnly) label.classList.toggle("sr-only", srOnly);
-  const groupBlocked = plan && (plan.ids.length > 1 || (current.mentionsOnly && !plan.ids.length));
+  const groupBlocked = plan && (plan.quiet || plan.ids.length > 1 || (current.mentionsOnly && !plan.ids.length));
   const steerBaseHidden = !!groupBlocked || !active || hasHarnessTarget || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
   const answering = current.kind === "bot" && sendsImmediately() && !steerBaseHidden && composerQuestion(current);
@@ -1739,7 +1755,7 @@ async function send(current: Thread, steerIfActive: boolean, answerToActionId?: 
   // Preserve native text routing unless the user overrides the mode or order.
   const replyMode = selected.length || draftMode ? plan?.mode : undefined;
   const mentionedBotIds = replyMode && plan ? [...plan.ids] : [...selected];
-  if (!steerIfActive && !current.mentionsOnly && current.kind === "group" && !mentionedBotIds.length && !replyToMessageId && !/[@＠]|^[^,，:：\s]+[,，:：]/u.test(input)) {
+  if (!steerIfActive && !plan?.quiet && !current.mentionsOnly && current.kind === "group" && !mentionedBotIds.length && !replyToMessageId && !plan?.ids.length && !input.includes("@") && !input.includes("＠")) {
     const active = new Set([...current.runs.values()].filter(run => !isDone(run.state) && !run.triggerSource)
       .map(run => run.botId));
     if (active.size === 1) mentionedBotIds.push(...active);

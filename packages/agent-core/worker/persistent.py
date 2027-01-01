@@ -42,7 +42,7 @@ from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig,
 from history_prefix import history_messages, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import automatic_coordinator, coordinator_actions, with_team_deliveries
-from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, round_evidence, JOINT_TURN, OPEN_TURN, ROOM_VOICE, SCHEDULED_TURN, INVITED_TURN
+from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, round_evidence, JOINT_TURN, OPEN_TURN, ROOM_VOICE, ROOM_ROLE, SCHEDULED_TURN, INVITED_TURN
 from read_evidence import (
     DELIVERY_CHECK_SOURCE, TURN_BUDGET_FINAL_SOURCE, TURN_BUDGET_SOURCE,
     action_message, read_progress_notice, read_receipt_message, read_tool_names,
@@ -470,7 +470,7 @@ class CacheUsageRail(DeepAgentRail):
 
     async def before_invoke(self, _ctx):
         if self.group:
-            self.group.attribute_dialogue(self.session, self.request.bot.id)
+            self.group.prepare_dialogue(self.session, self.request.bot.id)
             self.group = None
         if self.prefix:
             prepend_history(self.session, self.prefix)
@@ -1062,8 +1062,11 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         if confirmation is None:
             if group is not None:
                 coordinator = not request.triggerSource and not request.handoff and automatic_coordinator(request)
-                snapshot = await group.snapshot(deliveries=coordinator)
+                snapshot = await group.snapshot(deliveries=coordinator,
+                    responsibility=not (coordinator or request.handoff or request.triggerSource))
                 source = native_message(snapshot["source"])
+                if not (coordinator or request.handoff or request.triggerSource):
+                    group.bind_turn(snapshot, source)
                 context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor") or snapshot["openFloor"].get("directed", False)
                 if request.handoff and snapshot.get("publicDraft"):
                     # Keep published work separate from the sender's private summary.
@@ -1094,8 +1097,13 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                             and any(t.name == "delegate" and "enum" in t.parameters.get("properties", {}).get("bot_id", {})
                                     for t in request.tools)):
                         choice = await room_choice(snapshot, spec.model, host, request.bot.name)
+                        if choice == "NONE" and await host.call("quietRoom"):
+                            return {"routed": True}
                         if isinstance(choice, list) and await host.call("selectSpeakers", names=choice):
                             return {"routed": True}
+                        if choice == "SOLO":
+                            await window.set(room_key, "direct")
+                            context.extras[HOST_GATE] += ("direct",)
                         joint = choice == "ALL"
                         if joint:
                             await window.set(room_key, "all")
@@ -1132,6 +1140,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                         "invitation": source.text, "current_speaker": request.bot.name,
                         "task": INVITED_TURN,
                     }, ensure_ascii=False)
+                if "responsibility" in group.turn:
+                    context.system_prompt_addendum = ((context.system_prompt_addendum or "") + " " + ROOM_ROLE).strip()
                 kind = "group_message"
             else:
                 source = DirectMessageSource(message_id=request.runId, sender_id=grant.principalId, sender_name=grant.principalName,
@@ -1144,7 +1154,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         else:
             if group is not None:
                 mode = await window.get(room_key)
-                if mode in ("direct", "delegate") and automatic_coordinator(request):
+                if mode == "direct" or (mode == "delegate" and automatic_coordinator(request)):
                     # Honor the restrictions on already paused turns.
                     context.extras[HOST_GATE] += (mode,)
                 elif mode == "all" and not request.inputArtifacts:

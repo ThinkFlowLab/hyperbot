@@ -464,9 +464,15 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             call("group", includeDeliveries=True, includeProjectRefs=True, includeMessageContext=True),
             call("group", includeDeliveries=True, includeProjectRefs=True), call("group")])
         host.call.reset_mock()
+        host.call.side_effect = [rejected(400, "invalid_agent_state"), page]
+        self.assertEqual(await HostGroupChat(host, "room").snapshot(responsibility=True), page)
+        self.assertEqual(host.call.await_args_list, [
+            call("group", includeMessageContext=True, includeResponsibility=True),
+            call("group", includeMessageContext=True)])
+        host.call.reset_mock()
         host.call.side_effect = rejected(401, "invalid_execution_grant")
         with self.assertRaises(httpx.HTTPStatusError):
-            await HostGroupChat(host, "room").snapshot()
+            await HostGroupChat(host, "room").snapshot(responsibility=True)
         host.call.assert_awaited_once()
 
     async def test_group_port_supplies_background_but_never_searches(self):
@@ -1562,10 +1568,20 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await room_choice(snapshot, model, object(), "One"))
             system, query = invoke.call_args.args[0]
             self.assertNotIn("accepts_offer", system["content"])
-            self.assertIn("publish the draft and delegate", system["content"])
+            self.assertIn("private transfer", system["content"])
+            self.assertIn("public handoff", system["content"])
             data = json.loads(query["content"])
             self.assertEqual(data["history"][-1]["text"], "Should I send it?")
             self.assertEqual(data["new_message"]["text"], "ok")
+            self.assertIsNone(invoke.call_args.kwargs["tools"])
+            snapshot["openFloor"].update(directed=True, text="@One draft, then Two review in the room.")
+            invoke.return_value.content = json.dumps(dict(
+                intent="public review", confidence="high", audience="SELECT", names=["One", "Two"]))
+            self.assertEqual(await room_choice(snapshot, model, object(), "One"), ["One", "Two"])
+            snapshot["openFloor"]["text"] = "@One draft, then privately transfer to Two."
+            invoke.return_value.content = json.dumps(dict(
+                intent="private transfer", confidence="high", audience="ONE", names=[]))
+            self.assertIsNone(await room_choice(snapshot, model, object(), "One"))
 
     def test_native_group_drops_old_summaries_and_keeps_previous_publication(self):
         from types import SimpleNamespace

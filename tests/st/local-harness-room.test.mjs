@@ -58,20 +58,23 @@ async function room(t, model) {
     }
     assert.fail("Group runs did not finish");
   }
-  return { ask, turns, bots };
+  return { ask, turns, bots, setRole: (botId, label) => c.updateGroupSettings(group.id, { botRole: { botId, label } }) };
 }
 
 const all = { intent: "participate", confidence: "high", participation: "collective", audience: "ALL", names: [] };
 const replies = { Codex: "One", codex: "Two", Reviewer: "Three" };
 
 test("local group speakers follow the collective schedule and use isolated public routing", async t => {
-  const { ask, turns } = await room(t);
+  const { ask, turns, bots, setRole } = await room(t);
+  await setRole(bots[1].id, "Editor");
   assert.deepEqual(await ask("你们都回我一下", all, replies), ["One", "Two", "Three"]);
   const [route, ...answers] = await turns();
   assert.doesNotMatch(JSON.stringify(route), /private-role|memories|files/);
+  assert.deepEqual(route.turn.roles, [{ name: "codex", label: "Editor" }]);
   assert.equal(route.turn.new_message.text, "你们都回我一下");
   assert.equal(new Set([route, ...answers].map(t => t.id)).size, 4);
   assert.deepEqual(answers.map(a => a.turn.room.speakers), Array(3).fill(["Codex", "codex", "Reviewer"]));
+  assert.deepEqual(answers.map(a => a.turn.room.responsibility), [null, "Editor", null]);
   assert.deepEqual(answers.map(a => (a.turn.groupHistory ?? []).map(m => m.text)), [[], ["One"], ["One", "Two"]]);
   assert.deepEqual(answers.map(a => a.turn.room.invitation), [undefined, undefined, undefined]);
 });
@@ -105,10 +108,12 @@ test("mixed groups deliver tool invitations to a local CLI and leave plaintext m
       : { role: "assistant", content };
     modelReply(response, body, message, { id: randomUUID(), model: "room-fixture" });
   });
-  const { ask, turns, bots } = await room(t, { name: "room-fixture", url: model.url });
+  const { ask, turns, bots, setRole } = await room(t, { name: "room-fixture", url: model.url });
+  await setRole(bots[1].id, "Release coordinator");
   recipient = bots[1].id;
   assert.deepEqual(await ask("Invite a teammate", all, replies, [bots[2].id]), [toLocal, "Two"]);
   assert.deepEqual((await turns())[0].turn.room.invitation, { from: "Reviewer", text: toLocal });
+  assert.equal((await turns())[0].turn.room.responsibility, "Release coordinator");
   reply = "Checked.";
   assert.deepEqual(await ask("Request review", all, { ...replies, Codex: toWorker }, [bots[0].id]), [toWorker]);
 });
@@ -128,4 +133,23 @@ test("a stalled local judgment falls back to one speaker and preserves the next 
   assert.deepEqual(await ask("Someone else?", { ...all, audience: "SELECT", names: ["codex"] }, replies), ["Two"]);
   const routes = (await turns()).filter(t => t.turn.new_message);
   assert.deepEqual(routes[1].turn.last_exchange, { spoke_in_order: ["Codex"], did_not_speak: ["codex", "Reviewer"] });
+});
+
+test("only an explicit high-confidence silent decision can close an unassigned local turn", async t => {
+  const { ask, turns } = await room(t);
+  const quiet = { ...all, audience: "NONE", participation: "silent", intent: "log" };
+  assert.deepEqual(await ask("For the archive only. Leave this unanswered.", quiet, replies), []);
+  assert.equal((await turns()).length, 1);
+  assert.deepEqual(await ask("Question?", { ...quiet, confidence: "low" }, replies), ["One"]);
+  assert.deepEqual(await ask("Continue", { ...quiet, names: ["codex"] }, replies), ["One"]);
+  assert.deepEqual(await ask("@Codex please discuss Reviewer", quiet, replies), ["One"]);
+});
+
+test("a single-speaker decision prevents invitations without suppressing the requested answer", async t => {
+  const { ask } = await room(t);
+  const choice = { ...all, audience: "SOLO", participation: "individual" };
+  const invite = { ...replies, Reviewer: "Done.\n@Codex take over" };
+  assert.deepEqual(await ask("@Reviewer, please leave @Codex out.", choice, invite), [invite.Reviewer]);
+  const selected = { ...choice, audience: "SELECT", names: ["Reviewer", "Codex"] };
+  assert.deepEqual(await ask("@Reviewer first, then have Codex review.", selected, invite), [invite.Reviewer, replies.Codex]);
 });

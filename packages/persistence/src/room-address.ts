@@ -7,7 +7,7 @@ export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, mem
   addresses(text, members, author, false);
 
 export function routingText(text: string): string {
-  return roomProse(text).addressedText.split("\n").filter(line => !/^\s*>|^ {4}/.test(line)).join("\n").trim();
+  return roomProse(text).addressedText.split("\n").filter(line => !line.trimStart().startsWith(">") && !line.startsWith("    ")).join("\n").trim();
 }
 
 // An automatic team has one coordinator. Its only dispatch receipt is the

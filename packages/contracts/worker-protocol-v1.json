@@ -1546,6 +1546,11 @@
           "default": false,
           "title": "Includemessagecontext",
           "type": "boolean"
+        },
+        "includeResponsibility": {
+          "default": false,
+          "title": "Includeresponsibility",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1557,6 +1562,20 @@
     "HostGroupContext": {
       "additionalProperties": false,
       "properties": {
+        "responsibility": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Responsibility"
+        },
         "projectRefs": {
           "items": {
             "$ref": "#/$defs/HostProjectRef"
@@ -1961,6 +1980,14 @@
           "maxItems": 8,
           "minItems": 2,
           "title": "Members",
+          "type": "array"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/HostRoomRole"
+          },
+          "maxItems": 8,
+          "title": "Roles",
           "type": "array"
         },
         "text": {
@@ -2498,6 +2525,21 @@
       "title": "HostProjectRef",
       "type": "object"
     },
+    "HostQuietRoom": {
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "const": "quietRoom",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation"
+      ],
+      "title": "HostQuietRoom",
+      "type": "object"
+    },
     "HostRead": {
       "additionalProperties": false,
       "properties": {
@@ -2606,6 +2648,9 @@
           "$ref": "#/$defs/HostSelectSpeakers"
         },
         {
+          "$ref": "#/$defs/HostQuietRoom"
+        },
+        {
           "$ref": "#/$defs/HostGroup"
         },
         {
@@ -2628,6 +2673,29 @@
         }
       ],
       "title": "HostRequest"
+    },
+    "HostRoomRole": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 60,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "title": "HostRoomRole",
+      "type": "object"
     },
     "HostScanReply": {
       "additionalProperties": false,
