@@ -479,7 +479,7 @@ export function createApi(options: Options) {
           .send(canonical ? { message: answered.message, runs: [answered.run] } : answered.run);
       }
     }
-    if (canonical && steerIfActive !== false && input && requestKey(key) && !quote && files.length === 0) {
+    if (canonical && steerIfActive && input && requestKey(key) && !quote && files.length === 0) {
       const intent = classifyActiveFollowUp(input);
       if (intent) {
         const handled = store.handleActiveFollowUp(conversation.id, conversation.botId, principal, key, input, intent);
