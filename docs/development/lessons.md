@@ -730,3 +730,17 @@ though Agent Core already supplies a separate tool-free call at the limit.
 Exercise [the native continuation test](../../tests/st/run-continuation.test.mjs)
 with `node --test tests/st/run-continuation.test.mjs`. Require the final
 verification result to reach the answer and keep the same iteration cap.
+
+## Keep evidence useful after a partial read
+
+A continued task can spend its remaining turns reconstructing a result
+that previously fit inline. A cursor after the excerpt disappears when the
+checkpoint clips it. Check the prefix and reconstruct the original across
+a Unicode boundary with `node --test tests/unit/tool-results.test.mjs`.
+Keep explicit host limits and targeted reads intact.
+
+A private history search can return the same excerpts in a different
+order. Test reordered pages, subsets and changed excerpts with
+`.venv/bin/python tests/support/tool-effect-policy.test.py`. Check access
+again on a follow-up page with
+`node --test tests/unit/memory-history-search.test.mjs`.

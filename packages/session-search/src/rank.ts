@@ -8,7 +8,7 @@ export type SessionRanker = (query: string, documents: readonly string[], signal
 
 type Search = RuntimeStore["previousTurns"];
 type GroupSearch = RuntimeStore["previousGroupMessages"];
-type Filter = Extract<Parameters<Search>[1], { query?: string }> & { alternates?: readonly string[]; asOf?: string };
+type Filter = Extract<Parameters<Search>[1], { query?: string }> & { alternates?: readonly string[]; asOf?: string; around?: string };
 type GroupFilter = { query?: string; alternates?: readonly string[]; asOf?: string; since?: string; until?: string };
 const common = /^(the|and|with|what|how|for|from|did|was|were|that|this|are|you|have|when|about|which|your|our|any|can|where)$/i;
 
@@ -28,7 +28,21 @@ export function parseAlternates(raw: unknown): string[] | undefined {
 // Only pass scoped excerpts to the ranker. Never expand a timeline or a detail request.
 export async function search(searchTurns: Search, runtime: AgentCoreRuntime | undefined,
   run: string, filter: Filter, signal: AbortSignal, offset = 0, limit = 12, ranker?: SessionRanker) {
-  const { alternates = [], asOf, ...baseFilter } = filter;
+  const { alternates = [], asOf, around, ...baseFilter } = filter;
+  if (around !== undefined) {
+    // Reuse the authorized session timeline on every page. An ID alone grants no access.
+    if (!baseFilter.session || baseFilter.current || baseFilter.query || baseFilter.tool ||
+        baseFilter.since || baseFilter.until || asOf || alternates.length) return { turns: [] };
+    const turns = searchTurns(run, { session: baseFilter.session, candidates: true });
+    const center = turns.findIndex(turn => turn.id === around);
+    if (center < 0) return { turns: [] };
+    const nearby = [turns[center]];
+    for (let d = 1; center + d < turns.length || center >= d; d++) {
+      if (center + d < turns.length) nearby.push(turns[center + d]);
+      if (center >= d) nearby.push(turns[center - d]);
+    }
+    return historyPage(nearby, undefined, offset, true, limit);
+  }
   const asOfMs = parseAsOf(asOf);
   if (asOfMs !== null && Number.isNaN(asOfMs)) return { turns: [] };
   const phrase = baseFilter.query?.trim();

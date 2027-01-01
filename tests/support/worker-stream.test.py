@@ -139,6 +139,27 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             if not can_continue:
                 self.assertIn("source_artifact_id", ctx.context.add_messages.await_args.args[0].content)
 
+    async def test_only_final_continuation_reserves_a_verification_window(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from persistent import TurnBudgetRail
+
+        for last in (False, True):
+            rail = TurnBudgetRail(10, not last, last_round=last)
+            messages = [object()]
+            add = AsyncMock(side_effect=messages.append)
+            ctx = SimpleNamespace(inputs=SimpleNamespace(messages=messages, tools=[SimpleNamespace(name="lookup")]),
+                                  context=SimpleNamespace(add_messages=add), extra={"_react_iteration": 5})
+            await rail.before_model_call(ctx)
+            add.assert_not_awaited()
+            for step in (6, 7, 8, 9):
+                ctx.extra["_react_iteration"] = step
+                await rail.before_model_call(ctx)
+            self.assertEqual(add.await_count, int(last))
+            if last:
+                self.assertIn("5 tool iterations", messages[-1].content)
+                self.assertIn("confirm delivery", messages[-1].content)
+
     async def test_continuation_keeps_the_final_action_before_native_finalization(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
