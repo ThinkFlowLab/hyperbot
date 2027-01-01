@@ -27,8 +27,8 @@ import { eligibleStatements, groupEvidence, groupStatement } from "./memory-elig
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
-import { explicitBotAddresses, quotedAddress, roomAddresses, roomMember, routingText, unconfirmedHandoff } from "./room-address.js";
-import { containsRoomProtocol, inlineRelay, namedPeers } from "./room-turn.js";
+import { roomAddresses, roomMember, routingText, unconfirmedHandoff } from "./room-address.js";
+import { containsRoomProtocol, namedPeers } from "./room-turn.js";
 import { conversationMessage, GroupStore } from "./groups.js";
 import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
 import { NativeGroupPublisher, ResultDeliveries } from "./result-deliveries.js";
@@ -2910,22 +2910,51 @@ export class Store implements MemoryStore {
 
   // A published @address continues the human's round under the receiver's
   // identity. Never import private task state, tool permissions or files.
+  invitationTargets(id: string) {
+    const run = this.runRecord(id);
+    if (!run?.groupId || !run.originMessageId || run.state !== "running" || run.roomSelected || run.parentRunId
+        || run.handoffBotId || run.triggerSource || run.originConnectionId || this.automaticTeam(run.groupId)
+        || !this.features.enabled("bot-handoff") || !this.access.isHuman(run.ownerId) || !this.authorized(run)
+        || this.agentState.roomMode(run) === "all" || this.canOmitGroupTools(id)) return [];
+    const principal = { userId: run.ownerId, appId: run.appId };
+    return this.groups.members(run.groupId).filter(member => member.kind === "bot" && member.id !== run.botId
+      && this.handoffAllowed(principal, run.groupId!, run.botId, member.id)).map(({ id, name }) => ({ id, name }));
+  }
+
+  completeInvitation(id: string, callId: string): boolean {
+    return this.db.transaction(() => {
+      const run = this.runRecord(id);
+      if (!run || run.state !== "running") return false;
+      const call = this.db.get<{ parameters: string }>(`SELECT parameters FROM tool_calls WHERE run_id = ? AND id = ?
+        AND attempt = ? AND name = 'invite_speakers' AND binding = 'handoff:invite'
+        AND effect = 'handoff' AND status = 'executing'`, id, callId, run.attempt ?? 0);
+      if (!call) return false;
+      const { bot_ids: ids, public_reply: text } = JSON.parse(call.parameters);
+      const eligible = new Set(this.invitationTargets(id).map(bot => bot.id));
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 8 || new Set(ids).size !== ids.length
+          || !ids.every(target => eligible.has(target)) || typeof text !== "string" || !text.trim()
+          || text.length > 12000 || containsRoomProtocol(text)) {
+        this.tools.finishCall(callId, "failed", "No invitation issued. Check the recipients and public reply.");
+        return false;
+      }
+      if (!this.tools.finishCall(callId, "complete", "Public reply accepted.")) return false;
+      this.conclude(run, "succeeded", text.trim().toWellFormed(), null);
+      this.interruptTools(id);
+      return true;
+    });
+  }
+
   private inviteSpeakers(run: RunRecord, text: string): void {
     const { groupId, originMessageId, ownerId: userId, appId } = run;
     if (!groupId || !originMessageId || this.automaticTeam(groupId) || run.roomSelected || run.triggerSource || run.originConnectionId
       || !this.features.enabled("bot-handoff") || !this.access.isHuman(userId)) return;
     const members = this.groups.members(groupId).filter(m => m.kind === "bot");
-    let invited: readonly string[];
-    try {
-      invited = this.policies.messageRouter?.addresses?.(text, members, "bot") ?? [];
-    } catch { return; }
-    if (!Array.isArray(invited)) return;
     const collective = this.collectiveSpeakers(run, members);
-    if (collective.length) invited = collective;
-    else if (this.policies.messageRouter?.addresses === roomAddresses) {
-      if (!invited.length && /[@＠]/u.test(text)) invited = inlineRelay(routingText(run.input), routingText(text), members, run.botId);
-      invited = invited.filter(id => !members.some(m => m.id === id && quotedAddress(run.input, m.name)));
-    }
+    // Retry publication from the committed tool receipt. Public prose is never a dispatch instruction.
+    const receipt = this.db.get<{ parameters: string }>(`SELECT parameters FROM tool_calls
+      WHERE run_id = ? AND attempt = ? AND binding = 'handoff:invite' AND name = 'invite_speakers'
+      AND status = 'complete' AND effect = 'handoff' LIMIT 1`, run.id, run.attempt ?? 0);
+    const invited: string[] = collective.length ? collective : receipt ? JSON.parse(receipt.parameters).bot_ids : [];
     if (!invited.length) return;
     // Bound a public round even if the Bots keep varying the request.
     // Count persisted runs under the same write lock as insertion.
@@ -2933,15 +2962,11 @@ export class Store implements MemoryStore {
       "SELECT count(*) AS n FROM runs WHERE group_id = ? AND origin_message_id = ?", groupId, originMessageId,
     )!.n;
     const spoken = this.roundSpeakers(run);
-    // Only a direct public @ can re-open a completed turn. Keep the existing
-    // broadcast, parallel SDK, and implicit routing semantics. Never wake self.
-    const direct = new Set(!collective.length && this.policies.messageRouter?.addresses === roomAddresses
-      ? explicitBotAddresses(text, members) : []);
     const principal = { userId, appId };
     for (const botId of new Set(invited)) {
       if (remaining <= 0) break;
       if (botId === run.botId || !members.some(m => m.id === botId)) continue;
-      if (direct.has(botId)) {
+      if (!collective.length) {
         // A second identical pass from the same sender to the same Bot
         // would reopen work on stale evidence. A changed draft may return.
         if (spoken.has(botId) && this.db.get(`SELECT 1 FROM runs prior

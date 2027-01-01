@@ -148,6 +148,10 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
       if (!used.has("takeover")) result = tool("takeover", "computer_request_takeover", { reason: "Sign in to the test site in the same window." });
       else text = "Computer returned. The task continued to completion.";
     }
+    if (prompt === "＠Atlas invite a comment" || (prompt?.includes('"invitation":') && text !== "Final check complete.")) {
+      const invite = body.tools.find(t => t.function.name === "invite_speakers").function;
+      result = tool("invite", "invite_speakers", { bot_ids: invite.parameters.properties.bot_ids.items.enum, public_reply: text });
+    }
     const message = result ?? { role: "assistant", content: text };
     modelReply(response, body, message, {
       id: `chatcmpl-${requests.length}`, model: "chat-fixture", usage: { prompt_tokens: 2, completion_tokens: 2, total_tokens: 4 },

@@ -102,11 +102,11 @@ class HostToolGate(BaseInterruptRail):
     async def before_model_call(self, ctx):
         # A silent transfer would consume the first public turn and cancel the round.
         if self.room_mode == "direct" and ctx.inputs.tools:
-            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in ("search_bots", "ensure_bot", "delegate", "send_bot_message")]
+            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in ("search_bots", "ensure_bot", "delegate", "invite_speakers", "send_bot_message")]
         elif self.room_mode == "delegate" and ctx.inputs.tools:
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name == "delegate"]
         elif self.room_mode == "all" and ctx.inputs.tools:
-            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name != "delegate"]
+            ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in ("delegate", "invite_speakers")]
         # The host accepts only one private send per run. Keep the original
         # checkpoint contract, but stop offering the spent action to the model.
         receipts = [m for m in getattr(ctx.inputs, "messages", None) or ()
@@ -1066,11 +1066,6 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
                 if source.sender_kind == "human" and not request.handoff:
                     context.system_prompt_addendum = ROOM_VOICE
-                    if not request.tools and len(source.mention_ids) == 1 and not request.triggerSource:
-                        context.system_prompt_addendum += (
-                            " For an explicit public relay, give your own result then start a new line with"
-                            " @Name and a concrete request for the next named speaker only. Do not tag examples."
-                        )
                     if coordinator:
                         # One normal Bot turn chooses its own tools. The marker lets
                         # the host distinguish receipt-aware turns from older clients.

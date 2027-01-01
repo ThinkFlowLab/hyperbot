@@ -216,14 +216,17 @@ test("a persisted public relay uses one model call per speaker", { timeout: 4500
     const prompt = body.messages.at(-1).content;
     calls.push(prompt);
     if (!body.stream) return answer("");
-    return answer(prompt.includes("Total 533") ? "Verified 533" : "Total 533，@Reviewer 接棒");
+    if (prompt.includes("Total 533")) return answer("Verified 533");
+    const invite = body.tools?.find(t => t.function.name === "invite_speakers");
+    assert.deepEqual(invite?.function.parameters.properties.bot_ids.items.enum, [b.id]);
+    return modelTurn(body).call("invite", "invite_speakers", { bot_ids: [b.id], public_reply: "Total 533" });
   }, { workerEnv: { HYPERBOT_MODEL: "deepseek-flash" } });
   const a = await client.createBot("Atlas", "Write.");
   const b = await client.createBot("Reviewer", "Check.");
   const group = await client.createGroup("Relay");
   for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
   const { runs: [first] } = await client.postGroupMessage(group.id, {
-    input: "@Atlas 接力，每人只发一行。点名 Reviewer 接棒。不用工具，不访问文件。", replyOptions: { toolMode: "text" },
+    input: "Publish the total and request a review.", mentionedBotIds: [a.id],
   }, randomUUID());
   await client.waitForRun(first.id, undefined, t.signal);
   const invited = (await client.groupChat(group.id)).runs.find(r => r.invitationMessageId);

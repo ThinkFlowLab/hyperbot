@@ -79,7 +79,7 @@ With context history enabled, you can ask for changes to an earlier file in the 
 
 While a reply streams, Chat switches to plain text after 6,000 characters. Markdown and group mentions appear when the reply finishes.
 
-In group chat, Chat highlights `@Name` for member Bots. When a Bot invites a teammate, the teammate’s progress appears below the inviting reply. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
+In group chat, Chat highlights `@Name` for member Bots. When a Bot uses the public invitation tool, the teammate’s progress appears below the inviting reply. A highlighted name alone has no effect. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
 
 ### Permissions and usage
 
@@ -261,7 +261,7 @@ Pi (`pi`) and GitHub Copilot (`copilot`).
    30 seconds and how long a successful check took.
 4. Choose **Create and chat**. To try a group, create a second Bot and mention both by name.
 
-In a group, use `@everyone` for an ordered round or `@Name` to invite a specific Bot. A round can address up to eight Bots. For a larger group, remove the broadcast and choose a smaller set. If you type another address after selecting someone, choose **Include** to add that Bot or remove the extra address. Quoting a reply keeps the source visible when you select a different recipient.
+In a group, start a line with `@everyone` for an ordered round or `@Name` to invite a specific Bot. A round can address up to eight Bots. For a larger group, remove the broadcast and choose a smaller set. If you type another address after selecting someone, choose **Include** to add that Bot or remove the extra address. Quoting a reply keeps the source visible when you select a different recipient.
 
 With two or more recipients, check **Reply mode** before sending. Selected Bots start **In parallel** by default. Names typed directly in the message start **In sequence** with the standard router. Change the mode in the composer. For a sequence, use the first-speaker menu to move a Bot to the front. During a round, the progress line shows finished tasks. Expand the activity under the request to inspect individual runs.
 

@@ -1374,7 +1374,7 @@ function groupPlan(current: Thread, text: string) {
   let cached = current.parsedAddresses;
   if (!cached || cached.text !== text || cached.explicit !== explicit || cached.members !== current.members) {
     const members = current.members;
-    const parse = /[@＠]/u.test(text) || (!explicit && /[,，:：]/u.test(text));
+    const parse = /[@＠]/u.test(text);
     const ids = parse ? groupAddresses(text, members.filter(m => m.kind === "bot"), "user", explicit) : [];
     cached = current.parsedAddresses = { members, text, explicit, ids };
   }
@@ -3039,7 +3039,7 @@ function highlightMentions(root: HTMLElement, members: GroupMember[]) {
     pattern = mentionRegexCache.pattern;
   } else {
     const escaped = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${escaped.join("|")})(?:(?![\p{L}\p{N}_-]|\.[\w])|(?=接(?:棒|力|第[一二三四五六七八九十0-9]+棒)))`, "giu");
+    pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${escaped.join("|")})(?![\p{L}\p{N}_-]|\.[\w])`, "giu");
     mentionRegexCache = { key, pattern };
   }
   const blocks = root.matches(".message-text") ? [root] : root.querySelectorAll<HTMLElement>(".message-text");

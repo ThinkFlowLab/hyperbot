@@ -2,27 +2,12 @@ import type { MessageRouter } from "@hyperbot/core";
 import { groupAddresses as addresses, roomProse } from "@hyperbot/contracts";
 export { roomMember } from "@hyperbot/contracts";
 
-// Parse addresses only in ordinary prose. A teammate can invite someone with
-// a direct address at the start of a line or sentence. Examples, links and quoted speech are inert.
+// Address parsing is for human input and display only.
 export const roomAddresses: NonNullable<MessageRouter["addresses"]> = (text, members, author) =>
   addresses(text, members, author, false);
 
-export function explicitBotAddresses(text: string, members: readonly { id: string; name: string }[]) {
-  return addresses(text, members, "bot", true);
-}
-
 export function routingText(text: string): string {
   return roomProse(text).addressedText.split("\n").filter(line => !/^\s*>|^ {4}/.test(line)).join("\n").trim();
-}
-
-// Repeating a quoted address verbatim must not turn it into an invitation.
-// Match the actual address token, not a bare name used elsewhere in the prose.
-export function quotedAddress(input: string, name: string): boolean {
-  const mentioned = (text: string) => text.toLowerCase().split(/[@＠]/u).slice(1).some(tail => {
-    const key = name.trim().toLowerCase();
-    return tail.startsWith(key) && /^(?:$|[\s,，、:：!?！？。.;；”」』"`])/u.test(tail.slice(key.length));
-  });
-  return mentioned(input) && !mentioned(routingText(input));
 }
 
 // An automatic team has one coordinator. Its only dispatch receipt is the

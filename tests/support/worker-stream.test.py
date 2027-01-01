@@ -927,7 +927,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
                 tools=[dict(name=name, version="1", effect="read", description=name, parameters={})])
             self.assertIn(rule, runtime.agent_inputs(request, bool(group))[0])
-            old = runtime.agent_inputs(request, bool(group), prior_delivery=True)[0]
+            old = runtime.agent_inputs(request, bool(group), prior_delivery=True, prior_invitations=True)[0]
             self.assertNotIn(rule, old)
             grant = SimpleNamespace(groupId=group, modelConnection=None)
             legacy = next(runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant)))
@@ -1129,7 +1129,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         grant.groupId = "room"
         prompts = {spec.system_prompt for spec in runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))}
         for flags in (dict(prior_search=True), dict(prior_coordination=True), dict(prior_search=True, prior_coordination=True)):
-            self.assertIn(runtime.agent_inputs(request, True, prior_dialogue=True, **flags)[0], prompts)
+            self.assertIn(runtime.agent_inputs(request, True, prior_dialogue=True, prior_invitations=True, **flags)[0], prompts)
 
     def test_automatic_owner_gets_a_single_turn_policy_and_prior_checkpoint(self):
         from types import SimpleNamespace
@@ -1526,7 +1526,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query, request.input)
         self.assertIn("I am bot-b", runtime.agent_inputs(request)[1])
         grant = SimpleNamespace(groupId="group", modelConnection=None)
-        old_dialogue, previous_group, room, previous, prior, legacy = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        old_dialogue, previous_group, room, previous, prior, legacy, before_invitations = runtime._legacy_specs(SimpleNamespace(request=request, agentHost=grant))
+        self.assertIn("invite_speakers", system)
+        self.assertNotIn("invite_speakers", before_invitations.system_prompt)
+        self.assertIn("on a separate line: @Name", before_invitations.system_prompt)
         self.assertIn("Do not invite another speaker", previous_group.system_prompt)
         self.assertNotIn("Do not invite another speaker", system)
         self.assertIn("recent public exchange and eligible roster", system)
