@@ -548,7 +548,7 @@ class JiuwenRuntime:
         )]
         compact = compact_prompt(request)
         policy = []
-        if not prior_literal and not native_group and request.replyPacing == "adaptive-v1":
+        if not compact and not prior_literal and not native_group and request.replyPacing == "adaptive-v1":
             policy.append(
                 "For verbatim copying, counting or transforming text, use the user's actual message or the source"
                 " they specify. Exclude execution headers, sender details and internal IDs. Preserve exact text and format."
@@ -965,7 +965,7 @@ class JiuwenRuntime:
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
         group = bool(native.agentHost.groupId)
-        if not group and native.request.replyPacing == "adaptive-v1":
+        if not group and native.request.replyPacing == "adaptive-v1" and not compact_prompt(native.request):
             system, _ = self.agent_inputs(native.request, prior_literal=True)
             yield self.native_spec(native.request, system, native.agentHost)
         previous = partial(self.agent_inputs, native.request, prior_literal=True, prior_progress=True, prior_invitations=True)
