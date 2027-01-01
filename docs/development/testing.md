@@ -90,8 +90,12 @@ first shard start through report completion, including any wait for runners.
 
 ## Private shell coverage
 
-L2 installs bubblewrap and uses `pnpm setup:local-python` to prepare a dedicated
-Python 3.12 runtime with NumPy. The Worker environment stays separate. After
+L2 runs the DSH bubblewrap probe. If Ubuntu restricts user namespaces and the
+probe fails, the temporary runner loads an AppArmor rule for `/usr/bin/bwrap`
+and repeats the probe. The host-wide setting stays in place. L2 runs
+`pnpm setup:local-python` before the minimal deployment to avoid pruning
+workspace dependencies. Its Python 3.12 runtime includes NumPy and stays
+separate from the Worker. After
 the Node run, `python tests/support/verify_private_shell.py` requires one
 passing result per named private shell test in `base-results.xml`. A developer
 machine can still skip an unavailable backend. A CI skip fails the check.

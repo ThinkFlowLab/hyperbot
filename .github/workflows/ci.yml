@@ -99,6 +99,28 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build TypeScript and install Worker dependencies
         run: python tests/support/prepare-ci.py
+      - name: Prepare the private shell and its isolated Python runtime
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
+          # Ubuntu 24.04 restricts unprivileged user namespaces. Allow only the
+          # packaged bwrap executable to create them on this ephemeral runner.
+          probe=(--ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- true)
+          if ! bwrap "${probe[@]}"; then
+            test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+            sudo apparmor_parser --add <<'PROFILE'
+          abi <abi/4.0>,
+          profile hyperbot-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            bwrap "${probe[@]}"
+          fi
+          python -m pip install uv==0.13.9
+          pnpm setup:local-python
       - name: Verify the TypeScript release bundle from an external project
         if: matrix.shard == 1
         run: |
@@ -118,15 +140,6 @@ jobs:
             --test-reporter=junit --test-reporter-destination=minimal.part tests/release/minimal-install.test.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
-      - name: Prepare the private shell and its isolated Python runtime
-        run: |
-          if ! command -v bwrap; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends bubblewrap
-          fi
-          bwrap --version
-          python -m pip install uv==0.13.9
-          pnpm setup:local-python
       - name: Run unit and SDK system tests with V8 coverage
         run: |
           set -o pipefail

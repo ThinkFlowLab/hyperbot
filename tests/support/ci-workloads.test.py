@@ -117,7 +117,10 @@ class WorkflowTests(unittest.TestCase):
         for suite in ("minimal-install.test.mjs", "package-bundle.test.mjs"):
             step, = [s for s in steps if suite in s.get("run", "")]
             self.assertEqual(step["if"], "matrix.shard == 1")
-        self.assertTrue(any("pnpm setup:local-python" in s.get("run", "") for s in steps))
+        setup, = [s for s in steps if "pnpm setup:local-python" in s.get("run", "")]
+        deploy, = [s for s in steps if "--no-optional deploy" in s.get("run", "")]
+        # Running a pnpm script after the minimal deploy can prune the workspace.
+        self.assertLess(steps.index(setup), steps.index(deploy))
         self.assertTrue(any("verify_private_shell.py" in s.get("run", "") for s in jobs["base-report"]["steps"]))
         files = subprocess.check_output(["node", "tests/support/run-node-tests.mjs", "--list", "base"],
                                         text=True).splitlines()
