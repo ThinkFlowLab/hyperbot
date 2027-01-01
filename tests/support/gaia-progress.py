@@ -21,7 +21,7 @@ def progress(root):
         memory = int(available[1]) // 1024 if available else "unknown"
     except OSError:
         memory = "unknown"
-    expected = 33 if os.getenv("BENCH_MODE") == "sample" else 165
+    expected = 66 if os.getenv("BENCH_MODE") == "sample" else 165
     return f"GAIA receipts: {count}/{expected}, disk free MiB: {disk}, available RAM MiB: {memory}"
 
 

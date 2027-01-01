@@ -346,3 +346,20 @@ test("a rejected LongMemEval grade releases the queue for the next answer", asyn
   await assert.rejects(grade(1n), TypeError);
   assert.deepEqual(await grade("next"), { correct: true });
 });
+
+test("scheduled LongMemEval doubles each category and retains weekly coverage", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const source = `
+    import { select } from "./tests/support/long-memory.mjs";
+    import assert from "node:assert/strict";
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      question_id: String(i), question_type: "multi-session"
+    }));
+    const all = rows.concat(rows.map(q => ({ ...q, question_id: q.question_id + "_abs" })));
+    assert.equal(new Set(select(all, false)).size, 48);
+    assert.equal(new Set(select(all, true)).size, 60);
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "-e", source], {
+    env: { ...process.env, BENCH_MODE: "sample" },
+  });
+});

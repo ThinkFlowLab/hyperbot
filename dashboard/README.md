@@ -17,10 +17,10 @@ Nightly Bench separates daily samples from weekly full runs in the latest 12 sch
 
 | Family | Daily selection | Sunday in China |
 | --- | --- | --- |
-| Long tasks and tools | τ² 6, AppWorld 12, MCP-Atlas 3 | 40, 168, 7 |
-| Memory and context | LongMemEval_S 84 across seven categories, LoCoMo 32 | 500, 1,986 |
-| Research and reasoning | GAIA 2023 validation 33, AssistantBench 4 | 165, 33 |
-| Engineering and delivery | Terminal-Bench 2, four repository issues, category samples from the execution bank | 4, 8, 58 |
+| Long tasks and tools | τ² 20, AppWorld 48, MCP-Atlas 5 | 40, 168, 7 |
+| Memory and context | LongMemEval_S 168 across seven categories, LoCoMo 128 | 500, 1,986 |
+| Research and reasoning | GAIA 2023 validation 66, AssistantBench 12 | 165, 33 |
+| Engineering and delivery | Terminal-Bench 3, four repository issues, category samples from the execution bank | 4, 8, 58 |
 | Product regression checks | Two adapted long-horizon fixtures per domain on each arm, 13 GAIA-inspired browser checks, 72 synthetic memory checks | 15 per arm, 90, 115 |
 
 Public task performance and product regression checks serve different decisions. Keep the 42 published execution tasks separate from the 16 local delivery, coding and approval checks. The adapted long-horizon suite compares continuation on and off, duplicate writes, steering, recovery and progress. GAIA-inspired browser tests cover product interactions. Each daily sample rotates one case per interaction type, including clarification and denial. The ten standalone reasoning prompts remain available locally. Synthetic memory keeps all 50 capture inputs as prerequisites for recall. The 85 deterministic state cases run in unit CI only.

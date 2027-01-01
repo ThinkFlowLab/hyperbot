@@ -38,8 +38,10 @@ if (!pool.length || new Set(pool).size !== pool.length || !Number.isSafeInteger(
 const count = Math.min(limit, pool.length);
 const fixed = Number(process.env.FIXED ?? 0);
 if (!Number.isSafeInteger(fixed) || fixed < 0 || fixed >= count) throw Error("Invalid control panel");
-const jobs = Array.from({ length: count }, (_, i) =>
+const jobs = process.env.BANK_INDICES ? JSON.parse(process.env.BANK_INDICES) : Array.from({ length: count }, (_, i) =>
   i < fixed ? i : fixed + (offset + i - fixed) % (pool.length - fixed));
+if (!Array.isArray(jobs) || jobs.length !== count || new Set(jobs).size !== count ||
+    jobs.some(i => !Number.isSafeInteger(i) || i < 0 || i >= pool.length)) throw Error("Invalid bank indices");
 const results = [];
 function publish() {
   const aggregate = { version: 1, track, model: name, pool: pool.length, selected: count, cases: results };

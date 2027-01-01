@@ -2,7 +2,7 @@
 
 ## Nightly scope
 
-At 02:00 China time, Monday through Saturday, the workflow samples 33 validation questions across levels 1, 2 and 3 (11, 17 and 5). Ten stay fixed. All 33 require a browser receipt and a model admission. The floor is 28 correct. On Sunday the workflow replaces that sample with all 165 questions, the 137-answer floor and the pinned cost comparison. Manual runs keep the full validation contract. Use full reports for stability and baseline comparisons.
+At 02:00 China time, Monday through Saturday, the workflow samples 66 validation questions across levels 1, 2 and 3 (22, 34 and 10). Ten stay fixed. All 66 require a browser receipt and a model admission. The floor is 56 correct. On Sunday the workflow replaces that sample with all 165 questions, the 137-answer floor and the pinned cost comparison. Manual runs keep the full validation contract. Use full reports for stability and baseline comparisons.
 
 ## Diagnose runs that failed before delivery
 

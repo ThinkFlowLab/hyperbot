@@ -128,6 +128,16 @@ class Actions:
 
 
 class GaiaBenchTest(unittest.TestCase):
+    def test_daily_gaia_history_keeps_both_sample_sizes(self):
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=8000)
+        for size in (33, 66, 65):
+            actions = Actions()
+            actions.download_artifact = lambda *a, **kw: report_zip(
+                dict(tests=size, passed=size - 1, failed=1, skipped=0, flaky=0))
+            run = collect_gaia_bench(actions, config, "gaia-nightly.yml", "main", [])["runs"][1]
+            self.assertEqual(run["score"], None if size == 65 else
+                             dict(correct=size - 1, finished=size, total=size))
+
     def test_scored_unscored_retry_and_in_progress_runs(self):
         actions = Actions()
         config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=8000)
