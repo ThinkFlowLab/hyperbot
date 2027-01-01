@@ -13,6 +13,7 @@ from gsb.project import (
     collect_gaia_bench,
     collect_longmemeval_bench,
     parse_gaia_aggregate_zip,
+    parse_long_horizon_zip,
     parse_longmemeval_zip,
     parse_memory_results_zip,
     run_details,
@@ -367,6 +368,135 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertEqual(lane_of({"name": "Hyperbot GAIA nightly", "event": "schedule"}, rules), "daily")
         self.assertEqual(lane_of({"name": "Hyperbot release candidate", "event": "workflow_dispatch"}, rules), "release")
 
+
+    def test_long_horizon_parser_extracts_tracks_arms_and_quality(self):
+        report = {
+            "version": 1,
+            "model": "deepseek-flash",
+            "overall": {"passed": 16, "total": 30, "continuationRounds": 36, "modelCalls": 300,
+                        "zeroDuplicateWriteRate": 1, "progressCoverage": 0.9, "avgProgressQuality": 0.8},
+            "tracks": {
+                "tau2": {"passed": 6, "total": 10},
+                "appworld": {"passed": 5, "total": 10},
+                "terminal": {"passed": 5, "total": 10},
+            },
+            "arms": {
+                "continuation-off": {"passed": 4, "total": 15, "continuationRounds": 0, "modelCalls": 110,
+                                     "zeroDuplicateWriteRate": 1, "progressCoverage": 0.8, "avgProgressQuality": 0.72},
+                "continuation-on": {"passed": 12, "total": 15, "continuationRounds": 36, "modelCalls": 190,
+                                    "zeroDuplicateWriteRate": 1, "progressCoverage": 1, "avgProgressQuality": 0.88},
+            },
+            "armComparison": {"passedDelta": 8, "continuationRoundsAdded": 36},
+            "cases": [
+                {"id": "private-tau2-1", "track": "tau2", "arm": "continuation-on", "passed": True, "duplicateWrites": 0, "error": "private-err"},
+                {"id": "private-tau2-2", "track": "tau2", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-tau2-3", "track": "tau2", "arm": "continuation-on", "passed": False, "duplicateWrites": 0},
+                {"id": "private-tau2-4", "track": "tau2", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-tau2-5", "track": "tau2", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-app-1", "track": "appworld", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-app-2", "track": "appworld", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-app-3", "track": "appworld", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-app-4", "track": "appworld", "arm": "continuation-on", "passed": False, "duplicateWrites": 0},
+                {"id": "private-app-5", "track": "appworld", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-term-1", "track": "terminal", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-term-2", "track": "terminal", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-term-3", "track": "terminal", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-term-4", "track": "terminal", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "private-term-5", "track": "terminal", "arm": "continuation-on", "passed": False, "duplicateWrites": 0},
+                {"id": "private-off-1", "track": "tau2", "arm": "continuation-off", "passed": False, "duplicateWrites": 1},
+            ],
+        }
+        parsed = parse_long_horizon_zip(zip_json("long-horizon-results.json", report))
+        self.assertEqual(parsed["score"], {"correct": 12, "total": 15})
+        self.assertEqual(parsed["continuation_on"], {"correct": 12, "total": 15})
+        self.assertEqual(parsed["continuation_off"], {"correct": 4, "total": 15})
+        self.assertEqual(parsed["passed_delta"], 8)
+        self.assertEqual(parsed["rounds_added"], 36)
+        self.assertEqual(parsed["tau2"], {"correct": 4, "total": 5})
+        self.assertEqual(parsed["appworld"], {"correct": 4, "total": 5})
+        self.assertEqual(parsed["terminal"], {"correct": 4, "total": 5})
+        self.assertEqual(parsed["avg_rounds"], 2.4)
+        self.assertEqual(parsed["duplicate_writes"], 0)
+        self.assertEqual(parsed["zero_dup_rate"], 1.0)
+        self.assertEqual(parsed["progress_coverage"], 1.0)
+        self.assertEqual(parsed["progress_quality"], 0.88)
+        self.assertEqual(parsed["calls"], 190)
+        self.assertEqual(parsed["model"], "deepseek-flash")
+        self.assertNotIn("private", json.dumps(parsed))
+
+        # Single-arm / compact report without cases falls back cleanly to top-level tracks.
+        compact = {
+            "version": 1,
+            "overall": {"passed": 3, "total": 3, "continuationRounds": 9, "modelCalls": 53,
+                        "zeroDuplicateWriteRate": 1, "progressCoverage": 1, "avgProgressQuality": 0.9},
+            "tracks": {
+                "tau2": {"passed": 1, "total": 1},
+                "appworld": {"passed": 1, "total": 1},
+                "terminal": {"passed": 1, "total": 1},
+            },
+        }
+        compact_parsed = parse_long_horizon_zip(zip_json("long-horizon-results.json", compact))
+        self.assertEqual(compact_parsed["score"], {"correct": 3, "total": 3})
+        self.assertEqual(compact_parsed["tau2"], {"correct": 1, "total": 1})
+        self.assertEqual(compact_parsed["avg_rounds"], 3.0)
+        self.assertNotIn("continuation_off", compact_parsed)
+
+        # Invalid payloads return None.
+        self.assertIsNone(parse_long_horizon_zip(b"not a zip"))
+        self.assertIsNone(parse_long_horizon_zip(zip_json("long-horizon-results.json", {"version": 2, "overall": {"passed": 1, "total": 1}})))
+
+    def test_execution_bench_collects_long_horizon_and_handles_empty_runs(self):
+        lh_payload = {
+            "version": 1,
+            "model": "deepseek-flash",
+            "arms": {
+                "continuation-on": {"passed": 3, "total": 3, "continuationRounds": 10, "modelCalls": 53,
+                                    "zeroDuplicateWriteRate": 1, "progressCoverage": 1, "avgProgressQuality": 0.9},
+                "continuation-off": {"passed": 0, "total": 3, "continuationRounds": 0, "modelCalls": 24,
+                                     "zeroDuplicateWriteRate": 1, "progressCoverage": 0.67, "avgProgressQuality": 0.5},
+            },
+            "armComparison": {"passedDelta": 3, "continuationRoundsAdded": 10},
+            "cases": [
+                {"id": "tau2-1", "track": "tau2", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "app-1", "track": "appworld", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+                {"id": "term-1", "track": "terminal", "arm": "continuation-on", "passed": True, "duplicateWrites": 0},
+            ],
+        }
+
+        class LongHorizonActions:
+            def get(self, path, params):
+                assert path == "/repos/Test/hyperbot/actions/workflows/execution-nightly.yml/runs"
+                return {"workflow_runs": [
+                    workflow_run(10, conclusion="success", name="Hyperbot execution nightly"),
+                    workflow_run(9, conclusion="success", name="Hyperbot execution nightly"),
+                ]}
+
+            def paginate(self, path, key, **_):
+                if path.endswith("/runs/10/artifacts"):
+                    return [{"name": "long-horizon-first-pass", "id": 510, "created_at": "2026-12-03T11:32:00Z"}]
+                return []
+
+            def download_artifact(self, _repo, artifact_id, **_):
+                assert artifact_id == 510
+                return zip_json("long-horizon-results.json", lh_payload)
+
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=16000)
+        data = collect_execution_bench(LongHorizonActions(), config, "execution-nightly.yml", "main")
+        with_lh, without_lh = data["runs"]
+        self.assertEqual(with_lh["long_horizon"]["score"], {"correct": 3, "total": 3})
+        self.assertEqual(with_lh["long_horizon"]["continuation_off"], {"correct": 0, "total": 3})
+        self.assertEqual(with_lh["long_horizon"]["tau2"], {"correct": 1, "total": 1})
+        self.assertEqual(with_lh["long_horizon"]["appworld"], {"correct": 1, "total": 1})
+        self.assertEqual(with_lh["long_horizon"]["terminal"], {"correct": 1, "total": 1})
+        self.assertEqual(with_lh["long_horizon"]["duplicate_writes"], 0)
+        self.assertNotIn("long_horizon", without_lh)
+
+        # Graceful empty state when no scheduled runs exist yet.
+        class EmptyActions:
+            def get(self, _path, _params):
+                return {"workflow_runs": []}
+        empty_data = collect_execution_bench(EmptyActions(), config, "execution-nightly.yml", "main")
+        self.assertEqual(empty_data["runs"], [])
 
 if __name__ == "__main__":
     unittest.main()
