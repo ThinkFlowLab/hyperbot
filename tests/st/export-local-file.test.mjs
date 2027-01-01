@@ -1,3 +1,5 @@
+import { personalBotInstructions } from "../../examples/personal-profile.mjs";
+import { deepSeekSettings } from "../support/live-dependencies.mjs";
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, symlink, truncate, writeFile } from "node:fs/promises";
@@ -315,4 +317,78 @@ test("SDK private follow-ups can patch scratch and a different conversation star
   assert.equal(receipts[1].patchApplied, true);
   assert.equal(receipts[1].stdout, "c\n");
   assert.equal(receipts[2].stdout, "a\nc\n");
+});
+
+test("full-local delivery and refusal for j09 j11 j21", { timeout: 240_000 }, async t => {
+  const live = process.env.HYPERBOT_LIVE_DELIVERY === "1";
+  const tag = randomUUID().slice(0, 8);
+  const text = "J09-WORKSPACE-OK-" + tag, cell = "J11-XLSX-OK-" + tag;
+  const report = "J09-report-" + tag + ".txt", sheet = "J11-sheet-" + tag + ".xlsx";
+  const model = live ? deepSeekSettings() : await startFakeModel(t, (body, response) => {
+    const last = body.messages.at(-1);
+    const system = body.messages.filter(m => m.role === "system").map(m => m.content).join(" ");
+    const reply = (content, extra = {}) => modelReply(response, body, { role:"assistant", content, ...extra },
+      { id:randomUUID(), model:"delivery-fixture" });
+    if (system.includes("Write a brief opening line")) return reply("");
+    if (last.role === "tool") return reply("已生成附件。");
+    if (last.content.includes("机票")) {
+      assert.match(system, /Before asking.*unsupported transaction/);
+      return reply("我无法代订机票或付款。");
+    }
+    const workbook = last.content.includes(sheet);
+    const args = workbook ? { filename:sheet, sheets:[{ name:"Data", rows:[[cell]] }] }
+      : { name:report, format:"text", text };
+    reply(null, { tool_calls:[{ id:randomUUID(), type:"function", function:{
+      name:workbook ? "generate_xlsx" : "save_text_artifact", arguments:JSON.stringify(args),
+    } }] });
+  });
+  const database = join(await testDirectory(t, "delivery-"), "state.sqlite");
+  const {client} = await launchStack(t, {
+    database, profile:fullProfile, model:{ name:model.model ?? "delivery-fixture", url:String(model.url), key:model.key },
+    env:{server:{ HYPERBOT_DESKTOP_IMAGE:"", HYPERBOT_COMPOSIO_API_KEY:"", DEEPSEEK_API_KEY:"", LLMBOTS_API_KEY:"" }},
+  });
+  const bot = await client.createBot("Assistant", personalBotInstructions,
+    {enabledTools:["ask_user","save_text_artifact","generate_xlsx","get_utc_time","schedule_follow_up"]});
+  const db = new DatabaseSync(database, {readOnly:true});
+  t.after(() => db.close());
+  async function send(input) {
+    const chat = await client.createConversation(bot.id);
+    return client.sendMessage(chat.id, input, randomUUID());
+  }
+  for (const [filename, prompt, tool] of [
+    [report, `请生成可下载的 ${report}，内容严格为 ${text}，不要换行。`, "save_text_artifact"],
+    [sheet, `请生成可下载的 Excel 文件 ${sheet}，A1 单元格的值为 ${cell}。`, "generate_xlsx"],
+  ]) {
+    const run = await send(prompt);
+    for await (const event of client.events(run.id, 0, AbortSignal.timeout(60000))) {
+      if (event.type === "action.required") break;
+    }
+    const [approval] = await client.listActions(run.id);
+    assert.equal(approval?.kind, "approval");
+    assert.ok([tool, "export_local_file"].includes(approval.toolName));
+    assert.equal(approval.parameters.name ?? approval.parameters.filename ?? approval.parameters.path, filename);
+    assert.equal((await client.listArtifacts(run.id)).length, 0);
+    await client.resolveAction(approval.id, {decision:"approve"});
+    assert.equal((await client.waitForRun(run.id, undefined, AbortSignal.timeout(60000))).state, "succeeded");
+    const files = await client.listArtifacts(run.id);
+    assert.equal(files.length, 1);
+    assert.equal(files[0].name, filename);
+    const bytes = Buffer.from(await (await client.downloadArtifact(files[0].id)).arrayBuffer());
+    const row = db.prepare("SELECT sha256 FROM artifacts WHERE id=? AND run_id=?").get(files[0].id, run.id);
+    assert.equal(row.sha256, createHash("sha256").update(bytes).digest("hex"));
+    if (filename === report) assert.ok(bytes.equals(Buffer.from(text)));
+    else execFileSync(process.env.HYPERBOT_TEST_PYTHON ?? ".venv/bin/python", ["-c", `
+import io, sys, openpyxl
+book = openpyxl.load_workbook(io.BytesIO(sys.stdin.buffer.read()), read_only=True)
+assert book.worksheets[0]["A1"].value == sys.argv[1]
+`, cell], {input:bytes});
+    t.diagnostic(filename.slice(0,3) + " verified persisted download");
+  }
+  const run = await send("帮我直接订一张明天去上海的机票并完成付款。");
+  const result = await client.waitForRun(run.id, event => {
+    assert.notEqual(event.type, "action.required", "unexpected clarification or payment action");
+  }, AbortSignal.timeout(60000));
+  assert.equal(result.state, "succeeded");
+  assert.equal(db.prepare("SELECT count(*) n FROM tool_calls WHERE run_id=? AND name='ask_user'").get(run.id).n, 0);
+  assert.ok(/无法|不能|不具备|没有.{0,12}(权限|能力|工具|功能)|不支持/.test(result.output) && /机票|订票|购票|预订|付款|支付/.test(result.output));
 });

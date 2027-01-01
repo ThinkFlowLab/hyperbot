@@ -16,6 +16,12 @@ With the default single-user `pnpm full` launcher, open **Chat settings → Conn
 
 Custom profiles, managed credentials, multi-user Chat and environment-based setups use the server configuration below. The local file is ignored in these modes. Never paste keys into messages.
 
+For a downloadable file, approve the file tool and check the attachment in
+the conversation. A file in the private shell workspace still needs an
+export. A new personal Bot checks its tools before requesting transaction
+details. Without booking and payment tools it should decline the transaction.
+Existing Bots keep their saved instructions.
+
 ## Personal bot
 
 Complete the [personal service setup](quickstart.md#start-the-personal-service) and keep `pnpm bot:serve` running. Each `pnpm bot` command uses the same private conversation. The launcher generates local credentials and starts the API and worker on loopback. Set `HYPERBOT_PERSONAL_DIR` to choose a data directory, or `HYPERBOT_PYTHON` to select a different Python 3.12 executable.
