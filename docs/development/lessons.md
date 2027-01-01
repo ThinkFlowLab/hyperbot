@@ -643,6 +643,18 @@ outside the wait so an incorrect layout fails immediately. Run the
 [Chat regression](../../apps/chat/test/chat.test.mjs) with
 `node --test --test-name-pattern="Chat keeps the submission" apps/chat/test/chat.test.mjs`.
 
+## Verify repository patches before approval
+
+The SymPy task reported an invalid patch on [December 31](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52832392352)
+and [January 1](https://github.com/ThinkFlowLab/hyperbot/actions/runs/53032345667).
+The result did not distinguish an empty submission from an application failure.
+Check the proposed bytes on a fresh public snapshot before approval and compare the
+download with the approved content before grading. Run the
+[approval tests](../../tests/st/execution-benchmark.test.mjs) with
+`node --test tests/st/execution-benchmark.test.mjs` and the
+[repository controls](../benchmarks/execution.md#run-the-repository-job)
+with `node --test tests/live/repository-controls.mjs` after preparing the fixtures.
+
 ## Trace Bot proposal decisions before checking the card
 
 In [queue run 53019591256](https://github.com/ThinkFlowLab/hyperbot/actions/runs/53019591256)
