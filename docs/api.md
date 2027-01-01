@@ -103,7 +103,7 @@ Use `Idempotency-Key` for task submissions and mutations that support replay. Re
 
 ### Bot creation without instructions
 
-`POST /v1/bots` requires `name`. `instructions` is optional: when it is omitted, `null`, empty or blank, the Bot stores the default instructions `Help the user with their requests. Ask a short question when an important detail is missing.` (`defaultBotInstructions` in `@hyperbot/contracts`). The default is applied before idempotency hashing, so retrying one `Idempotency-Key` with omitted, blank or explicitly default instructions returns the same Bot. Supplied instructions are trimmed and stored as before, and non-string or over-long values still return `400 invalid_bot`. In the SDK, `client.createBot(name)` omits `instructions`. Creating a Bot does not call a model. Chat uses this to let **New Bot** take only a name; a new private chat with a Bot that still has the default instructions then shows a local onboarding greeting with suggested starting points. Choosing one sends it as the first user message and does not change the Bot profile.
+`POST /v1/bots` requires `name`. `instructions` is optional: when it is omitted, `null`, empty or blank, the Bot stores the default instructions `Help the user with their requests. Ask a short question when an important detail is missing.` (`defaultBotInstructions` in `@hyperbot/contracts`). The default is applied before idempotency hashing, so retrying one `Idempotency-Key` with omitted, blank or explicitly default instructions returns the same Bot. Supplied instructions are trimmed and stored as before, and non-string or over-long values still return `400 invalid_bot`. In the SDK, `client.createBot(name)` omits `instructions`. Creating a Bot does not call a model. Chat uses this to let **New Bot** take only a name; a new private chat with a Bot that still has the default instructions then shows a local onboarding greeting with suggested starting points. Connected apps and fixed defaults determine the suggestions. Choosing one sends it as the first user message and leaves the Bot profile unchanged.
 
 For a built-in Bot, omitting `enabledTools` uses the server's current default tools. Pass `enabledTools: []` to start without tools. New creation receipts distinguish an omitted list from an explicit one. Retrying an omitted list with the same idempotency key returns the existing Bot without changing its grants, even when the server's plugins have changed. Older receipts can match only their recorded tool list.
 
@@ -446,9 +446,23 @@ Private task controls use a structured dispatch. Send `{ "input": "", "control":
 
 ```ts
 await client.controlConversation(chatId, "status", crypto.randomUUID())
+await client.postMessage(chatId, {
+  input: "Review this draft",
+  replyOptions: { reasoningEffort: "high", progress: { mode: "off" } },
+}, crypto.randomUUID())
 ```
 
 The SDK exports an optional `parseChatCommand(text)` for clients with a command composer. Chat translates standalone `/status`, `/stop` and `/cancel` in private Steer mode. The HTTP handler treats every input string as content, including those three strings. A client can also use buttons or its own interaction layer. A plain message can answer an open question, steer the current run or start a separate turn.
+
+Private and group message dispatches accept `replyOptions` for a new turn. The settings stay with the original message across retries and scheduled group replies. Reusing a key with different options conflicts. Omit steering and any question ID when setting options. Unknown fields and invalid values return `400 invalid_reply_options`.
+
+| Field | Values and behavior |
+| --- | --- |
+| `reasoningEffort` | `auto` uses the adaptive policy. `off` disables thinking on supported routes. `low`, `medium` and `high` enable it and request the given effort. Provider support varies. |
+| `progress.mode` | `auto` uses the server policy. `off` suppresses opening lines, check-ins and progress notices. `detailed` uses a check-in interval of at most 30 seconds by default. Approvals and questions remain visible. |
+| `progress.opening` | `false` suppresses previews. `true` also allows previews on short turns. The profile, room policy, progress mode and budget still apply. |
+| `progress.checkinIntervalMs` | Use 0 to disable check-ins or an integer from 5000 to 86400000. A global check-in disable still applies. |
+| `toolMode` | Group only. Defaults to `auto`. Use `text` for a native text round as described below. |
 
 ## Native skill discovery
 
@@ -628,7 +642,7 @@ A Bot can ask a teammate to join by starting a new line in its public reply with
 
 When the user requests a relay and names the next speaker, a single inline request such as `result | @Reviewer take over` or `结果，@Reviewer 请复核` can also invite that speaker for the first time. Prefer a new line for general questions. Chat shows the linked run status under the invitation. A dotted mention alone has no linked assignment. Parallel replies appear as ready. Late replies to an earlier request retain their original reference and leave the sidebar preview on the latest request.
 
-For a text exercise, end the group message with a separate sentence such as `No tools.` or `不用工具，不访问文件。` to omit the host tool catalog for that turn. Native room context remains available. In a directed text-only relay that explicitly asks the first Bot to tag the next speaker, its public reply starts the next step. This optimization preserves tools for model-based audience selection, attached files, private delegation, triggers, hosted execution and automatic teams. It does not change permissions. To resume an incomplete relay, quote the last verified result and explicitly address the next Bot in a new message.
+For a text exercise, send `replyOptions: { toolMode: "text" }`. Eligible native room turns omit the host tool catalog and the built-in history search tools. Attachments, delegated child work, triggers, hosted execution and automatic teams retain their normal tools. Use explicit sequential recipients for a text-only relay. The strings `/room-text` and `/final` have no special meaning to the API.
 
 When the human explicitly requests a single teammate to speak without a proxy response, the host can use the authorized handoff path to deliver that turn under the teammate’s identity. Check the child run and its delivery receipt before treating a transfer as complete. A model-generated tool envelope cannot start a task.
 

@@ -535,7 +535,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False, prior_host_commands=False, prior_research=False, prior_result_first=False, prior_progress=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False, prior_host_commands=False, prior_research=False, prior_result_first=False, prior_progress=False, prior_literal=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         coordinator = (native_group and not prior_team and not prior_coordinator
@@ -548,6 +548,11 @@ class JiuwenRuntime:
         )]
         compact = compact_prompt(request)
         policy = []
+        if not prior_literal and not native_group and request.replyPacing == "adaptive-v1":
+            policy.append(
+                "For verbatim copying, counting or transforming text, use the user's actual message or the source"
+                " they specify. Exclude execution headers, sender details and internal IDs. Preserve exact text and format."
+            )
         if offered:
             policy.append("Respect tool refusals. Verify uncertain writes before repeating them.")
         if not native_group and "amend_bot_task" in offered:
@@ -954,7 +959,10 @@ class JiuwenRuntime:
     def _legacy_specs(self, native):
         # Reconstruct exact earlier system prompts for paused checkpoints.
         group = bool(native.agentHost.groupId)
-        previous = partial(self.agent_inputs, native.request, prior_progress=True)
+        if not group and native.request.replyPacing == "adaptive-v1":
+            system, _ = self.agent_inputs(native.request, prior_literal=True)
+            yield self.native_spec(native.request, system, native.agentHost)
+        previous = partial(self.agent_inputs, native.request, prior_literal=True, prior_progress=True)
         if not group and any(t.name == "report_progress" for t in native.request.tools or []):
             system, _ = previous(group)
             yield self.native_spec(native.request, system, native.agentHost)

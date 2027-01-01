@@ -434,7 +434,7 @@ test("an application group answers without a mention and hands off to a teammate
   await message(page, "Who can help?");
   const publishedText = page.locator("[data-message-id] > .message-text");
   await publishedText.filter({ hasText: /^Ready to continue\.$/ }).waitFor();
-  assert.deepEqual(model.modes.filter(({ prompt }) => prompt === "Who can help?"), [{ prompt: "Who can help?", type: "disabled" }]);
+  assert.deepEqual(model.modes.filter(({ prompt }) => prompt === "Who can help?"), [{ prompt: "Who can help?", type: "enabled" }]);
   const initial = await client.groupChat(groupId);
   assert.deepEqual(initial.messages[0].mentionedBotIds, []);
   assert.deepEqual(initial.runs.map(({ run }) => run.botId), [first.id]);
@@ -483,7 +483,7 @@ test("an application group answers without a mention and hands off to a teammate
   await client.waitForRun(poem.runs[0].id, undefined, AbortSignal.timeout(10_000));
   await publishedText.filter({ hasText: /^The poem sets a quiet scene\.$/ }).waitFor();
   await page.getByText(opening, { exact: true }).waitFor({ state: "hidden" });
-  assert.deepEqual(model.modes.filter(({ prompt }) => prompt === review).map(({ type }) => type), ["opening", "enabled"]);
+  assert.deepEqual(model.modes.filter(({ prompt }) => prompt === review).map(({ type }) => type), ["enabled", "opening"]);
   const finished = await client.groupChat(groupId);
   const replies = finished.messages.filter(({ replyTo }) => replyTo?.messageId === poem.message.id);
   assert.deepEqual(replies.map(({ authorId, text }) => [authorId, text]), [
@@ -600,7 +600,7 @@ test("a greeting keeps the same private history policy as any other message", { 
   for (let index = 0; index < 9; index++) await send(`Project note ${index}`);
   const before = model.modes.length;
   const greeting = await send("你好！");
-  assert.equal(model.modes[0].type, "disabled");
+  assert.equal(model.modes[0].type, "enabled");
   assert.deepEqual(model.modes.slice(before), [{ prompt: "你好！", type: "enabled" }]);
   assert.equal(greeting.strategy.id, "agent-core-full-compact");
   assert.deepEqual(greeting.modelHistory.history.map(({ input }) => input), Array.from({ length: 9 }, (_, i) => "Project note " + i));

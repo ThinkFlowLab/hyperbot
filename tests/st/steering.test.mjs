@@ -314,19 +314,23 @@ test("steering a stalled opening line goes straight to the revised main request"
       return;
     }
     main.push(body.messages);
+    if (main.length === 1) return;
     modelReply(response, body, { role: "assistant", content: "Updated." }, { id: randomUUID(), model: "deepseek-flash" });
   });
   const { client } = await launchStack(t, { database: ":memory:", model: { name: "deepseek-flash", url: model.url }, profile: "application" });
   const bot = await client.createBot("Editor", "Follow instructions.");
   const chat = await client.createConversation(bot.id);
-  const run = await client.sendMessage(chat.id, "Research today's weather.", randomUUID());
+  const forecast = "Research today's weather. We are planning an outdoor event with a morning setup and afternoon concert. "
+    + "Compare hourly forecasts for both periods, paying attention to wind, rain, temperature and lightning. "
+    + "Include the source and time of the latest update. Suggest when we should decide whether to move indoors.";
+  const run = await client.sendMessage(chat.id, forecast, randomUUID());
   await opening.promise;
   const receipt = await client.steerRun(run.id, "Skip the research.", randomUUID(), 0);
   await promptly(closed.promise);
   const done = await client.waitForRun(run.id, undefined, t.signal);
   assert.equal(done.output, "Updated.", done.error ?? done.output);
-  assert.equal(main.length, 1);
-  assert.ok(JSON.stringify(main[0]).includes(receipt.id));
+  assert.equal(main.length, 2);
+  assert.ok(JSON.stringify(main.at(-1)).includes(receipt.id));
 });
 
 test("private dispatch answers explicit status commands without disrupting active work and routes stop commands to cancelRun", { timeout: 25000 }, async t => {

@@ -252,6 +252,9 @@ export class Queue {
     const intervalMs = this.progressPolicy?.checkinIntervalMs ?? defaultProgressCheckinMs;
     if (intervalMs <= 0) return;
     for (const candidate of this.store.activeProgressCandidates()) {
+      const progress = this.store.replyOptions?.(candidate.id)?.progress;
+      if (progress?.mode === "off") continue;
+      const checkinIntervalMs = progress?.checkinIntervalMs ?? (progress?.mode === "detailed" ? Math.min(30_000, intervalMs) : intervalMs);
       const startedAtMs = Date.parse(candidate.startedAt);
       const lastVisibleUpdateAtMs = candidate.lastVisibleAt ? Date.parse(candidate.lastVisibleAt) : null;
       if (!isCheckinDue({
@@ -261,7 +264,7 @@ export class Queue {
         nowMs,
         existingCount: candidate.existingCount,
         userPrompt: candidate.input,
-        policy: this.progressPolicy,
+        policy: { ...this.progressPolicy, checkinIntervalMs },
       })) continue;
       const text = formatCheckinText({
         elapsedMs: Math.max(0, nowMs - startedAtMs),
@@ -272,7 +275,7 @@ export class Queue {
         lastMilestone: candidate.lastMilestone,
         userPrompt: candidate.input,
       });
-      const bucket = Math.floor(nowMs / intervalMs);
+      const bucket = Math.floor(nowMs / checkinIntervalMs);
       this.store.recordRunProgress(candidate.id, {
         kind: "checkin",
         text,
@@ -353,6 +356,10 @@ export class Queue {
       onReceiptRecovery: (start, end) => this.store.recordWorkerReconnect(run.id, run.leaseId, start, end),
       onOutput: (text, phase) => {
         if (signal.aborted) return;
+        if (phase === "opening") {
+          const progress = this.store.replyOptions?.(run.id)?.progress;
+          if (progress?.mode === "off" || progress?.opening === false) return;
+        }
         this.store.appendRunOutput(run, text, phase ?? (replacePreview ? "replace" : undefined));
         replacePreview = phase === "opening";
       },
@@ -781,7 +788,12 @@ export class Queue {
       ? this.nativeToolIterations
       : this.nativeToolIterations === undefined ? hostIterations : Math.min(this.nativeToolIterations, hostIterations);
     const finalization = this.nativeFinalization ?? (hostBudget !== undefined && hostBudget >= 2 ? "final_answer" : undefined);
+    const options = !hosted && !specialist ? this.store.replyOptions?.(run.id) : undefined;
+    const opening = options?.progress?.mode === "off" ? false : options?.progress?.opening;
     const request: ExecutionRequest = {
+      ...(options?.reasoningEffort && { reasoningEffort: options.reasoningEffort }),
+      ...(opening !== undefined && { replyOpening: opening }),
+      ...(textOnly && { groupTextOnly: true }),
       protocol: 1, runId: run.id, bot, input, ...(model && { model }), ...(hooks && { runHooks: hooks }),
       ...(runSteeringRevision && { steeringRevision: runSteeringRevision }),
       ...(!hosted && !specialist && this.replyPacing && { replyPacing: this.replyPacing }),
@@ -1200,7 +1212,7 @@ export class Queue {
           }
         }
         const text = firstReadCheckin(recent, work.length, run.input, this.progressPolicy);
-        if (text && !this.store.getRun(run.id)?.progressUpdates?.length) {
+        if (text && this.store.replyOptions?.(run.id)?.progress?.checkinIntervalMs !== 0 && !this.store.getRun(run.id)?.progressUpdates?.length) {
           this.store.recordRunProgress(run.id, { kind: "checkin", text, dedupeKey: "first-reads" }, this.progressPolicy);
         }
       }

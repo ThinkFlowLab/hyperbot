@@ -222,6 +222,7 @@
     {"path":"tests/st/read-evidence.test.mjs","type":"ST","lanes":["L2-base"],"owner":"core","mixed":true},
     {"path":"tests/st/read-program.test.mjs","type":"ST","lanes":["L2-base"],"owner":"core"},
     {"path":"tests/st/recovery.test.mjs","type":"ST","lanes":["L2-base"],"owner":"core","mixed":true},
+    {"path":"tests/st/reply-options.test.mjs","type":"ST","lanes":["L2-base"],"owner":"core"},
     {"path":"tests/release/headless.test.mjs","type":"E2E-server","lanes":["release-candidate"],"owner":"release"},
     {"path":"tests/release/minimal-install.test.mjs","type":"E2E-server","lanes":["L2-base","L4-deepseek"],"owner":"release"},
     {"path":"tests/release/package-bundle.test.mjs","type":"E2E-server","lanes":["L2-base"],"owner":"release"},

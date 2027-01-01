@@ -706,13 +706,18 @@ add("HX-71", "opening failure and model budget preserve the main call", {}, asyn
   for (const fault of ["timeout", "rate-limited"]) {
     const start = env.calls.length;
     env.control.fault = async (call, _req, res) => {
+      if (call.kind === "execution") await sleep(fault === "timeout" ? 6000 : 2200);
       if (call.kind !== "opening") return false;
       call.fault = fault;
       if (fault === "timeout") await sleep(5_000);
       if (!res.destroyed) res.writeHead(429).end();
       return true;
     };
-    const run = await env.send(`Compare the complete records for this ${fault} scenario using only this message. Q36 approved. Q37 declined. State the approved change in a short complete sentence.`);
+    // Exercise the long-input preview path even when the opening provider fails.
+    const run = await env.send(`Compare the complete records for this ${fault} scenario using only this message. `
+      + "Q36 approved. Q37 declined. The release manager needs to know which change may be deployed. "
+      + "Use the recorded decisions as final and include the approved identifier so the manager can find it. "
+      + "State the approved change in a short complete sentence.");
     const result = await env.finish(run);
     assert.match(result.output, /Q36/);
     const calls = env.calls.slice(start);

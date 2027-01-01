@@ -161,6 +161,30 @@ In a private chat, Enter normally steers active work. When one open-ended questi
 
 For **Steer**, pass `steerIfActive: true` on a text message. The service checks the active conversation, eligibility, grants, quotes and attachments. A returned steering receipt belongs to the original run. When steering interrupts a model request, keep observing that run. Clear the previous preview on a `run.output_changed` event with a null delta and render the revised reply as it arrives. If the response contains new runs, track those IDs instead. A `pending` receipt records submission; query `runSteering(run.id)` to check subsequent receipt by the Worker.
 
+### Controls in a custom client
+
+Keep controls separate from the message body. A status button can call `controlConversation` directly. The SDK also exports `parseChatCommand` for an optional command composer. An ordinary `input` such as `/stop` remains chat content unless the client translates it.
+
+```ts
+import { parseChatCommand } from "@hyperbot/sdk"
+
+const control = parseChatCommand(input)
+const dispatch = control
+  ? await client.controlConversation(chat.id, control, key)
+  : await client.postMessage(chat.id, { input, steerIfActive: true }, key)
+```
+
+For a new request, use [reply options](api.md) to set reasoning effort and progress. The same fields work in a group. To choose the public speakers yourself, supply IDs and the reply order. A Bot’s text alone never invites another speaker.
+
+```ts
+await client.postGroupMessage(group.id, {
+  input: "Draft the note, then review it.",
+  mentionedBotIds: [writer.id, reviewer.id],
+  replyMode: "sequential",
+  replyOptions: { toolMode: "text", progress: { mode: "off" } },
+}, key)
+```
+
 ## Stream progress, reconnect and finish
 
 For a command-line client, `waitForRun(run.id, onEvent, signal)` provides bounded reconnection on transient errors.

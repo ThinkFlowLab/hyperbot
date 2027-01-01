@@ -84,7 +84,7 @@ test("private specialists fork completed history, wait on one slot and return on
     if (input.includes("private research") || input.includes("private review")) {
       const fork = input.includes("private review");
       assert.equal(JSON.stringify(body.messages).includes("K87"), fork);
-      assert.equal(context.parent_request, fork ? "Research and check" : undefined);
+      assert.equal(context.parent_request, fork ? assignment : undefined);
       assert(!body.tools?.some(({ function: tool }) => tool.name === "read_github_tool"));
       assert(!body.tools?.some(({ function: tool }) => ["spawn_agent", "propose_bot_memory", "send_message"].includes(tool.name)));
       seen.push(input);
@@ -108,7 +108,10 @@ test("private specialists fork completed history, wait on one slot and return on
     return client.waitForRun(run.id, undefined, t.signal);
   };
   await send("Seed");
-  const final = await send("Research and check");
+  const assignment = "Research and check. Ask a researcher for the number and a reviewer to check the prior fact. "
+    + "Keep the original history private to the reviewer. Wait for both specialists before answering. "
+    + "Combine their findings in one short reply with the exact code from the earlier message and the new number.";
+  const final = await send(assignment);
   assert.equal(final.output, "Final K87 and 42", JSON.stringify(final));
   assert.equal(seen.length, 2);
   assert.match(assignmentGuidance, /lack connector access/);
@@ -117,7 +120,7 @@ test("private specialists fork completed history, wait on one slot and return on
   assert(seen.some(input => input.endsWith("Check prior fact.")));
   const children = await client.listSubagents(final.id);
   assert.deepEqual(children.map(task => task.state), ["succeeded", "succeeded"]);
-  assert.deepEqual(openings, ["Research and check"]);
+  assert.deepEqual(openings, []);
   const trace = await client.runTrajectory(final.id);
   const ids = children.map(task => task.id);
   assert.deepEqual(trace.childRunIds, ids);
