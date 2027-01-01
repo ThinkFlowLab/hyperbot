@@ -4,6 +4,7 @@ import json
 import os
 import subprocess as sp
 import sys
+import uuid
 from pathlib import Path
 
 root = Path(os.environ["OFFICIAL_ROOT"])
@@ -40,10 +41,7 @@ def action(raw, enabled):
         if name not in enabled:
             raise ValueError()
         if name == "mcp-code-executor_execute_code":
-            proc = sp.run(["docker", "run", "--rm", "--network=none", "--cap-drop=ALL", "--read-only",
-                           "--pids-limit=64", "--security-opt=no-new-privileges", "--memory=512m", "--cpus=1",
-                           "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{root}/csv:/data:ro",
-                           "python:3.12-slim", "timeout", "20", "sh", "-c",
+            proc = sp.run(["docker", "exec", sandbox, "timeout", "20", "sh", "-c",
                            'python -c "$1" 2>&1 | head -c 9800', "task", args["code"]],
                           stdout=sp.PIPE, check=True, timeout=100, stdin=sp.DEVNULL)
             return proc.stdout.decode(errors="replace")
@@ -62,7 +60,13 @@ def action(raw, enabled):
     return "\n".join(c["text"] for c in result["content"]).replace(str(root / "csv"), "/data")
 
 
+# Pay Docker startup outside the host action deadline. The workspace is read-only.
+sandbox = "atlas-" + uuid.uuid4().hex
 try:
+    sp.run(["docker", "run", "-d", "--rm", "--name", sandbox, "--network=none", "--cap-drop=ALL",
+            "--read-only", "--pids-limit=64", "--security-opt=no-new-privileges", "--memory=512m",
+            "--cpus=1", "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{root}/csv:/data:ro",
+            "python:3.12-slim", "sleep", "5400"], stdin=sp.DEVNULL, stdout=sp.DEVNULL, check=True, timeout=120)
     for line in sys.stdin:
         message = json.loads(line)
         if "start" in message:
@@ -80,3 +84,4 @@ try:
         print(json.dumps(result), flush=True)
 finally:
     server.terminate()
+    sp.run(["docker", "stop", "-t", "1", sandbox], stdout=sp.DEVNULL, timeout=30)

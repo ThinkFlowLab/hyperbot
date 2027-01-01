@@ -32,6 +32,20 @@ class GaiaComparisonTest(unittest.TestCase):
         return dict(attempt=1, total=165, finished=165, with_model_calls=165, states={"succeeded": 165},
                     browser_verified=165, correct=score, infrastructure={"tasks": 0}, efficiency=cost), provenance
 
+    def test_sample_cannot_replace_the_weekly_baseline(self):
+        from unittest.mock import patch
+        check = runpy.run_path(str(Path(__file__).with_name("check-gaia-gate.py")))["check"]
+        sample = dict(total=33, finished=33, correct=28, with_model_calls=33,
+                      states={"succeeded": 33}, browser_verified=33)
+        with patch.dict(os.environ, BENCH_MODE="sample"):
+            check(sample, 28)
+            for key in ["correct", "finished", "with_model_calls", "browser_verified"]:
+                with self.assertRaises(ValueError):
+                    check({**sample, key: sample[key] - 1}, 28)
+        with patch.dict(os.environ, BENCH_MODE="weekly"):
+            with self.assertRaises(ValueError):
+                check(sample, 28)
+
     def test_compare_exact_thresholds_and_quality_regression(self):
         for baseline, score, rate, quality, savings, target, accuracy in [
             (148, 149, 70, True, True, True, True),

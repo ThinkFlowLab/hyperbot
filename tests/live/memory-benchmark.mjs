@@ -1,5 +1,6 @@
 import { memoryStep } from "../support/memory-report.mjs";
 import test from "node:test";
+import { mode, sampling, rotate } from "../support/rotation.mjs";
 import { randomUUID } from "node:crypto";
 import { appendFile, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -37,7 +38,7 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
     if (ok) row.passed++;
     else failures.push(name + "-" + (i + 1));
   }
-  memoryState(check);
+  if (!sampling) memoryState(check);
   const deadline = () => AbortSignal.any([t.signal, AbortSignal.timeout(39000)]);
   for (const [name, inputs] of Object.entries({ english, chinese })) {
     for (let i = 0; i < inputs.length; i += 3) {
@@ -55,19 +56,20 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
       }
     }
   }
+  const subset = (list, count) => sampling ? rotate([...list.entries()], count, 2) : list.entries();
   const ranker = new AgentCoreMemoryRecall(runtime);
-  for (const [i, [text, query]] of topics.entries()) {
+  for (const [i, [text, query]] of subset(topics, 10)) {
     const candidates = store.recallCandidates(bot, query, 100);
     const hits = await step("paraphrase", i, 1, () => recallMemories(ranker, query, candidates, deadline()));
     const reason = recallMiss(text, captured, candidates, hits);
     if (reason) recallMisses["paraphrase-" + (i + 1)] = reason;
     check("paraphrase", i, hits.has(text));
   }
-  for (const [i, query] of unrelated.entries()) {
+  for (const [i, query] of subset(unrelated, 5)) {
     const hits = await step("unrelated", i, 1, () => recallMemories(ranker, query, store.recallCandidates(bot, query, 100), deadline()));
     check("unrelated", i, hits.size === 0);
   }
-  for (const [i, [old, update]] of corrections.entries()) {
+  for (const [i, [old, update]] of subset(corrections, 7)) {
     const existing = ["I like tea.", "我常去图书馆。"];
     const at = i % 3;
     existing.splice(at, 0, old);
@@ -75,7 +77,8 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
     check("correction", i, result.kind === "replace" && result.index === at);
   }
   const total = Object.values(stats).reduce((n, row) => n + row.total, 0);
-  const report = { model, complete: total === 200, total, passed: total - failures.length, stats, failures, emptyBatches, recallMisses };
+  const expected = sampling ? 72 : 200;
+  const report = { mode, model, complete: total === expected, total, passed: total - failures.length, stats, failures, emptyBatches, recallMisses };
   console.log(JSON.stringify(report));
   if (process.env.MEMORY_REPORT) await writeFile(process.env.MEMORY_REPORT, JSON.stringify(report, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) {
@@ -90,13 +93,13 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
     const { compare } = await import("../../examples/jiuwen-memory/benchmark.mjs");
     await compare({ url: worker.address, token }, store.listMemories(bot, 100).reverse(), process.env.JIUWEN_REPORT);
   }
-  assert.equal(total, 200);
-  for (const group of ["sessions", "longHistory", "privacy", "forget", "experience"]) {
+  assert.equal(total, expected);
+  if (!sampling) for (const group of ["sessions", "longHistory", "privacy", "forget", "experience"]) {
     assert.equal(stats[group].passed, stats[group].total, group);
   }
   assert.equal(stats.english.total + stats.chinese.total, 50);
   assert.ok(stats.english.passed + stats.chinese.passed >= 48);
-  assert.ok(stats.paraphrase.passed >= 27);
-  assert.equal(stats.correction.passed, 20);
-  assert.equal(stats.unrelated.passed, 15);
+  assert.ok(stats.paraphrase.passed >= stats.paraphrase.total * 0.9);
+  assert.equal(stats.correction.passed, stats.correction.total);
+  assert.equal(stats.unrelated.passed, stats.unrelated.total);
 });

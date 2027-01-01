@@ -1,0 +1,345 @@
+diff --git a/single-repo/gsb/project.py b/single-repo/gsb/project.py
+index 82eb95017..9da2b0fb4 100644
+--- a/single-repo/gsb/project.py
++++ b/single-repo/gsb/project.py
+@@ -410,3 +410,3 @@ def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
+         score = None
+-        if counts and counts["tests"] == 165 and counts["passed"] + counts["failed"] > 0:
++        if counts and counts["tests"] in (33, 165) and counts["passed"] + counts["failed"] > 0:
+             score = {"correct": counts["passed"], "finished": counts["passed"] + counts["failed"], "total": counts["tests"]}
+@@ -418,2 +418,3 @@ def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
+             ("Prepare the pinned authorized validation split and official scorer", "dataset"),
++            ("Run selected questions through the browser with the real model", "execution"),
+             ("Run all 165 questions through the browser with the real model", "execution"),
+@@ -550,2 +551,4 @@ def parse_execution_zip(data: bytes, track: str):
+     out = {"score": overall}
++    if doc.get("mode") in ("weekly", "sample"):
++        out["mode"] = doc["mode"]
+     if isinstance(doc.get("model"), str):
+@@ -556,3 +559,3 @@ def parse_execution_zip(data: bytes, track: str):
+     if track == "execution":
+-        for key in ("coding", "challenges", "base", "stretch"):
++        for key in ("published", "regression", "coding", "challenges", "base", "stretch"):
+             if (group := score(doc.get(key))) and group["total"] <= overall["total"]:
+@@ -602,2 +605,4 @@ def parse_long_horizon_zip(data: bytes):
+     out = {"score": overall}
++    if doc.get("mode") in ("weekly", "sample"):
++        out["mode"] = doc["mode"]
+     if isinstance(doc.get("model"), str) and doc["model"].strip():
+@@ -652,2 +657,66 @@ def parse_long_horizon_zip(data: bytes):
+
++def parse_public_zip(data):
++    """Only numeric aggregates and validated modes cross the dashboard boundary."""
++    results = {}
++    try:
++        with zipfile.ZipFile(io.BytesIO(data)) as archive:
++            for track in ("tau2", "appworld", "terminal", "atlas", "locomo"):
++                name = f"{track}-results.json"
++                if name not in archive.namelist():
++                    continue
++                info = archive.getinfo(name)
++                if info.file_size > 1024 * 1024:
++                    continue
++                if row := public_metrics(json.loads(archive.read(info)), track):
++                    results[track] = row
++    except (zipfile.BadZipFile, KeyError, ValueError, RuntimeError, OSError, RecursionError):
++        return None
++    return results or None
++
++
++def public_metrics(doc, track):
++    if (not isinstance(doc, dict) or doc.get("track") != track or doc.get("version") != 1
++            or doc.get("mode") not in ("weekly", "sample")):
++        return None
++    pool, total, fixed = (doc.get(key) for key in ("pool", "selected", "fixed"))
++    rows = doc.get("cases")
++    if (not all(type(n) is int for n in (pool, total, fixed)) or not 0 <= fixed < total <= pool <= 5000
++            or (doc["mode"] == "weekly") != (total == pool) or not isinstance(rows, list) or len(rows) > total):
++        return None
++    seen = set()
++    outcomes = dict.fromkeys(("passed", "miss", "blocked", "runtime", "environment", "provider"), 0)
++    calls = tokens = progress = continued = controls = control_hits = 0
++    points = 0.0
++    for case in rows:
++        if not isinstance(case, dict):
++            return None
++        index, status = case.get("index"), case.get("status")
++        if (type(index) is not int or not 0 <= index < pool or index in seen
++                or not isinstance(status, str) or status not in outcomes):
++            return None
++        seen.add(index)
++        outcomes[status] += 1
++        if any(type(case.get(k, 0)) is not int or not 0 <= case.get(k, 0) <= 10**9
++               for k in ("calls", "tokens", "rounds")):
++            return None
++        calls += case.get("calls", 0)
++        tokens += case.get("tokens", 0)
++        progress += case.get("progress") is True
++        continued += case.get("rounds", 0) > 0
++        if index < fixed:
++            controls += 1
++            control_hits += status == "passed"
++        if status in ("passed", "miss"):
++            value = case.get("score", int(status == "passed"))
++            if type(value) not in (int, float) or not 0 <= value <= 1:
++                return None
++            points += value
++    graded = outcomes["passed"] + outcomes["miss"]
++    return dict(mode=doc["mode"], pool=pool, recorded=len(rows), planned=total, graded=graded,
++                score=dict(correct=outcomes["passed"], total=total) if graded else None,
++                fixed=dict(correct=control_hits, total=fixed) if fixed and controls == fixed else None,
++                mean=round(points / graded, 4) if graded else None, calls=calls, tokens=tokens,
++                progress=progress, continued=continued, **outcomes)
++
++
+ def collect_execution_bench(gh, cfg, workflow, branch):
+@@ -655,2 +724,3 @@ def collect_execution_bench(gh, cfg, workflow, branch):
+         return _scheduled_bench(gh, cfg, workflow, branch, {
++            "public-first-pass": (None, parse_public_zip),
+             "execution-first-pass": ("execution", lambda data: parse_execution_zip(data, "execution")),
+@@ -717,3 +787,4 @@ def _scheduled_bench(gh, cfg, workflow, branch, parsers, *, scenarios_since=None
+             name = artifact.get("name")
+-            scenario = scenarios_since and (run["created_at"] or "")[:10] >= scenarios_since and name in SCENARIO_REPORTS
++            scenario = scenarios_since and name in SCENARIO_REPORTS and (
++                name == "gaia-100-browser-results" or (run["created_at"] or "")[:10] >= scenarios_since)
+             if name not in parsers and not scenario:
+diff --git a/single-repo/static/app.js b/single-repo/static/app.js
+index 19ab80672..c65aa8519 100644
+--- a/single-repo/static/app.js
++++ b/single-repo/static/app.js
+@@ -906,3 +906,3 @@
+     const gLatest = gaiaScored[0] || gaiaRuns[0];
+-    const gPrev = gaiaScored[1] || null;
++    const gPrev = gaiaScored.slice(1).find(r => r.score.total === gLatest.score.total) || null;
+     const gAcc = benchAcc(gLatest?.score), gPrevAcc = benchAcc(gPrev?.score);
+@@ -913,3 +913,3 @@
+     const lLatest = lmeScored[0] || lmeRuns[0];
+-    const lPrev = lmeScored[1] || null;
++    const lPrev = lmeScored.slice(1).find(r => r.score.total === lLatest.score.total) || null;
+     const lAcc = benchAcc(lLatest?.score), lPrevAcc = benchAcc(lPrev?.score);
+@@ -939,3 +939,3 @@
+         <div class="bench-ov-meta">
+-          <span>${diagParts.join(' · ') || 'Official 165-question validation set'}</span>
++          <span>${diagParts.join(' · ') || 'GAIA validation'}</span>
+           <a href="#bench" data-bench-jump="gaia">View GAIA diagnostics →</a>
+@@ -978,3 +978,3 @@
+         <div class="bench-ov-meta">
+-          <span>${meta || '84 -question cross-session memory benchmark'}</span>
++          <span>${meta || 'Cross-session memory benchmark'}</span>
+           <a href="#bench" data-bench-jump="longmemeval">View LongMemEval diagnostics →</a>
+@@ -985,3 +985,12 @@
+     const tracks = bench.execution ? Object.keys(executionTracks).map((key) => executionOverview(bench.execution, key)) : [];
+-    const cards = [gaiaCard(), lmeCard(), ...tracks].filter(Boolean).join('');
++    const bankCards = bench.execution ? Object.entries(banks).map(([key, [title, , metric]]) => {
++      const latest = trackRuns(bench.execution, key).find(r => r.planned);
++      if (!latest) return '';
++      return `<div class="bench-ov-card"><div class="bench-ov-title">${title}</div>
++        <div class="bench-ov-score"><span class="bench-ov-big">${pct(benchAcc(latest.score))}</span>
++        <span class="bench-ov-sub">${scoreRatio(latest.score)} · ${metric}</span></div>
++        <div class="muted small">${latest.mode === 'weekly' ? 'Weekly' : 'Sample'} · ${n(latest.graded)} graded</div>
++        <a href="#bench" data-bench-jump="${key}">View diagnostics →</a></div>`;
++    }) : [];
++    const cards = [gaiaCard(), lmeCard(), ...tracks, ...bankCards].filter(Boolean).join('');
+     return sectionHead('Nightly Bench', 'Latest scheduled benchmark summary · Click to open full trends and diagnostics')
+@@ -992,4 +1001,4 @@
+     execution: {
+-      title: 'Task execution', unit: 'Tasks passed',
+-      groups: { coding: 'Coding', challenges: 'Challenges', base: 'Base', stretch: 'Advanced' },
++      title: 'Task execution · mixed', unit: 'Tasks passed',
++      groups: { published: 'Public tasks', regression: 'Local checks', coding: 'Coding', challenges: 'Challenges', base: 'Base', stretch: 'Advanced' },
+       note: 'Coding and challenges overlap. Base and advanced partition the full set.',
+@@ -1002,3 +1011,3 @@
+     long_horizon: {
+-      title: 'Long-horizon tasks', unit: 'Tasks passed',
++      title: 'Adapted long-horizon fixtures', unit: 'Tasks passed',
+       groups: { tau2: 'τ²-bench', appworld: 'AppWorld', terminal: 'Terminal-Bench 2.0' },
+@@ -1012,3 +1021,4 @@
+     const { title, groups, unit } = executionTracks[track];
+-    const [latest, prev] = trackRuns(data, track).filter((r) => r.score);
++    const [latest, ...older] = trackRuns(data, track).filter((r) => r.score);
++    const prev = older.find(r => cadence(r, track) === cadence(latest, track));
+     if (!latest) {
+@@ -1134,5 +1144,59 @@
+
++  const banks = {
++    tau2: ['τ²-bench', 'Telecom · solo test tickets', 'Gym reward = 1'],
++    appworld: ['AppWorld', 'test_normal · offline apps', 'All task checks passed'],
++    terminal: ['Terminal-Bench 2.0', 'Portable Python subset', 'Upstream pytest checks passed'],
++    atlas: ['MCP-Atlas', 'Local CSV subset · DeepSeek claim judge', 'All claims fulfilled'],
++    locomo: ['LoCoMo', 'Five QA categories · original session history', 'Perfect F1'],
++  };
++  const families = [
++    ['Long tasks & tools', ['tau2', 'appworld', 'atlas']],
++    ['Memory & context', ['longmemeval', 'locomo']],
++    ['Research & reasoning', ['gaia']],
++    ['Engineering & delivery', ['terminal', 'execution', 'repository']],
++    ['Product regression checks', ['long_horizon', 'browser', 'synthetic']],
++  ];
++  const cadence = (r, key) => r.mode || (key === 'gaia' && r.score ? (r.score.total === 33 ? 'sample' : 'weekly')
++    : key === 'longmemeval' && r.score ? (r.score.total === 500 ? 'weekly' : 'sample') : r.score ? 'weekly' : null);
++
++  function renderBank(runs, key) {
++    const [title, detail, metric] = banks[key];
++    const latest = runs.find(r => r.planned);
++    if (!latest) return card(title, empty('No report for the selected schedule yet'), { sub: detail });
++    const fractional = key === 'locomo' || key === 'atlas';
++    const mean = key === 'locomo' ? 'Mean F1' : 'Claim coverage';
++    const quality = (r) => r.mean == null ? null : 100 * r.mean;
++    const failureCount = r => r.environment + r.provider + r.runtime;
++    const items = [
++      { label: metric, value: scoreRatio(latest.score), sub: pct(benchAcc(latest.score)) + ' of planned' },
++      { label: 'Recorded / planned', value: n(latest.recorded) + ' / ' + n(latest.planned), sub: n(latest.pool) + ' eligible questions' },
++      { label: 'Graded answers', value: n(latest.graded), sub: n(latest.miss) + ' below full credit' },
++      { label: 'Fixed questions', value: scoreRatio(latest.fixed), sub: 'Full credit on controls' },
++      { label: 'Progress reports', value: n(latest.progress), sub: 'Tasks with a substantive update' },
++      { label: 'Auto-continued', value: n(latest.continued), sub: 'Tasks crossing a round boundary' },
++      { label: 'Needs input', value: n(latest.blocked), sub: 'Stopped for user action' },
++      { label: 'Run errors', value: n(failureCount(latest)), sub: n(latest.environment) + ' environment · ' + n(latest.provider) + ' provider · ' + n(latest.runtime) + ' runtime' },
++    ];
++    if (fractional) items[2] = { label: mean, value: pct(quality(latest)), sub: n(latest.graded) + ' graded answers' };
++    const columns = [
++      { key: 'number', label: 'Run', render: r => link(r.url, '#' + n(r.number)) },
++      { key: 'created_at', label: 'Local time', render: r => shortDateTime(r.created_at) },
++      { key: 'score', label: 'Full credit', render: r => scoreRatio(r.score) },
++      ...(fractional ? [{ key: 'mean', label: mean, render: r => pct(quality(r)) }] : []),
++      ...['recorded', 'graded', 'progress', 'continued', 'blocked', 'calls', 'tokens'].map(key =>
++        ({ key, label: key[0].toUpperCase() + key.slice(1), num: true, render: r => n(r[key]) })),
++      { key: 'sha', label: 'Commit', render: benchSha },
++    ];
++    const series = [{ label: 'Full credit', color: 'var(--s1)', primary: true, get: r => benchAcc(r.score) }];
++    if (fractional) series.push({ label: mean, color: 'var(--s2)', get: quality });
++    return card(title + ' · ' + (latest.mode === 'sample' ? 'Daily sample' : 'Weekly full bank'), tiles(items),
++      { sub: detail + ' · ' + n(latest.planned - latest.recorded) + ' missing · ' + n(latest.calls) + ' model calls' })
++      + '<div class="grid one" style="margin-top:12px">'
++      + card('First-pass history', table('bank-' + key, columns, runs), { sub: 'Full credit uses the planned count. A missing report has no score.' })
++      + card(title + ' · Trend', benchTrendSvg(runs, series), { sub: 'Only runs from the selected schedule are compared.' }) + '</div>';
++  }
++
+   function renderBench(sec) {
+     const data = sec.data;
+-    const head = sectionHead('Nightly Bench', 'Daily benchmark · Trends, breakdowns, and tool/model diagnostics');
++    const head = sectionHead('Nightly Bench', 'Fixed controls and rotating questions · Full eligible banks on Sundays');
+     let html = head + sectionState(sec, 'Bench');
+@@ -1140,22 +1204,55 @@
+
+-    const suites = [['gaia', 'GAIA 2023 Validation', data.runs || []]];
+-    if (data.longmemeval?.runs?.length) suites.push(['longmemeval', 'LongMemEval_S &amp; Memory benchmark', data.longmemeval.runs]);
++    const suites = { gaia: ['GAIA 2023 Validation', data.runs || []] };
++    if (data.longmemeval) {
++      const history = data.longmemeval.runs || [];
++      suites.longmemeval = ['LongMemEval_S', history];
++      suites.synthetic = ['Synthetic memory', history.map(r => {
++        const s = r.synthetic_memory;
++        return { ...r, mode: s?.total === 72 ? 'sample' : 'weekly',
++          score: s && { correct: s.passed, total: s.total } };
++      })];
++      suites.browser = ['GAIA-inspired browser', history.map(r => {
++        const checks = (r.scenarios || []).filter(c => c.environment === 'Live browser' && /^HB-/.test(c.id));
++        const total = checks.length;
++        return { ...r, mode: total === 24 ? 'sample' : 'weekly',
++          score: total ? { correct: checks.filter(c => c.status === 'passed').length, total } : null };
++      })];
++    }
+     if (data.execution) {
+-      for (const [key, track] of Object.entries(executionTracks)) {
+-        suites.push([key, track.title, trackRuns(data.execution, key)]);
+-      }
++      for (const [key, track] of Object.entries(executionTracks)) suites[key] = [track.title, trackRuns(data.execution, key)];
++      for (const [key, bank] of Object.entries(banks)) suites[key] = [bank[0], trackRuns(data.execution, key)];
+     }
+-    if (!suites.some(([key]) => STATE.benchSuite === key)) STATE.benchSuite = 'gaia';
+-    if (suites.length > 1) {
+-      const buttons = suites.map(([key, title, runs]) => {
+-        const latest = runs.find((r) => r.score);
+-        return `<button type="button" data-bench-suite="${key}" aria-pressed="${STATE.benchSuite === key}">
+-          ${title} ${latest ? `<span class="bench-sw-score">${pct(benchAcc(latest.score))}</span>` : ''}
+-        </button>`;
++    if (!Object.hasOwn(suites, STATE.benchSuite)) STATE.benchSuite = 'gaia';
++    const active = STATE.benchSuite;
++    const selected = STATE.benchMode || cadence(suites[active][1].find(r => r.planned || r.score) || {}, active) || 'sample';
++    const matching = key => suites[key][1].filter(r => cadence(r, key) === selected);
++    html += '<div class="bench-switcher" role="group" aria-label="Schedule">'
++      + [['sample', 'Daily sample'], ['weekly', 'Weekly full bank']].map(([key, name]) =>
++        `<button type="button" data-bench-mode="${key}" aria-pressed="${selected === key}">${name}</button>`).join('') + '</div>';
++    html += '<div class="bench-families">' + families.map(([label, keys]) => {
++      const buttons = keys.filter(key => suites[key]).map(key => {
++        const latest = matching(key).find(r => r.score);
++        return `<button type="button" data-bench-suite="${key}" aria-pressed="${active === key}">${suites[key][0]}
++          ${latest ? `<span class="bench-sw-score">${pct(benchAcc(latest.score))}</span>` : ''}</button>`;
+       });
+-      html += `<div class="bench-switcher" role="group" aria-label="Choose benchmark suite">${buttons.join('')}</div>`;
++      return buttons.length ? `<div><strong>${label}</strong><div class="bench-switcher">${buttons.join('')}</div></div>` : '';
++    }).join('') + '</div>';
++    const runs = matching(active);
++    if (banks[active]) return html + renderBank(runs, active);
++    if (['browser', 'synthetic'].includes(active)) {
++      const label = suites[active][0];
++      const columns = [
++        { key: 'number', label: 'Run', render: r => link(r.url, '#' + n(r.number)) },
++        { key: 'created_at', label: 'Local time', render: r => shortDateTime(r.created_at) },
++        { key: 'score', label: 'Checks passed', render: r => scoreRatio(r.score) },
++        { key: 'rate', label: 'Pass rate', render: r => pct(benchAcc(r.score)) },
++        { key: 'sha', label: 'Commit', render: benchSha },
++      ];
++      return html + card(label + ' · Regression history', table('checks-' + active, columns, runs),
++        { sub: 'Hyperbot fixtures · Excluded from public benchmark results' })
++        + card('Pass rate', benchTrendSvg(runs, [{ label, color: 'var(--s1)', primary: true, get: r => benchAcc(r.score) }]));
+     }
+-    if (STATE.benchSuite === 'gaia') return html + renderGaiaBench(data);
+-    if (STATE.benchSuite === 'longmemeval') return html + renderLongMemEvalBench(data.longmemeval);
+-    return html + renderExecutionBench(data.execution, STATE.benchSuite);
++    if (active === 'gaia') return html + renderGaiaBench({ ...data, runs });
++    if (active === 'longmemeval') return html + renderLongMemEvalBench({ ...data.longmemeval, runs });
++    return html + renderExecutionBench({ ...data.execution, runs }, active);
+   }
+@@ -1203,3 +1300,3 @@
+       {
+-        label: 'Accuracy (165 q)',
++        label: 'Accuracy',
+         value: selAcc != null ? `${pct(selAcc)} ${benchDeltaHtml(selAcc, prevAcc)}` : status(selected),
+@@ -1470,3 +1567,3 @@
+       {
+-        label: 'Synthetic memory benchmark (200 q)',
++        label: 'Synthetic memory benchmark',
+         value: sm ? `${n(sm.passed)} / ${n(sm.total)}` : '—',
+@@ -3851,2 +3948,3 @@
+     if (benchJump) {
++      STATE.benchMode = null;
+       STATE.benchSuite = benchJump.dataset.benchJump;
+@@ -3855,2 +3953,8 @@
+     }
++    const mode = ev.target.closest('[data-bench-mode]');
++    if (mode) {
++      STATE.benchMode = mode.dataset.benchMode;
++      renderTabs();
++      return;
++    }
+     const benchSuiteBtn = ev.target.closest('[data-bench-suite]');
+diff --git a/single-repo/static/index.html b/single-repo/static/index.html
+index b1cda7e88..f324f675b 100644
+--- a/single-repo/static/index.html
++++ b/single-repo/static/index.html
+@@ -7,3 +7,3 @@
+ <!-- Keep the UI bundle on one cache version so GitHub Pages cannot mix old CSS with new JS. -->
+-<link rel="stylesheet" href="./style.css?v=20261225.1">
++<link rel="stylesheet" href="./style.css?v=20270101.1">
+ </head>
+@@ -56,3 +56,3 @@
+ <div id="tooltip" class="tooltip hidden"></div>
+-<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261230.2"></script>
++<script src="./board-local.js?v=20270101.1"></script><script src="./app.js?v=20270101.1"></script>
+ <script src="./board.js?v=20261203.10"></script>
+diff --git a/single-repo/static/style.css b/single-repo/static/style.css
+index 35c8c8745..33a06aa91 100644
+--- a/single-repo/static/style.css
++++ b/single-repo/static/style.css
+@@ -1238 +1238,9 @@ td.nowrap { white-space: nowrap; }
+ }
++
++.bench-families { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-bottom:18px }
++.bench-families > div { background:var(--surface-2); border:1px solid var(--border); border-radius:12px; padding:12px }
++.bench-families > div:last-child { grid-column:1 / -1 }
++.bench-families strong { font-size:12px; color:var(--ink-2); padding:0 6px }
++.bench-families .bench-switcher { display:flex; margin:5px 0 0; border:none; padding:0 }
++.bench-families button { padding:6px 8px; text-align:left }
++@media(max-width:760px) { .bench-families { grid-template-columns:1fr } }

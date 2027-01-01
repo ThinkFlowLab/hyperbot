@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 155
     env:
       HYPERBOT_TEST_PYTHON: python
+      BENCH_MODE: ${{ (github.event.schedule == '17 20 * * 6' || inputs.full) && 'weekly' || 'sample' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -70,7 +71,7 @@ jobs:
           docker build -t hyperbot-sandbox:python3.12 - < tests/support/execution/repository.Dockerfile
           python tests/support/execution/repositories.py "$EXECUTION_DATA"
           node --test tests/live/repository-controls.mjs
-      - name: Investigate and repair eight repository issues
+      - name: Investigate and repair selected repository issues
         if: matrix.track == 'repository'
         env:
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}

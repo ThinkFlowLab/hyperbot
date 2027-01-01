@@ -33,7 +33,11 @@ try:
                    "-v", f"{root}/verifier:/deps:ro", "--user", f"{os.getuid()}:{os.getgid()}",
                    "python:3.12-slim", "sleep", "900")
             if task == "regex-chess":
-                docker("cp", "-a", str(folder / "environment/check.py"), name + ":/app/")
+                # docker cp can target the layer beneath a running tmpfs.
+                docker("exec", name, "python", "-c",
+                       "import pathlib,sys; pathlib.Path('check.py').write_text(sys.argv[1])",
+                       (folder / "environment/check.py").read_text())
+                docker("exec", name, "test", "-s", "/app/check.py")
             if task == "log-summary-date-ranges":
                 docker("exec", name, "python", "-c", (folder / "environment/log_generator_deterministic.py").read_text())
             result = dict(prompt=(folder / "instruction.md").read_text(),

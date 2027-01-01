@@ -18,7 +18,7 @@ def test_counts(path):
         return None
     if not all(type(count) is int for count in (total, finished, correct)):
         return None
-    if total != 165 or not 0 <= correct <= finished <= total:
+    if total != (33 if os.getenv("BENCH_MODE") == "sample" else 165) or not 0 <= correct <= finished <= total:
         return None
     return {
         "planned": total, "executed": finished, "passed": correct,
@@ -47,7 +47,7 @@ def publish(summary, output, env):
 
     result = {
         "id": "gaia-2023-validation",
-        "name": "GAIA 2023 validation (165 questions)",
+        "name": "GAIA 2023 validation (33 questions)" if env.get("BENCH_MODE") == "sample" else "GAIA 2023 validation (165 questions)",
         "status": status,
         "enforcement": "enforce",
     }

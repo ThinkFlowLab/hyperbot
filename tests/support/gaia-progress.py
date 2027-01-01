@@ -1,6 +1,7 @@
 """Report aggregate progress while the private GAIA browser command runs."""
 
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
@@ -20,7 +21,8 @@ def progress(root):
         memory = int(available[1]) // 1024 if available else "unknown"
     except OSError:
         memory = "unknown"
-    return f"GAIA receipts: {count}/165, disk free MiB: {disk}, available RAM MiB: {memory}"
+    expected = 33 if os.getenv("BENCH_MODE") == "sample" else 165
+    return f"GAIA receipts: {count}/{expected}, disk free MiB: {disk}, available RAM MiB: {memory}"
 
 
 def run(root, command, interval=300):

@@ -1,6 +1,8 @@
 """Prepare and score the official GAIA validation split in a private directory."""
 
 import argparse
+import os
+import time
 from collections import Counter
 from contextlib import redirect_stdout
 import csv
@@ -26,6 +28,25 @@ BATCH_ERRORS = ("tool_arguments_invalid", "tool_arguments_shape", "tool_call_id"
 LAST_CALL = re.compile("|".join(BATCH_ERRORS) + r"|model_(?:(?:http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)|output_truncated|empty_response|no_call|denied|unreported|measured|missing_usage")
 
 
+SAMPLE_LEVELS = {1: 11, 2: 17, 3: 5}
+
+
+def selected_levels():
+    return SAMPLE_LEVELS if os.getenv("BENCH_MODE") == "sample" else LEVEL_COUNTS
+
+
+def daily_questions(questions, day):
+    selected = []
+    for level, count in SAMPLE_LEVELS.items():
+        group = sorted((q for q in questions if q["level"] == level), key=lambda q: q["id"])
+        fixed = {1: 3, 2: 5, 3: 2}[level]
+        selected.extend(group[:fixed])
+        pool = group[fixed:]
+        width = count - fixed
+        selected.extend(pool[(day * width + i) % len(pool)] for i in range(width))
+    return selected
+
+
 def prepare(directory):
     import pyarrow.parquet as parquet
 
@@ -48,6 +69,10 @@ def prepare(directory):
             filename = str(Path("2023/validation") / filename)
         questions.append({"id": identifier, "level": int(row["Level"]), "question": row["Question"], "file": filename or None})
         answers[identifier] = row["Final answer"]
+    if selected_levels() == SAMPLE_LEVELS:
+        day = int(time.time() // 86400)
+        questions = daily_questions(questions, day - (day + 4) // 7)
+        answers = {q["id"]: answers[q["id"]] for q in questions}
     (directory / "questions.json").write_text(json.dumps(questions, ensure_ascii=False))
     (directory / "answer-key.json").write_text(json.dumps(answers, ensure_ascii=False))
     print(f"Prepared {len(questions)} questions and {sum(bool(question['file']) for question in questions)} attachments.")
@@ -426,9 +451,10 @@ def score(directory, partial=False, attempt=1):
     scorer = importlib.util.module_from_spec(spec)
     questions = json.loads((directory / "questions.json").read_text())
     answers = json.loads((directory / "answer-key.json").read_text())
-    if len(questions) != 165 or len(answers) != 165 or {question["id"] for question in questions} != set(answers):
+    if (Counter(q["level"] for q in questions) != selected_levels() or len(answers) != len(questions)
+            or {question["id"] for question in questions} != set(answers)):
         raise ValueError("Question IDs and answer IDs do not match the official validation split")
-    levels = {level: {"correct": 0, "total": total, "finished": 0} for level, total in LEVEL_COUNTS.items()}
+    levels = {level: {"correct": 0, "total": total, "finished": 0} for level, total in selected_levels().items()}
     states, errors, tools = Counter(), Counter(), Counter()
     harness_stages = Counter()
     failed_calls, unknown_on_success = Counter(), Counter()

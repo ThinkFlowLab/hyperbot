@@ -1,3 +1,4 @@
+import { rotate, sampling } from "./rotation.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
@@ -15,9 +16,12 @@ const categories = ["single-session-user", "single-session-assistant", "single-s
   "knowledge-update", "multi-session", "temporal-reasoning", "abstain"];
 const category = q => q.question_id.endsWith("_abs") ? "abstain" : q.question_type;
 export function select(data, full) {
-  return categories.flatMap(name => data.filter(q => category(q) === name)
+  return categories.flatMap(name => {
+    const group = data.filter(q => category(q) === name)
     .map(q => [hash("HB-v1:" + q.question_id), q]).sort(([a],[b]) => a.localeCompare(b))
-    .slice(0, full ? data.length : 12).map(([,q]) => q));
+    .map(([,q]) => q);
+    return full ? group : sampling ? rotate(group, 12, 4) : group.slice(0, 12);
+  });
 }
 
 // Model only the stored history. No answers, evidence labels or benchmark IDs enter the store.
@@ -211,7 +215,7 @@ export async function evaluate(t, folder, full, model, {
   const correct = counts.reduce((n, b) => n + b.correct, 0);
   const pass = correct >= total * 0.70 && stats.abstain.correct >= stats.abstain.total * 0.75
     && counts.every(b => b.total && !b.runErrors && !b.judgeErrors);
-  writeFileSync(reportPath, JSON.stringify({ model: model.name, total, correct, stats, runFailures, judgeFailures, judgeRetries, deadlines, pass }, null, 2));
+  writeFileSync(reportPath, JSON.stringify({ mode: full ? "weekly" : "sample", model: model.name, total, correct, stats, runFailures, judgeFailures, judgeRetries, deadlines, pass }, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
     ["## LongMemEval_S · " + correct + "/" + total, "", "| Category | Correct | Total | Run errors | Judge errors |",
       "|---|---:|---:|---:|---:|", ...Object.entries(stats).map(([k,b]) => ["", k, ...Object.values(b), ""].join("|")), "",
