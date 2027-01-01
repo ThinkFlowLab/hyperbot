@@ -1484,6 +1484,11 @@
           "default": false,
           "title": "Includeprojectrefs",
           "type": "boolean"
+        },
+        "includeMessageContext": {
+          "default": false,
+          "title": "Includemessagecontext",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1601,6 +1606,24 @@
     "HostGroupMessage": {
       "additionalProperties": false,
       "properties": {
+        "replyToMessageId": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replytomessageid"
+        },
+        "queuedRequest": {
+          "default": false,
+          "title": "Queuedrequest",
+          "type": "boolean"
+        },
         "id": {
           "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
           "title": "Id",

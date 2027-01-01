@@ -268,6 +268,8 @@ Explicit search keeps the first result and normally returns the next two in rank
 
 A semantic provider is optional. The default lexical path can miss paraphrases with no matching terms. `search_sessions` retrieves completed private turns independently of the active window. The current conversation requires explicit `scope: "current"`. The same scope is checked again for each page of `read_session_turn`. This search reads conversation messages, separate from Agent Core's archived tool windows for one run. Session results never create a saved preference by themselves. [Configure retrieval](extensions.md#semantic-memory)
 
+In group chats, `search_sessions` retrieves earlier messages in the same room and `read_session_turn` opens the original text. The host checks membership and memory access on each call. Both tools stop before the triggering message. Agent Core's group port supplies the recent context, including verified reply IDs and queued request markers. The Worker hides the automatically added `search_group_messages` tool and declines stale calls without reading history. When session search is disabled the Bot can still use the authorized turn context.
+
 For prior-chat text search, the store selects up to 100 recent literal matches within the authorized history and checks for overflow. The session search plugin ranks only those previews in a request-local SQLite FTS5 index. It favors repeated phrase matches and short excerpts, then surfaces one match per conversation before repeats. Literal substrings remain available even when token boundaries differ or FTS5 is unavailable. Each page rechecks scope. The index is discarded after ranking and requires no embedding model or additional service.
 
 ### Incremental consolidation

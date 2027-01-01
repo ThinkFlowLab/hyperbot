@@ -169,6 +169,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         from openjiuwen.core.single_agent.rail.base import MODEL_VISIBLE_OUTPUT_EMITTED_KEY as visible
 
         rail = object.__new__(CacheUsageRail)
+        rail.group_turn = False
         ctx = SimpleNamespace(extra={})
         for text, count, blocked in [("shown", 1, True), ("", 2, True), ("", 1, False)]:
             await rail.before_model_call(ctx)
@@ -230,6 +231,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         rail = object.__new__(CacheUsageRail)
         rail.request = SimpleNamespace(toolCatalog=object())
         rail.replanned = False
+        rail.group_turn = False
         rail.observe = False
         rail.host = SimpleNamespace(usage_details={})
         rail.control = Mock()
@@ -341,6 +343,55 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(factory.call_args.args[1].model_dump()["thinking"], {"type": "enabled"})
                 else:
                     factory.assert_not_called()
+
+    async def test_group_snapshot_negotiates_once_and_never_retries_a_revoked_grant(self):
+        from unittest.mock import AsyncMock, call
+        from persistent_group import HostGroupChat
+        import httpx
+
+        def rejected(status, code):
+            request = httpx.Request("POST", "http://localhost/")
+            response = httpx.Response(status, json={"error": code}, request=request)
+            return httpx.HTTPStatusError(code, request=request, response=response)
+
+        host = AsyncMock()
+        page = {"groupId": "room"}
+        host.call.side_effect = [rejected(400, "invalid_agent_state"), page, page]
+        group = HostGroupChat(host, "room")
+        self.assertEqual(await group.snapshot(deliveries=True), page)
+        self.assertEqual(await group.snapshot(), page)
+        self.assertEqual(host.call.await_args_list, [
+            call("group", includeDeliveries=True, includeProjectRefs=True, includeMessageContext=True),
+            call("group", includeDeliveries=True, includeProjectRefs=True), call("group")])
+        host.call.reset_mock()
+        host.call.side_effect = rejected(401, "invalid_execution_grant")
+        with self.assertRaises(httpx.HTTPStatusError):
+            await HostGroupChat(host, "room").snapshot()
+        host.call.assert_awaited_once()
+
+    async def test_group_port_supplies_background_but_never_searches(self):
+        from unittest.mock import AsyncMock
+        from openjiuwen.harness.persistent_agent import ExecutionContext, GroupMessageQuery
+        from openjiuwen.harness.persistent_agent.execution.window_assembly import _group_line
+        from persistent_group import HostGroupChat, native_message
+
+        host = AsyncMock()
+        execution = ExecutionContext(namespace_id="hyperbot", agent_id="bot", session_id="session", request_id="run",
+                                     execution_id="lease", source_ref="run", config_version="1", config_fingerprint="0" * 64,
+                                     principal_ref="user", startup_scope={"bot"}, source_scope={"run"}, policy_revision="1",
+                                     capability_snapshot={"construction"})
+        result = await HostGroupChat(host, "room").search_messages(execution, GroupMessageQuery(query="earlier"))
+        result.assert_matches(execution)
+        self.assertEqual(result.status, "unavailable")
+        self.assertFalse(result.query_complete)
+        self.assertFalse(result.hits)
+        host.call.assert_not_awaited()
+
+        msg = native_message(dict(id="msg", authorId="owner", authorName="Owner", authorKind="user",
+                                  at="2026-04-04T00:00:00.123Z", text="Wait", mentionedBotIds=["bot"],
+                                  replyToMessageId="previous", queuedRequest=True))
+        self.assertIn("回复 previous", _group_line(msg))
+        self.assertIn("排队中的请求", _group_line(msg))
 
     def test_group_equal_clock_preserves_host_sequence_only_for_the_verified_page(self):
         from types import SimpleNamespace

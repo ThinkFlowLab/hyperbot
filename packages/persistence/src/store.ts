@@ -259,8 +259,7 @@ function runSummary({ botName, groupName, createdAt, canManage, ownerId, ...run 
     ...(canManage && ownerId !== userId ? { delegated: true } : {}) };
 }
 
-function agentGroupMessage({ authorSubjectKind, authorName, replyTo: _quote, routing: _routing, ...message }: GroupMessage):
-  Omit<GroupMessage, "authorSubjectKind" | "replyTo"> {
+function agentGroupMessage({ authorSubjectKind, authorName, replyTo: _quote, routing: _routing, sourceArtifactIds: _sources, ...message }: GroupMessage) {
   return { ...message, authorName: authorSubjectKind === "service" ? Array.from(`[Service] ${authorName}`).slice(0, 100).join("") : authorName };
 }
 const executionColumns = `request_key GLOB 'room-reply:*' AS roomReply,
@@ -3610,7 +3609,7 @@ export class Store implements MemoryStore {
 
   private continuationProject(run: RunRecord, recipient: string, messageId: unknown): string {
     if (typeof messageId !== "string" || !run.groupId) return "";
-    const context = this.agentGroupContext(run, true);
+    const context = this.agentGroupContext(run, { includeDeliveries: true });
     if (!context || !("deliveredMessageIds" in context) || !context.deliveredMessageIds?.includes(messageId)) return "";
     // The delegate call still has to pass the normal current-grant checks.
     // A changed label cannot create a session or retarget another Bot here.
@@ -4788,7 +4787,7 @@ export class Store implements MemoryStore {
         : body.operation === "steeringAck" ? this.steering.acknowledge(run, body.ids)
         : body.operation === "toolImage" ? this.tools.image(run.id, run.attempt ?? 0, body.digest)
         : body.operation === "toolSchemas" ? toolSchemas?.(body.names)
-        : body.operation === "group" ? this.agentGroupContext(run, body.includeDeliveries, body.includeProjectRefs)
+        : body.operation === "group" ? this.agentGroupContext(run, body)
         : body.operation === "selectSpeakers" ? this.selectSpeakers(run, body.names)
         : body.operation === "pause" ? this.recordAgentPause(claim, body, preparePause) : this.agentState.apply(claim, body);
       if (result !== undefined && !isWorkerMessage(agentHostReplySchemas[body.operation], { value: result })) {
@@ -4816,7 +4815,8 @@ export class Store implements MemoryStore {
     return null;
   }
 
-  private agentGroupContext(run: RunRecord, includeDeliveries = false, includeProjectRefs = false) {
+  private agentGroupContext(run: RunRecord, { includeDeliveries, includeProjectRefs, includeMessageContext }:
+    Omit<Extract<AgentHostRequest, { operation: "group" }>, "operation">) {
     if (!run.groupId || !run.originMessageId) return undefined;
     const group = this.groups.get(run.groupId);
     const entry = this.groups.message(run.groupId, run.originMessageId);
@@ -4824,16 +4824,26 @@ export class Store implements MemoryStore {
       SELECT c.snapshot FROM agent_requests a JOIN context_snapshots c ON c.execution_id = a.context_execution_id
       WHERE a.run_id = ? AND a.attempt = ? AND c.run_id = a.run_id AND c.attempt = a.attempt`, run.id, run.attempt ?? 0);
     if (!group || !entry || !frozen) return undefined;
-    const message = agentGroupMessage(entry);
+    // Older Workers reject unknown fields. A handoff has its own assignment and no public quote.
+    const withContext = includeMessageContext && !run.parentRunId;
+    const project = (item: GroupMessage) => ({ ...agentGroupMessage(item),
+      ...(withContext && item.replyTo && { replyToMessageId: item.replyTo.messageId }) });
+    const message = project(entry);
     const snapshot = JSON.parse(frozen.snapshot) as ContextSnapshot;
     const allowed = new Set(snapshot.fragments.flatMap((fragment) => fragment.kind === "source" ? [fragment.sourceId] : []));
     const visible = run.parentRunId ? []
       : this.groups.turnHistory(group.id, message.id).filter(({ id }) => allowed.has(id));
-    const messages = visible.map(agentGroupMessage);
+    // A queued human request is background for this turn, even if it mentions this Bot.
+    const queued = new Set(withContext && visible.length ? this.db.all<{ id: string }>(`
+      SELECT origin_message_id AS id FROM runs WHERE group_id = ? AND parent_run_id IS NULL AND state = 'queued'
+        AND origin_message_id IN (SELECT value FROM json_each(?))`,
+      group.id, JSON.stringify(visible.map(m => m.id))).map(row => row.id) : []);
+    const messages = visible.map(item => ({ ...project(item),
+      ...(item.authorKind === "user" && queued.has(item.id) && { queuedRequest: true }) }));
     const roundReplyIds = visible.filter(m => m.authorKind === "bot" && m.replyTo?.messageId === message.id).slice(-8).map(m => m.id);
     const { members, invitation, collective, assigned } = this.roomSchedule(run, entry);
     if (invitation) {
-      const source = { ...agentGroupMessage(invitation), mentionedBotIds: [run.botId] };
+      const source = { ...project(invitation), mentionedBotIds: [run.botId] };
       return { groupId: group.id, name: group.name, source, messages: messages.filter(m => m.id !== source.id) };
     }
     const mentionedBotIds = [...new Set([...assigned, run.botId])];
