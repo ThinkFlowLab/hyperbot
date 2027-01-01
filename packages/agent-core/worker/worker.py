@@ -535,7 +535,7 @@ class JiuwenRuntime:
         return system
 
     @staticmethod
-    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False, prior_host_commands=False, prior_research=False, prior_result_first=False, prior_progress=False, prior_literal=False) -> tuple[str, str]:
+    def agent_inputs(request: ExecutionRequest, native_group: bool = False, *, prior_invitations=False, prior_dialogue=False, prior_prompt=False, turn_hints=False, prior_format=False, prior_room=False, prior_search=False, prior_coordination=False, prior_memory=False, prior_empty=False, prior_team=False, prior_coordinator=False, prior_ownership=False, prior_amendment=False, prior_replacement=False, prior_delivery=False, prior_preferences=False, prior_host_commands=False, prior_research=False, prior_result_first=False, prior_progress=False, prior_literal=False) -> tuple[str, str]:
         denied = set(request.runHooks.deniedTools) if request.runHooks else set()
         offered = {tool.name for tool in request.tools} - denied
         coordinator = (native_group and not prior_team and not prior_coordinator
@@ -748,6 +748,12 @@ class JiuwenRuntime:
                 + (
                     " Never use an @address for coordination. Only an accepted delegate call creates a handoff."
                     if not prior_team and automatic_coordinator(request) else
+                    " Decide who needs to contribute from the human's intent, recent public exchange and eligible roster."
+                    " Default to one answer. Respect exclusions, quoted examples and already scheduled speakers."
+                    " Use invite_speakers for an additional public response or delegate to transfer work or files."
+                    " Plain text cannot invite teammates. If the tool is unavailable, give your part only."
+                    " Never display internal IDs or routing."
+                    if not prior_invitations else
                     " If a teammate is requested after your contribution and is not scheduled, end with a line starting with"
                     " @Name followed by a space and a specific request, including the remaining steps."
                     " This works even when you received a handoff and have no delegate tool. Use one path only."
@@ -962,7 +968,7 @@ class JiuwenRuntime:
         if not group and native.request.replyPacing == "adaptive-v1":
             system, _ = self.agent_inputs(native.request, prior_literal=True)
             yield self.native_spec(native.request, system, native.agentHost)
-        previous = partial(self.agent_inputs, native.request, prior_literal=True, prior_progress=True)
+        previous = partial(self.agent_inputs, native.request, prior_literal=True, prior_progress=True, prior_invitations=True)
         if not group and any(t.name == "report_progress" for t in native.request.tools or []):
             system, _ = previous(group)
             yield self.native_spec(native.request, system, native.agentHost)
@@ -1035,6 +1041,11 @@ class JiuwenRuntime:
         system, _ = previous(bool(native.agentHost.groupId), prior_empty=True, prior_team=True)
         if system != previous(bool(native.agentHost.groupId))[0]:
             yield self.native_spec(native.request, system, native.agentHost)
+
+        if group:
+            system, _ = self.agent_inputs(native.request, True, prior_invitations=True)
+            if system != self.agent_inputs(native.request, True)[0]:
+                yield self.native_spec(native.request, system, native.agentHost)
 
     async def resume(self, request: ResumeRequest, progress: StepOutput | None, control: PersistentControl) -> dict:
         native = request.persistent

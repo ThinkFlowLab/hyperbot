@@ -1341,6 +1341,10 @@ export class Queue {
         this.wake();
         return disposition === "waiting" ? "waiting" : "complete";
       }
+      if (call.name === "invite_speakers" && offer.provider instanceof HandoffTools) {
+        if (inner || !this.store.completeInvitation || offer.definition.effect !== "handoff") throw Error("Invitation unavailable");
+        return this.store.completeInvitation(run.id, call.id) ? "delegated" : "complete";
+      }
       if (result.delegation && offer.definition.effect === "handoff" && call.name === "delegate") {
         return this.store.completeDelegation(run.id, call.id, result.delegation) ? "delegated" : "complete";
       }
