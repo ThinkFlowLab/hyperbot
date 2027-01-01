@@ -39,7 +39,8 @@ async function checkDocument(t, skill, prompt, instructions, input, expected) {
   }] });
   const seen = [];
   const model = await startFakeModel(t, (body, response) => {
-    const last = body.messages.at(-1);
+    // A progress reminder can follow the receipt. Only a tool result advances this single-turn workflow.
+    const last = body.messages.findLast(message => message.role === "tool") ?? body.messages.at(-1);
     seen.push(last);
     const message = last.role === "user" ? call("read_skill", { name: skill })
       : last.tool_call_id === "read_skill" ? call(tool, input)
@@ -75,7 +76,7 @@ async function checkDocument(t, skill, prompt, instructions, input, expected) {
   await approve.click();
   await page.getByText("File attached.", { exact: true }).waitFor();
   assert.match(seen.at(-2).content, /Artifact ID:/);
-  assert.equal(seen.at(-1).tool_call_id, "read_artifact");
+  assert.deepEqual(seen.map(message => message.tool_call_id), [undefined, "read_skill", tool, "read_artifact"]);
   for (const value of expected) assert.ok(seen.at(-1).content.includes(value), seen.at(-1).content);
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: input.filename }).click();
