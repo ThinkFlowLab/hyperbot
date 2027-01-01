@@ -251,3 +251,23 @@ test("the trusted desktop job leaves time for recorded GAIA after desktop checks
   assert.equal(Number(ordinary), 17);
   assert.ok(Number(live) >= 20 + suiteMinutes + 5, "job deadline can cut off GAIA or its uploads");
 });
+
+test("a one-case sample per browser interaction covers all functional kinds and rotates", async t => {
+  const { gaiaCases } = await import("../../apps/chat/test/gaia-100-cases.mjs");
+  const rows = gaiaCases.filter(row => row.category !== "Reasoning");
+  const original = process.env.BENCH_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.BENCH_MODE;
+    else process.env.BENCH_MODE = original;
+  });
+  process.env.BENCH_MODE = "sample";
+  const { sampleGroups, rotate } = await import("../support/rotation.mjs?browser");
+  const selected = sampleGroups(rows, row => row.kind, () => 1);
+  assert.equal(rows.length, 90);
+  assert.equal(selected.length, 13);
+  assert.deepEqual(new Set(selected.map(r => r.kind)), new Set(rows.map(r => r.kind)));
+  for (const group of Object.values(Object.groupBy(rows, row => row.kind))) {
+    const seen = group.map((_, i) => rotate(group, 1, 0, i)[0]);
+    assert.equal(new Set(seen).size, group.length);
+  }
+});

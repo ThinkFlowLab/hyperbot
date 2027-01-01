@@ -1,10 +1,9 @@
-import { memoryStep } from "../support/memory-report.mjs";
+import { expectedMemoryChecks, memoryStep } from "../support/memory-report.mjs";
 import test from "node:test";
 import { mode, sampling, rotate } from "../support/rotation.mjs";
 import { randomUUID } from "node:crypto";
 import { appendFile, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
-import { memoryState } from "../support/memory-state.mjs";
 import { deepSeekSettings } from "../support/live-dependencies.mjs";
 import { spawnWorker } from "../support/process.mjs";
 import { english, chinese, topics, corrections, unrelated, recallMiss } from "../support/memory-cases.mjs";
@@ -38,7 +37,6 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
     if (ok) row.passed++;
     else failures.push(name + "-" + (i + 1));
   }
-  if (!sampling) memoryState(check);
   const deadline = () => AbortSignal.any([t.signal, AbortSignal.timeout(39000)]);
   for (const [name, inputs] of Object.entries({ english, chinese })) {
     for (let i = 0; i < inputs.length; i += 3) {
@@ -77,7 +75,7 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
     check("correction", i, result.kind === "replace" && result.index === at);
   }
   const total = Object.values(stats).reduce((n, row) => n + row.total, 0);
-  const expected = sampling ? 72 : 200;
+  const expected = expectedMemoryChecks(process.env);
   const report = { mode, model, complete: total === expected, total, passed: total - failures.length, stats, failures, emptyBatches, recallMisses };
   console.log(JSON.stringify(report));
   if (process.env.MEMORY_REPORT) await writeFile(process.env.MEMORY_REPORT, JSON.stringify(report, null, 2));
@@ -94,9 +92,6 @@ test("live synthetic Bot memory", { timeout: 600_000 }, async t => {
     await compare({ url: worker.address, token }, store.listMemories(bot, 100).reverse(), process.env.JIUWEN_REPORT);
   }
   assert.equal(total, expected);
-  if (!sampling) for (const group of ["sessions", "longHistory", "privacy", "forget", "experience"]) {
-    assert.equal(stats[group].passed, stats[group].total, group);
-  }
   assert.equal(stats.english.total + stats.chinese.total, 50);
   assert.ok(stats.english.passed + stats.chinese.passed >= 48);
   assert.ok(stats.paraphrase.passed >= stats.paraphrase.total * 0.9);

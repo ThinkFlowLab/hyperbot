@@ -537,3 +537,10 @@ export function evidenceOutcomes(result, receipts) {
     delivery: result.state === "succeeded" ? (result.browserVerified ? "verified" : "unverified") : "not_reached",
   };
 }
+
+// A valid empty result is a completed search. A successful direct page read
+// also keeps an answer gradeable during a search-provider interruption.
+export function searchUnavailable({ searchOutcomes: search, webReads }) {
+  return search.unavailable + search.missing_credentials > 0 &&
+    !(search.distinct || search.repeated || search.partial || search.empty || search.unknown || webReads.fetch_webpage?.ok);
+}

@@ -507,8 +507,8 @@ node --test tests/st/prefix-stability.test.mjs tests/st/conversation-cache.test.
 PR and push CI use scripted model responses. Scheduled integration and manual
 DeepSeek acceptance run all three live scenarios when credentials are available.
 To repeat the full scheduled integration on main, dispatch `integration.yml`
-with `nightly_memory=true`. This includes the 200 synthetic memory cases and
-LongMemEval. Ordinary manual runs omit those two benchmarks.
+with `nightly_memory=true`. Manual integration samples 72 synthetic memory cases and LongMemEval.
+Sunday runs all 115 live synthetic cases. Unit CI covers 85 deterministic state checks. Ordinary manual runs omit those two benchmarks.
 
 - The layout comparison makes 12 calls. A relay reconstructs the earlier
   inline layout for the control. Both layouts keep tool definitions in

@@ -1,5 +1,5 @@
 diff --git a/single-repo/gsb/project.py b/single-repo/gsb/project.py
-index 82eb95017..9da2b0fb4 100644
+index 82eb95017..002de94d4 100644
 --- a/single-repo/gsb/project.py
 +++ b/single-repo/gsb/project.py
 @@ -410,3 +410,3 @@ def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
@@ -33,7 +33,7 @@ index 82eb95017..9da2b0fb4 100644
 +    results = {}
 +    try:
 +        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-+            for track in ("tau2", "appworld", "terminal", "atlas", "locomo"):
++            for track in ("tau2", "appworld", "terminal", "atlas", "locomo", "assistantbench"):
 +                name = f"{track}-results.json"
 +                if name not in archive.namelist():
 +                    continue
@@ -104,7 +104,7 @@ index 82eb95017..9da2b0fb4 100644
 +                name == "gaia-100-browser-results" or (run["created_at"] or "")[:10] >= scenarios_since)
              if name not in parsers and not scenario:
 diff --git a/single-repo/static/app.js b/single-repo/static/app.js
-index 19ab80672..c65aa8519 100644
+index 19ab80672..a38194764 100644
 --- a/single-repo/static/app.js
 +++ b/single-repo/static/app.js
 @@ -906,3 +906,3 @@
@@ -159,19 +159,20 @@ index 19ab80672..c65aa8519 100644
 +    const [latest, ...older] = trackRuns(data, track).filter((r) => r.score);
 +    const prev = older.find(r => cadence(r, track) === cadence(latest, track));
      if (!latest) {
-@@ -1134,5 +1144,59 @@
+@@ -1134,5 +1144,60 @@
 
 +  const banks = {
 +    tau2: ['τ²-bench', 'Telecom · solo test tickets', 'Gym reward = 1'],
 +    appworld: ['AppWorld', 'test_normal · offline apps', 'All task checks passed'],
 +    terminal: ['Terminal-Bench 2.0', 'Portable Python subset', 'Upstream pytest checks passed'],
 +    atlas: ['MCP-Atlas', 'Local CSV subset · DeepSeek claim judge', 'All claims fulfilled'],
++    assistantbench: ['AssistantBench', 'Development split · live web search · BrowserGym scorer', 'Full credit'],
 +    locomo: ['LoCoMo', 'Five QA categories · original session history', 'Perfect F1'],
 +  };
 +  const families = [
 +    ['Long tasks & tools', ['tau2', 'appworld', 'atlas']],
 +    ['Memory & context', ['longmemeval', 'locomo']],
-+    ['Research & reasoning', ['gaia']],
++    ['Research & reasoning', ['gaia', 'assistantbench']],
 +    ['Engineering & delivery', ['terminal', 'execution', 'repository']],
 +    ['Product regression checks', ['long_horizon', 'browser', 'synthetic']],
 +  ];
@@ -182,8 +183,8 @@ index 19ab80672..c65aa8519 100644
 +    const [title, detail, metric] = banks[key];
 +    const latest = runs.find(r => r.planned);
 +    if (!latest) return card(title, empty('No report for the selected schedule yet'), { sub: detail });
-+    const fractional = key === 'locomo' || key === 'atlas';
-+    const mean = key === 'locomo' ? 'Mean F1' : 'Claim coverage';
++    const fractional = ['locomo', 'atlas', 'assistantbench'].includes(key);
++    const mean = key === 'locomo' ? 'Mean F1' : key === 'assistantbench' ? 'Mean accuracy' : 'Claim coverage';
 +    const quality = (r) => r.mean == null ? null : 100 * r.mean;
 +    const failureCount = r => r.environment + r.provider + r.runtime;
 +    const items = [
@@ -220,7 +221,7 @@ index 19ab80672..c65aa8519 100644
 -    const head = sectionHead('Nightly Bench', 'Daily benchmark · Trends, breakdowns, and tool/model diagnostics');
 +    const head = sectionHead('Nightly Bench', 'Fixed controls and rotating questions · Full eligible banks on Sundays');
      let html = head + sectionState(sec, 'Bench');
-@@ -1140,22 +1204,55 @@
+@@ -1140,22 +1205,55 @@
 
 -    const suites = [['gaia', 'GAIA 2023 Validation', data.runs || []]];
 -    if (data.longmemeval?.runs?.length) suites.push(['longmemeval', 'LongMemEval_S &amp; Memory benchmark', data.longmemeval.runs]);
@@ -236,7 +237,7 @@ index 19ab80672..c65aa8519 100644
 +      suites.browser = ['GAIA-inspired browser', history.map(r => {
 +        const checks = (r.scenarios || []).filter(c => c.environment === 'Live browser' && /^HB-/.test(c.id));
 +        const total = checks.length;
-+        return { ...r, mode: total === 24 ? 'sample' : 'weekly',
++        return { ...r, mode: [13, 24].includes(total) ? 'sample' : 'weekly',
 +          score: total ? { correct: checks.filter(c => c.status === 'passed').length, total } : null };
 +      })];
 +    }
@@ -292,21 +293,21 @@ index 19ab80672..c65aa8519 100644
 +    if (active === 'longmemeval') return html + renderLongMemEvalBench({ ...data.longmemeval, runs });
 +    return html + renderExecutionBench({ ...data.execution, runs }, active);
    }
-@@ -1203,3 +1300,3 @@
+@@ -1203,3 +1301,3 @@
        {
 -        label: 'Accuracy (165 q)',
 +        label: 'Accuracy',
          value: selAcc != null ? `${pct(selAcc)} ${benchDeltaHtml(selAcc, prevAcc)}` : status(selected),
-@@ -1470,3 +1567,3 @@
+@@ -1470,3 +1568,3 @@
        {
 -        label: 'Synthetic memory benchmark (200 q)',
 +        label: 'Synthetic memory benchmark',
          value: sm ? `${n(sm.passed)} / ${n(sm.total)}` : '—',
-@@ -3851,2 +3948,3 @@
+@@ -3851,2 +3949,3 @@
      if (benchJump) {
 +      STATE.benchMode = null;
        STATE.benchSuite = benchJump.dataset.benchJump;
-@@ -3855,2 +3953,8 @@
+@@ -3855,2 +3954,8 @@
      }
 +    const mode = ev.target.closest('[data-bench-mode]');
 +    if (mode) {
@@ -316,21 +317,21 @@ index 19ab80672..c65aa8519 100644
 +    }
      const benchSuiteBtn = ev.target.closest('[data-bench-suite]');
 diff --git a/single-repo/static/index.html b/single-repo/static/index.html
-index b1cda7e88..f324f675b 100644
+index b1cda7e88..8c5f5ebb1 100644
 --- a/single-repo/static/index.html
 +++ b/single-repo/static/index.html
 @@ -7,3 +7,3 @@
  <!-- Keep the UI bundle on one cache version so GitHub Pages cannot mix old CSS with new JS. -->
 -<link rel="stylesheet" href="./style.css?v=20261225.1">
-+<link rel="stylesheet" href="./style.css?v=20270101.1">
++<link rel="stylesheet" href="./style.css?v=20270101.2">
  </head>
 @@ -56,3 +56,3 @@
  <div id="tooltip" class="tooltip hidden"></div>
 -<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261230.2"></script>
-+<script src="./board-local.js?v=20270101.1"></script><script src="./app.js?v=20270101.1"></script>
++<script src="./board-local.js?v=20270101.2"></script><script src="./app.js?v=20270101.2"></script>
  <script src="./board.js?v=20261203.10"></script>
 diff --git a/single-repo/static/style.css b/single-repo/static/style.css
-index 35c8c8745..33a06aa91 100644
+index 35c8c8745..f1b11d380 100644
 --- a/single-repo/static/style.css
 +++ b/single-repo/static/style.css
 @@ -1238 +1238,9 @@ td.nowrap { white-space: nowrap; }
@@ -342,4 +343,4 @@ index 35c8c8745..33a06aa91 100644
 +.bench-families strong { font-size:12px; color:var(--ink-2); padding:0 6px }
 +.bench-families .bench-switcher { display:flex; margin:5px 0 0; border:none; padding:0 }
 +.bench-families button { padding:6px 8px; text-align:left }
-+@media(max-width:760px) { .bench-families { grid-template-columns:1fr } }
++@media(max-width:760px) { .brand-title { white-space:normal; overflow-wrap:anywhere } .bench-families { grid-template-columns:1fr } }

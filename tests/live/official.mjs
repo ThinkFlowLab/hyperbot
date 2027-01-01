@@ -1,6 +1,8 @@
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { collectToolEvidence, searchUnavailable } from "../support/gaia-run-evidence.mjs";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
@@ -14,8 +16,11 @@ import { spawnApi, spawnWorker, testDirectory } from "../support/process.mjs";
 import { pathToFileURL } from "node:url";
 
 const { OFFICIAL_ROOT: root, TRACK: track, REPORT = track + "-results.json" } = process.env;
-if (!["tau2", "appworld", "terminal", "atlas", "locomo"].includes(track) || !root) throw Error("Unknown track or missing data");
+if (!["tau2", "appworld", "terminal", "atlas", "locomo", "assistantbench"].includes(track) || !root) throw Error("Unknown track or missing data");
 const { model: name, key, url } = deepSeekSettings();
+const web = track === "assistantbench";
+const searchKey = web && process.env.DEEPSEEK_API_KEY?.trim();
+if (web && !searchKey) throw Error("AssistantBench requires DEEPSEEK_API_KEY for web search");
 delete process.env.LLMBOTS_API_KEY;
 delete process.env.DEEPSEEK_API_KEY;
 const judge = createGrader({ name, key, url: url.href }, {});
@@ -60,7 +65,7 @@ const moduleUrl = pathToFileURL(resolve("tests/support/official/adapter.mjs"));
 writeFileSync(extension, `import {adapter} from "${moduleUrl}";export default adapter("http://127.0.0.1:${server.address().port}", "${token}")`);
 const profile = join(dir, "profile.json");
 // Personal bundles report_progress with the built-in tools. Keep that capability on.
-writeFileSync(profile, JSON.stringify({ base: "personal", extensions: [extension] }));
+writeFileSync(profile, JSON.stringify({ base: "personal", extensions: web ? [] : [extension] }));
 
 function environment() {
   const child = spawn(python, ["-P","-u", script], { env, stdio: ["pipe", "pipe", "ignore"] });
@@ -90,7 +95,7 @@ async function prepareMemory() {
   } finally { store.close(); world.close(); }
 }
 
-async function lane(client) {
+async function lane(client, db) {
   let world;
   try {
     while (jobs.length) {
@@ -101,9 +106,11 @@ async function lane(client) {
       try {
         world ??= environment();
         const { prompt, context, help, id } = memories.get(index) ?? await world.send({ start: pool[index] });
-        bot = id ? { id } : await client.createBot("Task " + index, "Complete the requested task independently. Call report_progress at meaningful milestones. Use benchmark_action in the isolated simulator. " + help,
-          { enabledTools: [] });
-        active.set(bot.id, async action => {
+        const instructions = "Complete the requested task independently. Call report_progress at meaningful milestones. "
+          + (web ? "" : "Use benchmark_action in the isolated simulator. ") + help;
+        bot = id ? { id } : await client.createBot("Task " + index, instructions,
+          { enabledTools: web ? ["web_search", "fetch_webpage"] : [] });
+        if (!web && !id) active.set(bot.id, async action => {
           try { return await world.send(action); } catch (e) { failed = true; throw e; }
         });
         const chat = await client.createConversation(bot.id);
@@ -121,7 +128,7 @@ async function lane(client) {
           if (failed) throw Error("Environment unavailable");
           if (r.state === "waiting_user") {
             for (const action of (await client.listActions(run.id)).filter(a => a.status === "pending")) {
-              if (action.kind !== "approval" || action.toolName !== "benchmark_action") {
+              if (web || action.kind !== "approval" || action.toolName !== "benchmark_action") {
                 entry.status = "blocked";
                 throw Error("Needs user input");
               }
@@ -135,6 +142,10 @@ async function lane(client) {
         entry.calls = usage.calls;
         entry.tokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
         if (!done || failed) throw Error("Session incomplete");
+        if (web && done.state === "succeeded" && searchUnavailable(collectToolEvidence(db, { runId: run.id }).evidence)) {
+          entry.status = "provider";
+          continue;
+        }
         if (done.state === "succeeded") {
           entry.status = "environment";
           const grade = await world.send({ grade: done.output || "", id: pool[index] });
@@ -188,10 +199,19 @@ try {
   const tokens = { worker: randomUUID(), api: randomUUID() };
   const opts = { includeDiagnostics: false, startupTimeoutMs: 120000 };
   const worker = await spawnWorker(t, tokens.worker, { name, key, url: url.href }, {}, undefined, opts);
-  const api = await spawnApi(t, worker, tokens, join(dir, "db"), { HYPERBOT_PROFILE: track === "locomo" ? "application" : profile }, opts);
+  const api = await spawnApi(t, worker, tokens, join(dir, "db"), {
+    HYPERBOT_PROFILE: track === "locomo" ? "application" : profile,
+    ...(web && { DEEPSEEK_API_KEY: searchKey }),
+  }, opts);
   const client = new HyperbotClient(api.address, tokens.api);
-  await Promise.all(Array.from({ length: track === "atlas" ? 1 : 2 }, () => lane(client)));
+  const db = web && new DatabaseSync(join(dir, "db"), { readOnly: true });
+  if (db) t.after(() => db.close());
+  await Promise.all(Array.from({ length: track === "atlas" ? 1 : 2 }, () => lane(client, db)));
 } finally { for (const fn of cleanup) await fn(); }
-const passed = results.filter(r => r.status === "passed").length;
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${track} · ${passed}/${count} first pass\n`);
+if (process.env.GITHUB_STEP_SUMMARY) {
+  const passed = results.filter(r => r.status === "passed").length;
+  const graded = results.filter(r => r.status === "passed" || r.status === "miss").length;
+  const score = graded ? `${passed}/${count} full credit` : "no score";
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${track} · ${score} · ${graded}/${count} graded on first pass\n`);
+}
 if (results.some(r => !["passed", "miss", "blocked"].includes(r.status))) process.exitCode = 1;

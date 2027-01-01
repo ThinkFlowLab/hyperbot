@@ -7,7 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { awaitOfficialRun, collectAgentTail, collectBatchErrors, collectToolEvidence, collectWindowEvidence, evidenceOutcomes, failedRunEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "../support/gaia-run-evidence.mjs";
+import { awaitOfficialRun, collectAgentTail, collectBatchErrors, collectToolEvidence, searchUnavailable, collectWindowEvidence, evidenceOutcomes, failedRunEvidence, lastAgentCall, unknownAgentReasons, lockOfficialAttempt, officialAttemptDirectory, pendingOfficialCases } from "../support/gaia-run-evidence.mjs";
 
 test("the official no-computer profile keeps web and isolated analysis tools without host shell or Bot creation", { timeout: 40_000 }, async t => {
   const directory = await testDirectory(t, "gaia-profile-");
@@ -619,4 +619,16 @@ test("late agent usage uses main admissions only and preserves unknown usage", t
   assert.deepEqual(collectAgentTail(db, "r"), { calls: 1, measuredCalls: 1, inputTokens: 99, cachedInputTokens: 72, outputTokens: 5 });
   add.run("r", "agent", 0, '{"input_tokens":100,"output_tokens":5}');
   assert.equal(collectAgentTail(db, "r"), null);
+});
+
+test("AssistantBench distinguishes a web outage from empty results and successful fallback reads", () => {
+  const search = status => ({ name: "web_search", status: "complete", content: JSON.stringify({ status }) });
+  const failed = search("unavailable");
+  const unavailable = (...calls) => searchUnavailable(evidenceOutcomes({}, calls));
+  assert.equal(unavailable(), false);
+  assert.equal(unavailable(failed, search("missing_credentials")), true);
+  assert.equal(unavailable(failed, search("empty")), false);
+  assert.equal(unavailable(failed, { ...search("ok"), name: "fetch_webpage" }), false);
+  assert.equal(unavailable(failed, { ...failed, name: "fetch_webpage" }), true);
+  assert.equal(unavailable(failed, { ...failed, content: "Sources:\n- [Example](https://example.org/)" }), false);
 });

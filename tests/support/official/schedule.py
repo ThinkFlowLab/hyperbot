@@ -7,7 +7,7 @@ import sys
 
 # Pinned eligible size, daily sample, maximum weekly shard, fixed daily controls.
 BANKS = {"tau2": (40, 6, 20, 2), "appworld": (168, 12, 24, 3), "terminal": (4, 2, 4, 1),
-         "atlas": (7, 3, 7, 1), "locomo": (1986, 32, 72, 8)}
+         "atlas": (7, 3, 7, 1), "locomo": (1986, 32, 72, 8), "assistantbench": (33, 4, 17, 1)}
 
 
 def plan(full, day):

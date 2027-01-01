@@ -8,7 +8,7 @@ on:
     inputs:
       full:
         type: boolean
-        description: Run every eligible case in all five public banks
+        description: Run every eligible case in all six public banks
         default: false
 
 permissions:
@@ -169,6 +169,7 @@ jobs:
       - name: Record first attempts with the real Worker
         env:
           OFFICIAL_ROOT: ${{ runner.temp }}/official
+          DEEPSEEK_API_KEY: ${{ matrix.track == 'assistantbench' && secrets.DEEPSEEK_API_KEY || '' }}
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_MODEL: deepseek-flash
         run: |

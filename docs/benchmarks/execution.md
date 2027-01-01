@@ -1,6 +1,6 @@
 # Execution nightly
 
-See also the [five public question banks](public-banks.md) and their weekly coverage.
+See also the [six public question banks](public-banks.md) and their weekly coverage.
 
 This first-pass check measures whether a private Hyperbot conversation delivers a working file and respects a denied write. Each run uses the public SDK, API, Worker and an isolated Docker runner. It has its own [workflow](../../.github/workflows/execution-nightly.yml) and score, independent of [GAIA](gaia-2023/README.md).
 
