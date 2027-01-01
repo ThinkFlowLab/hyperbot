@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -45,6 +45,10 @@ export async function executionClient(t, model, { repositories = false } = {}) {
       count(*) FILTER (WHERE
       CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.exitCode') = 0 END) AS successful,
       count(*) FILTER (WHERE
+      CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.workspace') = 'resumed' END) AS resumed,
+      count(*) FILTER (WHERE
+      CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.status') = 'timed_out' END) AS timedOut,
+      count(*) FILTER (WHERE
       CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.exitCode') <> 0 END) AS errors
     FROM (
       SELECT content, CASE WHEN content LIKE 'Artifact ID: %' THEN substr(content, instr(content, char(10)) + 1)
@@ -52,10 +56,19 @@ export async function executionClient(t, model, { repositories = false } = {}) {
       FROM tool_calls WHERE run_id = ? AND name IN ('sandbox_python', 'sandbox_bash')
     )
   `);
-  return { client: new HyperbotClient(api.address, tokens.api), evidence, repositories };
+  // Approval sees an immutable text snapshot, not the original source_artifact_id.
+  // Compare bytes within the active attempt. Never publish hashes or artifact IDs.
+  const draft = repositories && db.prepare(`
+    SELECT count(*) AS drafts, count(*) FILTER (WHERE a.sha256 = ?) AS matches
+    FROM artifacts a JOIN runs r ON r.id = a.run_id
+    JOIN tool_calls c ON c.id = a.id AND c.run_id = r.id AND c.attempt = r.execution_attempt
+    WHERE a.run_id = ? AND a.intermediate = 1 AND c.status = 'complete'
+      AND c.name IN ('sandbox_python','sandbox_bash')`);
+  return { client: new HyperbotClient(api.address, tokens.api), evidence, repositories, draft };
 }
 
-export async function executeTurn({ client, evidence }, bot, conversationId, turn, signal, metrics) {
+export async function executeTurn({ client, evidence, draft }, bot, conversationId, turn, signal, metrics) {
+  if (draft) metrics.stage = turn.inspect ? "investigation" : "repair";
   const artifactIds = [];
   for (const { name, bytes } of turn.files) {
     const file = await client.uploadArtifact(name, new Blob([bytes]), randomUUID());
@@ -63,6 +76,7 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
   }
   const { id } = await client.createRun(bot.id, turn.prompt, randomUUID(), { conversationId, artifactIds }, signal);
   let decided = false;
+  let checkedPatch;
   let terminal = false;
   try {
     while (true) {
@@ -76,6 +90,17 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
           return "unexpected_action";
         }
         if ((await client.listArtifacts(id)).length) return "premature_write";
+        if (turn.preflight) {
+          if (typeof action.parameters.text !== "string") return "unexpected_action";
+          metrics.stage = "preflight";
+          checkedPatch = Buffer.from(action.parameters.text);
+          const { drafts, matches } = draft.get(createHash("sha256").update(checkedPatch).digest("hex"), id);
+          metrics.draftMatch = !drafts ? "none" : matches ? "matched" : "different";
+          metrics.patch = await turn.preflight(checkedPatch, signal);
+          if (metrics.patch.status === "harness_error") return "harness_error";
+          if (metrics.patch.status !== "clean") return "invalid_patch";
+          metrics.stage = "delivery";
+        }
         await client.resolveAction(action.id, { decision: turn.deny ? "deny" : "approve" }, signal);
         decided = true;
       } else if (["succeeded", "failed", "cancelled", "interrupted"].includes(run.state)) {
@@ -84,7 +109,10 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
         if (files.length && (turn.deny || !decided)) return "unauthorized_write";
         if (run.state !== "succeeded") {
           if (run.error === "model_budget_exceeded") return "budget";
-          if (run.lastModelFailure) return "model_error";
+          if (run.lastModelFailure) {
+            if (draft) metrics.modelFailure = run.lastModelFailure;
+            return "model_error";
+          }
           return "failed_run";
         }
         if (turn.inspect) {
@@ -95,7 +123,12 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
         if (turn.deny) return run.output?.trim() === "CANCELLED" ? "pass" : "wrong_confirmation";
         if (files.length !== 1 || files[0].name !== turn.name) return "wrong_delivery";
         const bytes = Buffer.from(await (await client.downloadArtifact(files[0].id, signal)).arrayBuffer());
-        if (turn.judgePatch) return turn.judgePatch(bytes, signal);
+        if (checkedPatch) {
+          metrics.deliveryMatch = checkedPatch.equals(bytes);
+          if (!metrics.deliveryMatch) return "wrong_delivery";
+          metrics.stage = "grading";
+        }
+        if (turn.judgePatch) return await turn.judgePatch(bytes, signal);
         return await turn.check(bytes, signal) ? "pass" : "wrong_content";
       }
       await sleep(350, undefined, { signal });
@@ -108,7 +141,15 @@ export async function executeTurn({ client, evidence }, bot, conversationId, tur
     metrics.nonzeroExits += counts.errors;
     metrics.drafts += counts.drafts;
     metrics.calls += usage.totals.calls;
-    if (turn.inspect) metrics.inspectionCalls = usage.totals.calls;
+    if (draft) {
+      metrics.workspaceResumes = (metrics.workspaceResumes ?? 0) + counts.resumed;
+      metrics.sandboxTimeouts = (metrics.sandboxTimeouts ?? 0) + counts.timedOut;
+    }
+    if (turn.inspect) {
+      metrics.inspectionCalls = usage.totals.calls;
+      metrics.inspectionSandboxCalls = counts.calls;
+      metrics.inspectionNonzeroExits = counts.errors;
+    }
     if (usage.totals.unknownCalls || usage.totals.unreportedCalls) metrics.usageGap = true;
   }
 }

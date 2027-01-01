@@ -6,10 +6,7 @@ Two jobs run every night. The **repository** job measures eight two-turn repairs
 
 ## Repository repairs
 
-The summary reports model calls for each turn, sandbox calls and private
-drafts. A draft counts when a Bash or Python calculation returns a task
-artifact. It never counts as a submitted repair. Only a downloaded file
-from the approved delivery is graded.
+The job summary shows the last stage reached and the investigation and repair call counts for each issue. The JSON report also splits out investigation sandbox calls and nonzero exits. Subtract these from the task totals to get repair counts. Workspace resumes and sandbox timeouts cover both turns.
 
 The [eight selected issues](../../tests/support/execution/repositories.py) come from the same pinned SWE-bench Verified revision as the execution job. They include every issue in that revision rated over four hours. Those ratings are estimates of human effort.
 
@@ -26,10 +23,18 @@ The [eight selected issues](../../tests/support/execution/repositories.py) come 
 
 The Bot sees the original issue, a source snapshot and existing tests. The snapshot includes the project package and selected test assets. A compatibility file restores six legacy collections aliases for SymPy on Python 3.12. The grader keeps the new tests and upstream solution separate. For each issue the controls must reproduce a named failure on the base version and pass with the reference patch before credentials are used.
 
-1. Investigate in a fresh conversation. The first turn must complete a sandbox command and return a nonempty diagnosis. The harness rejects file writes during investigation. Reaching the second turn measures progress only.
-2. Implement and submit a unified diff as `fix.patch` for approval. The grader applies source edits to a clean snapshot with the new regression tests. Only changes to Python sources under the package are applied, excluding tests and conftest files. A point requires a successful test run and the expected suite size.
+1. Investigate in a fresh conversation. The first turn must complete a sandbox command and return a nonempty diagnosis. The harness rejects delivery attempts during investigation. Reaching the second turn measures progress only.
+2. Start the repair from a new copy of the snapshot. In each turn the Bot opens the attached archive with `workspace_zip=1` and uses `workspace=task` to keep edits within that turn. Each shell starts at the checkout root and needs its own `PYTHONPATH="$PWD"`.
+3. Generate `fix.patch` as a private draft and use `source_artifact_id` to submit it for approval. The harness checks the proposed bytes on a clean public snapshot before approval. It downloads the approved file and checks that the bytes still match. Only then does the grader apply it alongside the hidden tests. Only changes to Python sources under the package are applied, excluding tests and conftest files. A point requires a successful test run and the expected suite size.
 
-[The suites](../../tests/support/execution/repositories.mjs) use selected upstream tests on Linux. Django totals include upstream skips. Xarray covers the affected index operations. Results do not certify every platform, optional dependency or test in SWE-bench. Review invalid patches, missing deliveries and regressions separately. The repository score is reported without a minimum pass threshold while establishing a baseline. The job fails on infrastructure errors, unexpected writes, exhausted budgets, timeouts or no completed investigations.
+Read these fields together when investigating a failure.
+
+- `modelFailure` records the SDK failure category when a model request fails. The stage shows whether the failure occurred during investigation, repair or delivery. The report omits provider text.
+- `draftMatch` compares the proposal with private sandbox drafts in the same repair attempt. The values are `matched`, `different` and `none`. This measures byte equality. It cannot establish how the Bot supplied the text. An inline patch remains eligible.
+- `patch.status` distinguishes an empty patch, failed application, no eligible source changes, clean application and harness errors. The preflight uses the grader's path filters and reports a file count on success. It never gives the Bot feedback or another attempt.
+- `deliveryMatch` checks the downloaded file against the approved bytes. A mismatch fails the job. A clean patch can still fail regression tests.
+
+[The suites](../../tests/support/execution/repositories.mjs) use selected upstream tests on Linux. Django totals include upstream skips. Xarray covers the affected index operations. Results do not certify every platform, optional dependency or test in SWE-bench. Review invalid patches, missing deliveries and regressions separately. Actions warns on unresolved issues. The repository score has no minimum pass threshold while establishing a baseline. The job fails on infrastructure errors, unexpected writes, exhausted budgets, timeouts or no completed investigations.
 
 ## Execution score
 
