@@ -1,4 +1,4 @@
-import { historyPrefix } from "../support/bot-call.mjs";
+import { historyPrefix, inspect } from "../support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -151,13 +151,17 @@ test("an 8K private route carries the first decision through multiple summary ba
     const raw = Buffer.concat(await Array.fromAsync(req));
     const body = JSON.parse(raw);
     const text = body.messages.map(m => m.content).join("\n");
-    const summary = text.includes("Respond with TEXT ONLY");
+    // A previous checkpoint can quote the directive in the main turn's
+    // history. Count the current instruction, including aligned prefixes.
+    const summary = inspect(body).kind === "compaction";
     if (summary) batches++;
     const seen = text.includes(pin);
     carried &&= seen;
     if (live) return forwardDeepSeek(cloud, req, res, raw, body);
     const reference = seen ? pin : "missing";
-    modelReply(res, body, { role: "assistant", content: summary ? "<summary>" + reference + "</summary>" : reference },
+    // Exercise that collision offline while keeping the live prompt unchanged.
+    const checkpoint = "<summary>Respond with TEXT ONLY. " + reference + "</summary>";
+    modelReply(res, body, { role: "assistant", content: summary ? checkpoint : reference },
       { id: randomUUID(), model: cloud.model, usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } });
   });
   const tokens = { worker: randomUUID(), api: randomUUID() };
@@ -174,6 +178,7 @@ test("an 8K private route carries the first decision through multiple summary ba
   const snapshot = await client.runContext(run.id);
   assert.equal(snapshot.fallbackFrom, undefined);
   assert.equal(snapshot.fragments[0].kind, "summary");
-  assert.equal((await client.usage({ conversationId: chat.id })).cache.changes.compactions, batches);
-  t.diagnostic(JSON.stringify({ live, calls, batches }));
+  const recorded = (await client.usage({ conversationId: chat.id })).cache.changes.compactions;
+  t.diagnostic(JSON.stringify({ live, calls, batches, recorded }));
+  assert.equal(recorded, batches);
 });
