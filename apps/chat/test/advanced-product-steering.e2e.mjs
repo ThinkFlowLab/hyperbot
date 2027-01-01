@@ -10,7 +10,7 @@ import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { replyToModelCatalog, modelReply } from "../../../tests/support/openai.mjs";
 import { spawnApi, spawnWorker } from "../../../tests/support/process.mjs";
 import { steeringFixture } from "../../../tests/support/steering.mjs";
-import { approvalCard, browserHarness, send, steer } from "./advanced-product-fixture.mjs";
+import { approvalCard, browserHarness, send, steer, useExplicitSteering } from "./advanced-product-fixture.mjs";
 import { finish, pendingAction } from "./advanced-sdk-fixture.mjs";
 
 test("HX-20 Chat restores a pending audience choice and applies a steering update to the same brief", { timeout: 38_000 }, async (t) => {
@@ -85,6 +85,7 @@ test("HX-20 Chat restores a pending audience choice and applies a steering updat
     const conversation = await client.createConversation(bot.id);
     const route = `/#bot/${bot.id}/${conversation.id}`;
     const { page: original, context } = await open(`HX-20-${index}`, route);
+    await useExplicitSteering(original);
     const url = original.url();
     const chooser = original.waitForEvent("filechooser");
     await original.getByRole("button", { name: "Attach files" }).click();
