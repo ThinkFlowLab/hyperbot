@@ -36,7 +36,7 @@ The `main` branch ruleset (`Hyperbot main merge queue`) requires the single aggr
 `Hyperbot CI` splits fast pull-request feedback from full pre-merge validation so changes do not run heavy suites twice before landing on `main`:
 
 - **Pull requests (`L0–L1` fast check)**: Ordinary `pull_request` runs execute `L0 · Static checks` and `L1 · Red-line cases and fast units`, deferring `L2–L3` to the merge queue. Add the `full-ci` label to a pull request to run all `L0–L3` jobs on the PR before enqueuing.
-- **Merge queue and `main` pushes (`L0–L3` full gate)**: `merge_group`, pushes to `main`, and `workflow_call` runs always require all six `L0–L3` jobs (`static`, `redlines`, `base`, `desktops`, `reference-chat`, `sandbox`) to succeed before `Hyperbot required checks` passes.
+- **Merge queue and `main` pushes (`L0–L3` full gate)**: `merge_group`, pushes to `main`, and `workflow_call` runs require every L0–L3 job (`static`, `redlines`, all `base` shards, `base-report`, `desktops`, `reference-chat`, `sandbox`) to succeed before `Hyperbot required checks` passes.
 - **Post-merge only (`L4–L5`)**: Nightly trusted integration (`L4`) and heavy benchmarks / release verification (`L5`) stay outside the merge queue because they depend on live model/connector credentials and exceed the 45-minute merge queue timeout.
 - **Batching**: Multiple green PRs can enqueue together (`ALLGREEN`, up to 3 built and 3 merged per batch using merge commits). If a PR fails in the queue, only that PR is evicted and subsequent PRs re-test on the updated tree.
 
@@ -65,6 +65,28 @@ L3 uploads `python-boundary-results` with `python.xml` and `python-ids.json`.
 The JSON retains individual subtests. JUnit represents successful subtests
 through their parent and records failing subtests explicitly. Use the suite
 file and test ID together when comparing executions.
+
+## L2 parallel execution
+
+Three Linux runners take every third file from the sorted base list. Show the
+first shard locally with the following command and use 2 or 3 for the others.
+
+```sh
+node tests/support/run-node-tests.mjs --list base | python tests/support/l2_shards.py --select 1
+```
+
+Shard 1 also checks the external package bundle and minimal install. All
+shards use the same Worker, private shell and V8 coverage configuration.
+The matrix keeps the remaining shards running if one fails. A failed
+shard blocks the aggregate gate even when other shards pass.
+
+The `base-report` job fetches the three `l2-part-*` artifacts from the same
+workflow run. It recomputes each selection, checks the JUnit file set and
+rejects missing shards, empty modules and duplicate file/name pairs.
+It combines the reports into `base-test-results`, runs the private shell,
+release and GAIA capability checks once, and merges LCOV traces for the
+existing `node-v8-coverage` artifact on main. For timings, count from the
+first shard start through report completion, including any wait for runners.
 
 ## Private shell coverage
 

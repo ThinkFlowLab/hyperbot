@@ -286,15 +286,17 @@ headless Node suite records `worker-readers.test.py` in JUnit.
 | L4 | Daily at 02:00 China Standard Time (18:00 UTC) | Trusted integration on main (live DeepSeek, group briefing, advanced Chromium E2E and desktop basics. The standalone Composio read check runs manually). |
 | L5 | Daily / release on main | Official GAIA 2023 validation (137/165 floor), execution and repository benchmarks, and packaged release verification. |
 
-After the frozen pnpm install, each L2/L3 job runs
+After the frozen pnpm install, each L2 shard and L3 test job runs
 `python tests/support/prepare-ci.py`. TypeScript compilation and Worker
 installation run concurrently on the same runner. The desktop job passes
 `--office` to include the document fixtures. Both commands must finish
 successfully before the tests start. Check the preparation log for the
 elapsed time and exit status of each command.
 
-**Headless base** checks release installs and V8
-coverage. In parallel, **Python sandbox system tests** measures headless
+**Headless base** collects [three L2 shards](development/testing.md#l2-parallel-execution).
+Check the individual shard logs and `l2-part-*` artifacts for failures.
+The aggregate job verifies the complete selection and release installs
+and merges V8 coverage. In parallel, **Python sandbox system tests** measures headless
 latency before building the Docker image. Download the
 `headless-performance-baseline` artifact from that job. A missing report
 or failed benchmark fails CI.

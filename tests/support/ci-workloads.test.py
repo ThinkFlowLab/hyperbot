@@ -4,15 +4,16 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
-from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-import verify_private_shell
-from unittest.mock import patch
-
 import yaml
+
+import l2_shards
+import verify_private_shell
 
 
 class WorkflowTests(unittest.TestCase):
@@ -107,6 +108,66 @@ class WorkflowTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Expected one pass"):
                     verify_private_shell.verify(broken)
 
+    def test_every_l2_file_is_selected_once_and_release_checks_run_once(self):
+        jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+        matrix = jobs["base"]["strategy"]
+        self.assertFalse(matrix["fail-fast"])
+        self.assertEqual(tuple(matrix["matrix"]["shard"]), l2_shards.SHARDS)
+        steps = jobs["base"]["steps"]
+        for suite in ("minimal-install.test.mjs", "package-bundle.test.mjs"):
+            step, = [s for s in steps if suite in s.get("run", "")]
+            self.assertEqual(step["if"], "matrix.shard == 1")
+        self.assertTrue(any("pnpm setup:local-python" in s.get("run", "") for s in steps))
+        self.assertTrue(any("verify_private_shell.py" in s.get("run", "") for s in jobs["base-report"]["steps"]))
+        files = subprocess.check_output(["node", "tests/support/run-node-tests.mjs", "--list", "base"],
+                                        text=True).splitlines()
+        assigned = l2_shards.partition(files)
+        self.assertCountEqual([path for shard in assigned.values() for path in shard], files)
+        self.assertTrue(all(assigned.values()))
+        for invalid in ([], files[:2], files + files[:1]):
+            with self.assertRaises(ValueError):
+                l2_shards.partition(invalid)
+
+    def test_shard_report_rejects_missing_duplicate_or_misplaced_evidence(self):
+        files = [f"tests/st/example-{i}.test.mjs" for i in range(7)]
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            parts = out / "parts"
+            for i, paths in l2_shards.partition(files).items():
+                directory = parts / f"l2-part-{i}"
+                directory.mkdir(parents=True)
+                (directory / "selected.txt").write_text("\n".join(paths))
+                (directory / "output.txt").write_text(f"part {i}\n")
+                suite = ET.Element("testsuites")
+                for path in paths:
+                    ET.SubElement(suite, "testcase", name="case", file=str(Path.cwd() / path))
+                ET.ElementTree(suite).write(directory / "cases.part")
+            for name in ("package", "minimal"):
+                (parts / "l2-part-1" / f"{name}.part").write_text("<testsuites/>")
+            l2_shards.combine(files, parts, out)
+            self.assertEqual(len(list(ET.parse(out / "base-results.xml").iter("testcase"))), len(files))
+            self.assertEqual((out / "unit-sdk-coverage.txt").read_text(), "part 1\npart 2\npart 3\n")
+            path = parts / "l2-part-1" / "cases.part"
+            original = path.read_bytes()
+            for problem in ("missing", "duplicate", "wrong"):
+                suite = ET.fromstring(original)
+                if problem == "missing":
+                    suite.remove(suite[0])
+                elif problem == "duplicate":
+                    suite.append(suite[0])
+                else:
+                    suite[0].set("file", str(Path.cwd() / files[1]))
+                ET.ElementTree(suite).write(path)
+                with self.assertRaises(ValueError):
+                    l2_shards.combine(files, parts, out)
+            path.write_bytes(original)
+            (parts / "l2-part-1/selected.txt").write_text("wrong")
+            with self.assertRaisesRegex(ValueError, "wrong files"):
+                l2_shards.combine(files, parts, out)
+            (parts / "l2-part-2").rename(out / "missing")
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                l2_shards.combine(files, parts, out)
+
     def test_only_success_unblocks_the_next_level(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
         gate = jobs.pop("required-checks")
@@ -114,20 +175,22 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("always()", gate["if"])
         self.assertEqual(jobs["static"]["name"], "L0 · Static checks")
         self.assertEqual(jobs["redlines"]["name"], "L1 · Red-line cases and fast units")
-        self.assertEqual(jobs["base"]["name"], "L2 · Headless base")
+        self.assertEqual(jobs["base-report"]["name"], "L2 · Headless base")
+        self.assertEqual(jobs["base-report"]["needs"], "base")
+        self.assertEqual(jobs["base-report"]["if"], "${{ !cancelled() && needs.base.result != 'skipped' }}")
         self.assertEqual(jobs["redlines"]["needs"], "static")
         self.assertIn("python tests/support/redlines.py", [s.get("run") for s in jobs["redlines"]["steps"]])
         expected_full_if = "${{ success() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}"
         for name, job in jobs.items():
             if name in ("static", "redlines"):
                 self.assertNotIn("if", job)
-            else:
+            elif name != "base-report":
                 self.assertEqual(job["needs"], "redlines")
                 self.assertEqual(job["if"], expected_full_if, name)
             self.assertNotIn("secrets", job)
             self.assertFalse(job.get("continue-on-error"))
         step, = gate["steps"]
-        result_keys = ("STATIC", "REDLINES", "BASE", "DESKTOPS", "REFERENCE", "SANDBOX")
+        result_keys = ("STATIC", "REDLINES", "BASE", "REPORT", "DESKTOPS", "REFERENCE", "SANDBOX")
         # Full mode (merge_group, push, workflow_call, or PR with full-ci label): every L0-L3 job must succeed.
         for status in ("success", "failure", "skipped", "cancelled"):
             for key in result_keys:
@@ -139,7 +202,7 @@ class WorkflowTests(unittest.TestCase):
         for status in ("success", "failure", "skipped", "cancelled"):
             for key in result_keys:
                 env = {"EVENT_NAME": "pull_request", "FULL_CI": "false", "STATIC": "success", "REDLINES": "success",
-                       "BASE": "skipped", "DESKTOPS": "skipped", "REFERENCE": "skipped", "SANDBOX": "skipped",
+                       "BASE": "skipped", "REPORT": "skipped", "DESKTOPS": "skipped", "REFERENCE": "skipped", "SANDBOX": "skipped",
                        "GITHUB_STEP_SUMMARY": "/dev/null"}
                 env[key] = status
                 result = subprocess.run(["bash", "-ec", step["run"]], env=env)
