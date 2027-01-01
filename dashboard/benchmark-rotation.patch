@@ -317,21 +317,21 @@ index 19ab80672..a38194764 100644
 +    }
      const benchSuiteBtn = ev.target.closest('[data-bench-suite]');
 diff --git a/single-repo/static/index.html b/single-repo/static/index.html
-index b1cda7e88..f324f675b 100644
+index b1cda7e88..8c5f5ebb1 100644
 --- a/single-repo/static/index.html
 +++ b/single-repo/static/index.html
 @@ -7,3 +7,3 @@
  <!-- Keep the UI bundle on one cache version so GitHub Pages cannot mix old CSS with new JS. -->
 -<link rel="stylesheet" href="./style.css?v=20261225.1">
-+<link rel="stylesheet" href="./style.css?v=20270101.1">
++<link rel="stylesheet" href="./style.css?v=20270101.2">
  </head>
 @@ -56,3 +56,3 @@
  <div id="tooltip" class="tooltip hidden"></div>
 -<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261230.2"></script>
-+<script src="./board-local.js?v=20270101.1"></script><script src="./app.js?v=20270101.1"></script>
++<script src="./board-local.js?v=20270101.2"></script><script src="./app.js?v=20270101.2"></script>
  <script src="./board.js?v=20261203.10"></script>
 diff --git a/single-repo/static/style.css b/single-repo/static/style.css
-index 35c8c8745..33a06aa91 100644
+index 35c8c8745..f1b11d380 100644
 --- a/single-repo/static/style.css
 +++ b/single-repo/static/style.css
 @@ -1238 +1238,9 @@ td.nowrap { white-space: nowrap; }
@@ -343,4 +343,4 @@ index 35c8c8745..33a06aa91 100644
 +.bench-families strong { font-size:12px; color:var(--ink-2); padding:0 6px }
 +.bench-families .bench-switcher { display:flex; margin:5px 0 0; border:none; padding:0 }
 +.bench-families button { padding:6px 8px; text-align:left }
-+@media(max-width:760px) { .bench-families { grid-template-columns:1fr } }
++@media(max-width:760px) { .brand-title { white-space:normal; overflow-wrap:anywhere } .bench-families { grid-template-columns:1fr } }
