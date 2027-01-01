@@ -174,6 +174,8 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
   await ask("Revise " + alpha, beta, {receipt:b, assignment:"Rework " + alpha, reject:true});
   await ask("Revise " + alpha, beta, {receipt:b, requestProject:alpha, reject:true});
   await ask("Revise " + alpha, beta, {receipt:b, requestProject:beta, reject:true});
+  // Empty evidence must not silently resume B when the owner names A.
+  await ask("Revise " + alpha, beta, {receipt:b, requestProject:"", assignment:"Rework " + alpha, reject:true});
   await ask("Revise " + alpha, beta, {receipt:b, quote:b, requestProject:alpha, reject:true});
   await ask("Wrong project", beta, {receipt:a,reject:true});
   await ask("Wrong receipt", alpha, {receipt:randomUUID(),reject:true});
@@ -255,6 +257,15 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     assert.ok(!matches(a, nextA), "future reference");
     assert.ok(!matchesReplySession(sql, team.id, quotedOrigin(nextA), owner, a));
     assert.ok(matchesReplySession(sql, original.id, origin, owner, a));
+    // Check an overlapping reference on a fresh connection. Only the longer
+    // label has independent evidence here, and empty evidence cannot select B.
+    const named = db.prepare("SELECT id FROM messages WHERE conversation_id=? AND text=? AND author_kind='user'").get(original.id, "Revise " + alpha);
+    const check = (project, reference, alternatives) => matchesReplySession(sql, original.id,
+      named.id, owner, a, {project, reference, alternatives});
+    assert.ok(!check("alpha", "alpha", [alpha.toLowerCase()]));
+    assert.ok(!check(beta.toLowerCase(), "", [alpha.toLowerCase()]));
+    assert.ok(check(alpha.toLowerCase(), alpha, ["alpha"]));
+    assert.ok(check(beta.toLowerCase(), "", ["rev", "pha"]));
     const earlier = recentDeliveries(sql, original.id, origin, home.id, owner);
     assert.deepEqual(earlier.map(row => row.resume_from), [a]);
     assert.deepEqual(recentDeliveries(sql, original.id, origin, home.id, randomUUID()), []);

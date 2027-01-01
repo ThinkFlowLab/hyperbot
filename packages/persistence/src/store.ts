@@ -3457,9 +3457,10 @@ export class Store implements MemoryStore {
       }
       if (run?.groupId && run.originMessageId && native && typeof continuation === "string" &&
           !matchesReplySession(this.db, run.groupId, run.originMessageId, run.ownerId, continuation,
-            { project, reference: delegation.requestProject })) {
+            { project, reference: delegation.requestProject,
+              alternatives: targets?.bots.flatMap(bot => bot.deliveries?.map(d => d.project) ?? []) })) {
         this.tools.finishCall(callId, "failed",
-          "No handoff. Check the current request and quoted turn. Supply request_project verbatim with its matching public delivery. Use an empty string only for an unnamed revision. Ask for clarification if unclear.");
+          "No handoff. Check the current request and quoted turn. Supply request_project verbatim with its matching public delivery. Use an empty string only for an unnamed revision. Ask the user to reply to the intended delivery if another label is only a caption.");
         return false;
       }
       const creating = automatic && delegation.botId === "new";
