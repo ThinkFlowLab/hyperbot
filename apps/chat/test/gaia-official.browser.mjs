@@ -124,7 +124,7 @@ test("official GAIA 2023 validation set through Hyperbot and Chromium", async (t
   delete process.env.DEEPSEEK_API_KEY;
   delete process.env.HYPERBOT_GAIA_MODEL_KEY;
   const manifest = JSON.parse(await readFile(join(root, "questions.json"), "utf8"));
-  const expected = process.env.BENCH_MODE === "sample" ? 66 : 165;
+  const expected = process.env.BENCH_MODE === "sample" ? 99 : 165;
   assert.equal(manifest.length, expected);
   assert.equal(new Set(manifest.map(({ id }) => id)).size, expected);
   assert(manifest.every(({ id }) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)));

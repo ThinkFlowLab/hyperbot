@@ -46,7 +46,7 @@ class ScheduleTest(unittest.TestCase):
             self.assertEqual(covered, set(range(size)))
 
     def test_expanded_panel(self):
-        for full, total in [(False, 216), (True, 2238)]:
+        for full, total in [(False, 323), (True, 2238)]:
             jobs = plan(full, 0)["include"]
             self.assertEqual(sum(j["count"] for j in jobs), total)
             self.assertEqual(len({(j["track"], j["offset"]) for j in jobs}), len(jobs))

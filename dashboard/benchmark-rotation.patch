@@ -13,7 +13,7 @@ index 82eb95017..d7d6c3b14 100644
 @@ -410,3 +412,3 @@ def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
          score = None
 -        if counts and counts["tests"] == 165 and counts["passed"] + counts["failed"] > 0:
-+        if counts and counts["tests"] in (33, 66, 165) and counts["passed"] + counts["failed"] > 0:
++        if counts and counts["tests"] in (33, 99, 165) and counts["passed"] + counts["failed"] > 0:
              score = {"correct": counts["passed"], "finished": counts["passed"] + counts["failed"], "total": counts["tests"]}
 @@ -414,6 +416,13 @@ def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
              score = agg["score"]
