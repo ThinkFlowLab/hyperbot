@@ -50,7 +50,7 @@ def metrics(summary, source):
         baseline = json.loads(BASELINE.read_text())
         lower, higher = comparison["regression_check"](baseline, summary, source)
         verdict = (f"Compared with `{baseline['commit'][:12]}`, quality {'lower' if lower else 'maintained'}, "
-                   f"unit cost {'higher' if higher else 'within baseline'}.")
+                   f"unit cost {'higher' if higher else 'within baseline'} ({score - baseline['correct']:+d} correct).")
     except errors:
         # Preserve verified delivery counts on older runs or unmatched profiles.
         pass
@@ -60,7 +60,10 @@ def metrics(summary, source):
 
 
 def benchmark(repo, sha):
+    stable = os.getenv("REQUIRE_STABLE") == "true"
     try:
+        if (stable or os.getenv("CHANNEL") == "nightly") and not os.getenv("NIGHTLY_GAIA"):
+            raise ValueError("Missing GAIA run")
         path = f"repos/{repo}/actions/workflows/gaia-nightly.yml/runs?head_sha={sha}&branch=main&per_page=100"
         runs = json.loads(gh("api", path))["workflow_runs"]
         run = next(r for r in runs if r["head_sha"] == sha and r["head_branch"] == "main"
@@ -74,11 +77,21 @@ def benchmark(repo, sha):
             raise ValueError()
         comparison["check"](summary, 0)
         details = metrics(summary, source)
+        if stable:
+            baseline = json.loads(BASELINE.read_text())
+            comparison["validated_settings"](summary, source)
+            if (run["event"] != "schedule" or run["conclusion"] != "success"
+                    or summary["infrastructure"]["tasks"] or not comparison["settings_match"](baseline, source)):
+                raise ValueError("GAIA evidence is incomplete")
+            if summary["correct"] < baseline["correct"]:
+                raise SystemExit("Stable blocked by a GAIA first-pass quality regression")
         outcome = {"success": "passed", "failure": "failed", "cancelled": "cancelled"}.get(
             run.get("conclusion"), "outcome unknown")
         return (f"[GAIA first pass](https://github.com/{repo}/actions/runs/{identifier}) scored "
                 f"{summary['correct']}/165 (workflow {outcome}). {details}")
     except errors:
+        if stable:
+            raise SystemExit("Stable requires complete, comparable first-pass evidence") from None
         return "GAIA first pass unavailable for this commit."
 
 
@@ -87,9 +100,11 @@ def notes(repo, sha, identifier, attempt):
     rows = ["## Candidate evidence", "", f"[Release checks]({link}) passed for [`{sha[:12]}`]"
             f"(https://github.com/{repo}/commit/{sha}), including the headless install and previous SDK.",
             "", benchmark(repo, sha), ""]
-    if os.getenv("NIGHTLY_INTEGRATION"):
-        for key, title in [("NIGHTLY_INTEGRATION", "Trusted integration"), ("NIGHTLY_GAIA", "GAIA")]:
-            rows.append(f"- [{title}](https://github.com/{repo}/actions/runs/{int(os.environ[key])}) passed")
+    if os.getenv("CHANNEL") in ("nightly", "stable"):
+        for key, title in [("INTEGRATION", "Trusted integration"), ("GAIA", "GAIA")]:
+            run = os.getenv("NIGHTLY_" + key)
+            label = f"[{title}](https://github.com/{repo}/actions/runs/{int(run)})" if run else title
+            rows.append(f"- {label} — {os.environ[key + '_STATUS']}")
         return "\n".join(rows)
     try:
         report, = download(identifier, "ci-gates-reports", "daily.json")

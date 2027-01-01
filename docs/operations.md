@@ -378,7 +378,7 @@ The trusted integration uses GitHub environments `deepseek`, `composio`, and `li
 
 To route trusted integration inference through LLMBots, set the repository Actions secret `LLMBOTS_API_KEY`. It selects the fixed HTTPS endpoint `https://api-4-agent-ci-infra.llmbots.co/v1` for model tests, memory evaluations, live group and desktop browser tests. Remove it to restore the official endpoint. A failed gateway request never retries with the official key. The 165-question GAIA workflow requires LLMBots for inference. Keep `DEEPSEEK_API_KEY` for official web search. Pull request checks use fixtures and receive neither credential.
 
-The trusted integration summary records live passes, live failures and scenarios skipped because configuration is missing. A configured scenario must pass the provider checks. The release candidate requires CI, the advanced SDK E2E suite, and the headless distribution and previous SDK checks. It runs configured DeepSeek and read-only Composio checks. The separate live GitHub write scenario runs in scheduled trusted integration and is excluded from manual release candidates. Gmail acceptance uses the Chromium fixture in reference E2E.
+The trusted integration summary records live passes, live failures and scenarios skipped because configuration is missing. A configured scenario must pass the provider checks. The manual release candidate requires CI, the advanced SDK E2E suite, and the headless distribution and previous SDK checks. It runs configured DeepSeek and read-only Composio checks. The separate live GitHub write scenario runs in scheduled trusted integration and is excluded from manual release candidates. Gmail acceptance uses the Chromium fixture in reference E2E.
 
 ```sh
 HYPERBOT_LIVE_GROUP_CONNECTOR_READ=1 node --env-file=.env.composio --test \
@@ -407,36 +407,57 @@ The GAIA workflow retains the first-pass score, requires real model usage for al
 
 Verify the unpacked server with `NODE_PATH` unset so global modules cannot affect resolution. The [installed package check](../tests/release/headless.test.mjs) loads the web search plugin from the deployed platform before starting the server. Keep the DSH skill and subprocess packages in the web search plugin's production dependencies at the matching DSH version. Legacy deployment can omit these transitive peers even when workspace tests pass.
 
-Candidate CI evidence must come from a successful push of the exact commit to `main` in this repository. A candidate waits for an in-progress main CI. Failed CI blocks publication. If the run or its required artifacts are unavailable, the candidate runs a full CI. Once the CI source is resolved, packaging can run alongside fresh CI. Publication requires all gates. For a release, five overlapping HX results link back to the original Chat or headless JUnit record. In scheduled integration, Chat supplies HX-01 and HX-05 from that night's run and the advanced suites execute HX-47, HX-54 and HX-56 themselves.
+Candidate CI evidence must come from a successful push of the exact commit to `main` in this repository. A candidate waits for an in-progress main CI. Failed CI blocks publication. If evidence is missing, fresh CI can run only when the workflow revision matches the candidate. Otherwise publication stops. Once the CI source is resolved, packaging can run alongside fresh CI. Publication requires all gates. For a release, five overlapping HX results link back to the original Chat or headless JUnit record. In scheduled integration, Chat supplies HX-01 and HX-05 from that night's run and the advanced suites execute HX-47, HX-54 and HX-56 themselves.
 
-The daily release helper matches the two successful L4 schedules by
-repository, main commit and date in Asia/Shanghai. It increments the highest
-stable Git tag's patch number and prepares the package manifests and install
-guide on a separate release commit. Retrying the same date reuses its version.
-Run `python tests/support/nightly-release.test.py` to check this locally
-in a disposable repository without publishing anything.
+### GitHub release channels
 
-Each L4 completion wakes the [release workflow](../.github/workflows/release.yml).
-Only successful scheduled runs for the same main SHA qualify. A missing
-peer leaves publication waiting for its completion. Different SHAs block
-publication. The release job checks out that SHA even if main advances.
-It needs matching L0–L3 evidence or a fresh CI on the same revision.
+The [release workflow](../.github/workflows/release.yml) starts independently
+of both 02:00 evaluations. Times below are in Asia/Shanghai. The workflow
+uses its original creation date for retries. It selects the day's scheduled
+integration commit, falling back to the GAIA commit or the workflow SHA
+when the earlier source is missing. Each result must match the repository,
+workflow, branch, date and source commit.
 
-The package job tests the daily build against the previous SDK. The
-publisher reproduces the tested commit, pushes only its version tag and
-promotes the draft to a stable GitHub Release after uploading the server,
-SDK, plugins and checksums. The release time depends on both L4 runtimes.
-If publication stops, rerun the failed release job to resume the same
-day's draft. Published tags and releases are never replaced.
+| Channel | Decision time | Publication policy |
+| --- | --- | --- |
+| Nightly | Daily at 08:17 | Publish a dated pre-release after L0–L3 and L5. Show live failures, pending or missing results before the installation guide. Keep Latest unchanged. |
+| Stable | Sunday at 10:17 | Require the same package and CI checks plus successful scheduled integration and first-attempt GAIA on the same revision. Block on missing evidence, incompatible settings, infrastructure gaps or a lower first-pass score than the pinned baseline. Promote the patch to Latest. |
 
-To publish a version manually, dispatch the release workflow on main with the matching package version in `publish_version`. The release gate checks the archived server, separately installed SDK, prior SDK and independently built extensions. Publication attaches the verified archives, individual SDK packages and checksum manifest to the tested commit. Leaving the version input empty produces a candidate.
+Both channels derive the next patch from the highest published stable version.
+For example, after `v1.2.3`, a Nightly tag can be `v1.2.4-nightly.20270101`.
+Check the source tree against the previous publication in that channel
+(initially Stable). Changes to packages, apps, examples, build inputs or
+deployment scripts qualify. A documentation-only change or an already
+published day produces a skip summary.
 
-The read-only release gate renders candidate evidence after the checks pass.
-Publication appends that section to the version guide or the existing draft
-body. Daily notes link to the matched L4 runs. The manual integration breakdown uses the release run and attempt. Missing
-configuration and excluded jobs remain visible as `not run`.
+The package job builds the prior SDK from the stable tag. A generated release
+commit is separate from main, so comparisons use its source parent. The job
+validates Worker and Python SDK Agent Core pins and tests the versioned
+archives. Publication reproduces the tested commit, checks the tag and draft
+target, then downloads and verifies every draft asset against `SHA256SUMS`
+before promotion. Run `python tests/support/nightly-release.test.py` and
+`python tests/support/ci-evidence.test.py` for offline simulations.
 
-The GAIA link uses the latest completed first-attempt Nightly on the same
+For a failed schedule, check the channel's tracking issue and run summary.
+A provider rate limit and an evaluation regression both block Stable.
+Rerun all jobs if a required report arrived late. For an interrupted upload,
+rerun the failed job on the original run to resume the matching draft. A
+conflicting tag or draft requires investigation. Never move a published tag.
+After an upgrade failure, stop services and restore the previous release
+and its matching [backup](#backup-restore-and-migrations).
+
+For a manual candidate, dispatch the workflow on main with an empty
+`publish_version`. Optionally choose an ancestor as `previous_sdk_sha`.
+For a manual stable release, prepare the version and its guide on main,
+wait for the same scheduled evidence on that commit, then supply the
+matching newer version. Use this path to change major or minor lines.
+
+The read-only gate publishes aggregate evidence. Scheduled notes link to
+the selected checks. The manual integration breakdown uses the release run
+and attempt. Missing configuration and excluded jobs remain visible as
+`not run`.
+
+The scheduled GAIA link uses the selected first attempt on the same
 repository, main branch and commit. The score requires a clean matching
 provenance file, complete first-pass coverage, recorded model calls and
 verified browser replies for successful tasks. An unavailable score or
