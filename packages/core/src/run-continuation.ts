@@ -1,5 +1,5 @@
 import type { ContinuationCheckpoint, RunState } from "@hyperbot/contracts";
-import { redactProgressText } from "./run-progress.js";
+import { detectProgressLocale, redactProgressText } from "./run-progress.js";
 
 export const defaultMaxContinuationRounds = 3;
 export const defaultCycleWarnThreshold = 3;
@@ -88,14 +88,24 @@ export function detectToolCycle(
   return { status: "ok" };
 }
 
-export function formatContinuationNotice(checkpoint: ContinuationCheckpoint): string {
+export function formatContinuationNotice(checkpoint: ContinuationCheckpoint, userPrompt?: string | null): string {
   const totalRounds = checkpoint.maxRounds + 1;
+  if (detectProgressLocale(userPrompt) === "zh") {
+    return redactProgressText(
+      `继续执行任务（第 ${checkpoint.round + 1}/${totalRounds} 轮），从已保存进度接着推进。`,
+    );
+  }
   return redactProgressText(
     `Continuing task (round ${checkpoint.round + 1}/${totalRounds}) from saved checkpoint.`,
   );
 }
 
-export function formatCycleBlockerText(tool: string, repeats: number): string {
+export function formatCycleBlockerText(tool: string, repeats: number, userPrompt?: string | null): string {
+  if (detectProgressLocale(userPrompt) === "zh") {
+    return redactProgressText(
+      `任务已暂停：重复调用 ${tool} 连续 ${repeats} 次未获得新结果，请确认或调整要求后重试。`,
+    );
+  }
   return redactProgressText(
     `Stopped repeated tool loop: ${tool} returned unchanged results ${repeats} times in a row. Please review or adjust the request.`,
   );

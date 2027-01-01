@@ -1600,8 +1600,12 @@ function singleGroupSpeaker(current: Thread) {
     && !run.triggerSource && (!current.mentions.size || current.mentions.has(run.botId))).length === 1;
 }
 
+function isContinuing(run: Run) {
+  return run.state === "queued" && (run.continuationRound ?? 0) > 0;
+}
+
 function canStop(run: Run) {
-  return !isDone(run.state) && (run.state !== "queued" || !!run.triggerSource);
+  return !isDone(run.state) && (run.state !== "queued" || !!run.triggerSource || isContinuing(run));
 }
 
 function composerStopTarget(current: Thread) {
@@ -1997,9 +2001,11 @@ function subscribe(current: Thread, path: string, cursor = 0) {
       const run = current.runs.get(event.runId);
       if (run) {
         const existing = run.progressUpdates ?? [];
-        if (!existing.some((u) => u.sequence === event.update.sequence)) {
-          current.runs.set(run.id, { ...run, progressUpdates: [...existing, event.update] });
-        }
+        const hasSeq = existing.some((u) => u.sequence === event.update.sequence);
+        const nextUpdates = hasSeq
+          ? existing.map((u) => (u.sequence === event.update.sequence ? event.update : u))
+          : [...existing, event.update];
+        current.runs.set(run.id, { ...run, progressUpdates: nextUpdates });
       }
       reload();
       return;
@@ -2392,17 +2398,19 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
   const artifacts = (current.artifacts.get(run.id) ?? []).filter((file) => !replyFiles.some(({ id }) => id === file.id));
   const pending = owned ? current.pendingDeliveries.get(run.id) ?? [] : [];
   if (current.kind === "bot" && run.state === "succeeded" && !artifacts.length) return runProgressTimeline(run);
+  const continuing = isContinuing(run);
+  const effectiveState = continuing ? "running" : run.state;
   const liveStep = run.state === "running" ? currentSteps(current, run)?.activeStep ?? undefined : undefined;
-  const displaySteps = owned && has("run-trajectory") && run.state !== "queued";
+  const displaySteps = owned && has("run-trajectory") && effectiveState !== "queued";
   const liveMeta = liveStep ? formatActiveStepMeta(liveStep) : "";
   const status = transferred ? "Handed off" : waiting ? (progress ? "Waiting for specialist" : "Waiting for reply")
-    : run.state === "running" ? formatActiveStepBadge(liveStep) : labels[run.state];
-  const badge = `<span class="status" data-state="${transferred ? "handed-off" : h(run.state)}"${run.state === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(status)}</span>`;
+    : continuing ? "Working…" : run.state === "running" ? formatActiveStepBadge(liveStep) : labels[run.state];
+  const badge = `<span class="status" data-state="${transferred ? "handed-off" : h(effectiveState)}"${effectiveState === "running" ? ` data-live-status="${h(run.id)}"` : ""}${liveStep ? ` data-active-step="${h(liveStep.category)}"` : ""}>${h(status)}</span>`;
   const more = `
       ${owned && has("run-trajectory") ? `<button type="button" data-cmd="run-trajectory" data-id="${h(run.id)}">Trajectory</button>` : ""}
       ${current.kind === "group" && !harnessOf(run.botId) && has("bot-computer") && overview.bots.some(({ id, shared }) => id === run.botId && !shared)
         ? desktopButton(run.botId, nameOf(run.botId), run.id, undefined, runAttempt(run)) : ""}
-      ${owned && has("run-steering") && !harnessOf(run.botId) && (waiting || ["running", "waiting_user", "waiting_computer"].includes(run.state))
+      ${owned && has("run-steering") && !harnessOf(run.botId) && (waiting || ["running", "waiting_user", "waiting_computer"].includes(effectiveState))
         ? `<button type="button" data-cmd="steer" data-id="${h(run.id)}">Add instruction</button>` : ""}
       ${owned && canStop(run) ? `<button type="button" data-cmd="cancel" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Stop this task</button>` : ""}
       ${current.kind === "group" ? `<button type="button" data-cmd="artifacts" data-id="${h(run.id)}">Files</button>` : ""}`;
@@ -2412,7 +2420,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
     <span class="run-stage">${h(current.kind === "group" ? nameOf(run.botId) : progress ?? "")}${stage ? ` <span class="muted">· ${stage}</span>` : ""}</span>
     ${displaySteps ? stepButton(current, run, badge) : badge}
     <div class="actions">
-      ${owned && run.state === "queued" && !run.triggerSource ? `
+      ${owned && run.state === "queued" && !continuing && !run.triggerSource ? `
         <button type="button" data-cmd="edit-queued" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Edit queued message</button>
         <button type="button" data-cmd="remove-queued" data-id="${h(run.id)}" data-attempt="${runAttempt(run)}">Remove from queue</button>`
         : ""}
@@ -2462,25 +2470,31 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
       : groupFileLink(item, owned, pending)).join("")}</section>`;
 }
 
+function formatProgressTime(at: string) {
+  const parsed = new Date(at);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function renderProgressItem(u: NonNullable<Run["progressUpdates"]>[number]) {
+  const stamp = formatProgressTime(u.at);
+  return `<li class="run-progress-item" data-progress-kind="${h(u.kind)}">${stamp ? `<time class="run-progress-time" datetime="${h(u.at)}">${h(stamp)}</time>` : ""}<span class="run-progress-text">${h(u.text)}</span></li>`;
+}
+
 function runProgressTimeline(run: Run) {
   const updates = run.progressUpdates;
   if (!updates?.length) return "";
-  const labels: Record<string, string> = {
-    result: "Result",
-    decision: "Decision",
-    blocker: "Blocker",
-    plan_change: "Plan",
-    checkin: "Check-in",
-  };
-  const items = updates.map((u) =>
-    `<li data-progress-kind="${h(u.kind)}"><span class="muted">[${h(labels[u.kind] ?? u.kind)}]</span> ${h(u.text)}</li>`
-  ).join("");
-  const list = `<ul class="run-progress-list">${items}</ul>`;
   if (isDone(run.state)) {
     const count = updates.length;
+    const list = `<ul class="run-progress-list">${updates.map(renderProgressItem).join("")}</ul>`;
     return `<details class="run-progress" data-run-progress="${h(run.id)}"><summary class="muted">Progress (${count} ${count === 1 ? "update" : "updates"})</summary>${list}</details>`;
   }
-  return `<div class="run-progress" data-run-progress="${h(run.id)}">${list}</div>`;
+  if (updates.length > 3) {
+    const earlier = updates.slice(0, -2);
+    const recent = updates.slice(-2);
+    return `<div class="run-progress" data-run-progress="${h(run.id)}"><details class="run-progress-earlier"><summary class="muted">Earlier updates (${earlier.length})</summary><ul class="run-progress-list">${earlier.map(renderProgressItem).join("")}</ul></details><ul class="run-progress-list">${recent.map(renderProgressItem).join("")}</ul></div>`;
+  }
+  return `<div class="run-progress" data-run-progress="${h(run.id)}"><ul class="run-progress-list">${updates.map(renderProgressItem).join("")}</ul></div>`;
 }
 
 function outputPreview(run: Run, botName?: string) {

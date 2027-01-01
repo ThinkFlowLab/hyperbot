@@ -1020,6 +1020,20 @@
           ],
           "default": null
         },
+        "continuationRemainingRounds": {
+          "anyOf": [
+            {
+              "maximum": 32,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Continuationremainingrounds"
+        },
         "nativeWindowTokens": {
           "anyOf": [
             {

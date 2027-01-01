@@ -268,6 +268,7 @@ export class Queue {
         activeTool: candidate.activeTool,
         activeChildren: candidate.activeChildren,
         lastMilestone: candidate.lastMilestone,
+        userPrompt: candidate.input,
       });
       const bucket = Math.floor(nowMs / intervalMs);
       this.store.recordRunProgress(candidate.id, {
@@ -343,8 +344,8 @@ export class Queue {
 
   private async process(run: ClaimedRun, signal: AbortSignal): Promise<void> {
     const pause = this.store.tools.pause(run.id);
-    // A tool pause keeps the last preview visible until the resumed model starts writing.
-    let replacePreview = !!pause;
+    // A tool pause or continuation round keeps any opening line visible until the next round writes, never appending.
+    let replacePreview = !!pause || !!this.store.latestContinuationCheckpoint?.(run.id);
     const target: ExecutionTarget = {
       executionId: run.leaseId, workerId: run.workerId, signal,
       onReceiptRecovery: (start, end) => this.store.recordWorkerReconnect(run.id, run.leaseId, start, end),
@@ -795,7 +796,16 @@ export class Queue {
         && { forkParentInput: this.store.getRun(specialist.rootId)!.input }),
       ...(conversationArtifacts?.length && { conversationArtifacts }),
       ...(reference && { toolCatalog: { ...reference, entries: catalogEntries.map(({ entry }) => entry) } }),
-      ...(this.store.latestContinuationCheckpoint?.(run.id) && { continuationCheckpoint: this.store.latestContinuationCheckpoint(run.id) }),
+      ...(() => {
+        const checkpoint = this.store.latestContinuationCheckpoint?.(run.id);
+        const remaining = this.isContinuationEligible(run)
+          ? Math.max(0, (this.continuationPolicy?.maxRounds ?? defaultMaxContinuationRounds) - (checkpoint?.round ?? 0))
+          : undefined;
+        return {
+          ...(checkpoint ? { continuationCheckpoint: checkpoint } : {}),
+          ...(remaining !== undefined ? { continuationRemainingRounds: remaining } : {}),
+        };
+      })(),
     };
     // HostGroupChat reads the attributed group snapshot under the active Bot's grant.
     const nativeGroup = !!run.groupId && this.runtime.usesPersistentAgent === true && this.contexts.nativeGroupHistory;
@@ -1105,7 +1115,7 @@ export class Queue {
       if (decision.reason === "stalled_loop" && cycle.status === "stop") {
         this.store.recordRunProgress(run.id, {
           kind: "blocker",
-          text: formatCycleBlockerText(cycle.tool, cycle.repeats),
+          text: formatCycleBlockerText(cycle.tool, cycle.repeats, run.input),
           dedupeKey: `cycle:${cycle.tool}`,
         }, this.progressPolicy);
       }
@@ -1175,7 +1185,7 @@ export class Queue {
         const last = replies[replies.length - 1]!;
         last.content = `${last.content}\n[Loop warning: repeated identical ${cycle.tool} call returned unchanged results (${cycle.repeats}x). Change approach, use a different tool, or report the blocker.]`;
       } else if (cycle.status === "stop") {
-        const blockerText = formatCycleBlockerText(cycle.tool, cycle.repeats);
+        const blockerText = formatCycleBlockerText(cycle.tool, cycle.repeats, run.input);
         this.store.recordRunProgress(run.id, { kind: "blocker", text: blockerText, dedupeKey: `cycle:${cycle.tool}` }, this.progressPolicy);
         await this.discard(run.id, pause.continuation, target.workerId);
         this.store.tools.clearPause(run.id);

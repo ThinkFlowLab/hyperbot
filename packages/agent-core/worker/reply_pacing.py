@@ -65,6 +65,7 @@ class ReplyPacingRail(DeepAgentRail):
 
     async def before_invoke(self, _ctx):
         if (self.opened or self.skip_opening or not self.deep or self.progress is None or self.resumed
+                or getattr(self.request, "continuationCheckpoint", None) is not None
                 or self.request.triggerSource or _NO_OPENING.search(self.request.input)
                 or _NO_OPENING.search(self.request.bot.instructions)):
             return

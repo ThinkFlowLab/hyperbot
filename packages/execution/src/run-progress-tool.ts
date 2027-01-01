@@ -9,7 +9,7 @@ const definition: ToolDefinition = {
   version: "1",
   effect: "read",
   discovery: "eager",
-  description: "Record a concise, durable milestone update for the user during a multi-step task (completed phase result, key decision, blocker, or plan change). Use sparingly for meaningful milestones; do not repeat routine tool calls.",
+  description: "Share a brief, natural progress update in the user's language only for a meaningful milestone (a completed step or finding, key decision, blocker, or changed plan). Never mention internal rounds, continuation, timers, bracket tags, or raw tool names.",
   parameters: {
     type: "object",
     additionalProperties: false,

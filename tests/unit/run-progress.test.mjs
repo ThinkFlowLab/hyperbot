@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  detectProgressLocale,
   evaluateProgressUpdate,
   formatCheckinText,
+  friendlyToolActivity,
   isCheckinDue,
   redactProgressText,
 } from "../../packages/core/dist/index.js";
@@ -21,7 +23,7 @@ test("redactProgressText strips tokens, credentials, and normalizes whitespace",
   assert.ok(truncated.endsWith("…"));
 });
 
-test("evaluateProgressUpdate enforces state suppression, dedupe, throttling, and cap", () => {
+test("evaluateProgressUpdate coalesces rapid milestones and preserves critical notices under cap", () => {
   const t0 = Date.parse("2027-01-01T00:00:00.000Z");
   for (const terminal of ["succeeded", "failed", "interrupted", "cancelled"]) {
     assert.deepEqual(
@@ -47,24 +49,40 @@ test("evaluateProgressUpdate enforces state suppression, dedupe, throttling, and
     { accept: false, reason: "duplicate" },
   );
 
-  assert.deepEqual(
-    evaluateProgressUpdate(stored, { kind: "decision", text: "Switched strategy", atMs: t0 + 5_000 }, "running"),
-    { accept: false, reason: "throttled" },
-  );
+  // Rapid non-critical milestones coalesce/replace instead of silently dropping
+  const coalesced = evaluateProgressUpdate(stored, { kind: "decision", text: "Switched strategy", atMs: t0 + 5_000 }, "running");
+  assert.equal(coalesced.accept, true);
+  assert.equal(coalesced.replaceSequence, 1);
 
+  // Critical notices (blocker / plan_change) are never throttled
   const blocker = evaluateProgressUpdate(stored, { kind: "blocker", text: "Rate limited by upstream", atMs: t0 + 5_000 }, "running");
   assert.equal(blocker.accept, true);
+  assert.equal(blocker.replaceSequence, undefined);
 
-  const second = evaluateProgressUpdate(stored, { kind: "plan_change", text: "Split into 2 batches", atMs: t0 + 20_000 }, "running");
-  assert.equal(second.accept, true);
+  const planChange = evaluateProgressUpdate(stored, { kind: "plan_change", text: "Split into 2 batches", atMs: t0 + 2_000 }, "running");
+  assert.equal(planChange.accept, true);
+  assert.equal(planChange.replaceSequence, undefined);
 
+  // Non-critical update at cap is rejected, while critical notices evict an older entry instead of dropping
   assert.deepEqual(
     evaluateProgressUpdate(stored, { kind: "result", text: "Another milestone", atMs: t0 + 60_000 }, "running", { maxUpdates: 1 }),
     { accept: false, reason: "cap_reached" },
   );
+  const withCheckin = [
+    ...stored,
+    { sequence: 2, kind: "checkin", text: "Still working", dedupeKey: "checkin:1", at: new Date(t0 + 30_000).toISOString() },
+  ];
+  const criticalAtCap = evaluateProgressUpdate(
+    withCheckin,
+    { kind: "plan_change", text: "Continuing to round 2", atMs: t0 + 60_000 },
+    "running",
+    { maxUpdates: 2 },
+  );
+  assert.equal(criticalAtCap.accept, true);
+  assert.equal(criticalAtCap.evictSequence, 2);
 });
 
-test("isCheckinDue and formatCheckinText cover active, waiting_child, waiting_user, and terminal states", () => {
+test("isCheckinDue and localized formatCheckinText cover English and Chinese friendly labels", () => {
   const t0 = Date.parse("2027-01-01T00:00:00.000Z");
   const policy = { checkinIntervalMs: 300_000, maxUpdates: 24 };
 
@@ -77,12 +95,19 @@ test("isCheckinDue and formatCheckinText cover active, waiting_child, waiting_us
     assert.equal(isCheckinDue({ state: suppressed, startedAtMs: t0, lastVisibleUpdateAtMs: null, nowMs: t0 + 600_000, existingCount: 0, policy }), false);
   }
 
-  assert.match(
-    formatCheckinText({ elapsedMs: 300_000, state: "waiting_child", activeChildren: 2, lastMilestone: "Collected 3 sources" }),
-    /Still working \(5m elapsed\) — Waiting on 2 subagents\. Last update: Collected 3 sources/,
-  );
-  assert.match(
-    formatCheckinText({ elapsedMs: 65 * 60_000, state: "running", activeTool: "local_bash" }),
-    /Still working \(1h 5m elapsed\) — Running local_bash\./,
-  );
+  assert.equal(detectProgressLocale("请帮我排查这个问题"), "zh");
+  assert.equal(detectProgressLocale("Investigate this issue"), "en");
+  assert.equal(friendlyToolActivity("local_bash", "en"), "running a command");
+  assert.equal(friendlyToolActivity("local_bash", "zh"), "运行命令");
+
+  const childCheckin = formatCheckinText({ elapsedMs: 300_000, state: "waiting_child", activeChildren: 2, lastMilestone: "Collected 3 sources" });
+  assert.match(childCheckin, /Still working on this \(finishing a helper step\), will share once ready\. Latest: Collected 3 sources/);
+  assert.doesNotMatch(childCheckin, /elapsed|round|continuation|check-in/i);
+  const bashCheckin = formatCheckinText({ elapsedMs: 65 * 60_000, state: "running", activeTool: "local_bash" });
+  assert.match(bashCheckin, /Still working on this \(running a command\), will share once ready\./);
+  assert.doesNotMatch(bashCheckin, /local_bash|elapsed/i);
+  const zhCheckin = formatCheckinText({ elapsedMs: 300_000, state: "running", activeTool: "local_bash", userPrompt: "请排查服务日志", lastMilestone: "已收集 3 份日志" });
+  assert.match(zhCheckin, /还在处理中，正在运行命令，完成后马上发你。已完成：已收集 3 份日志/);
+  assert.doesNotMatch(zhCheckin, /长程|续跑|第.*轮|分钟/);
+
 });

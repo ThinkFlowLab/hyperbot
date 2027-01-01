@@ -224,9 +224,10 @@ class EvidenceFinalizationRail(DeepAgentRail):
 class TurnBudgetRail(DeepAgentRail):
     """Emit a single convergence reminder once a run nears its tool-iteration ceiling."""
 
-    def __init__(self, max_iterations):
+    def __init__(self, max_iterations, can_continue=False):
         super().__init__()
         self.max_iterations = max_iterations
+        self.can_continue = bool(can_continue)
 
     async def before_model_call(self, ctx):
         if ctx.extra.get("_finalizing_max_iterations") or not ctx.inputs.messages:
@@ -249,9 +250,14 @@ class TurnBudgetRail(DeepAgentRail):
                 return
             source = TURN_BUDGET_FINAL_SOURCE
             notice = (
+                f"Hyperbot turn budget: this is the last iteration of this round ({limit}). "
+                "Do not call any more tools in this round. Briefly summarize verified progress and what remains "
+                "so the next automatic continuation round can resume cleanly."
+                if self.can_continue else
                 f"Hyperbot turn budget: this is your FINAL iteration before the limit ({limit}). "
                 "Do not call any more tools. Synthesize and output your complete final answer now "
-                "from the evidence already collected."
+                "from the evidence already collected. If any part of the task remains unfinished, "
+                "clearly state what was completed, what remains incomplete, and the concrete next step."
             )
         else:
             if TURN_BUDGET_SOURCE in seen:
@@ -501,7 +507,7 @@ def build_host_gate(params, context):
 
 register_rail_provider(HOST_GATE, build_host_gate)
 register_rail_provider(EVIDENCE_FINALIZATION, lambda _params, context: EvidenceFinalizationRail(context.extras.get(EVIDENCE_FINALIZATION)))
-register_rail_provider(TURN_BUDGET, lambda params, _context: TurnBudgetRail(params["max_iterations"]))
+register_rail_provider(TURN_BUDGET, lambda params, context: TurnBudgetRail(params["max_iterations"], context.extras.get(TURN_BUDGET, False)))
 register_rail_provider(DISCOVERY_RAIL, lambda params, context: HostToolDiscoveryRail(
     **params, **context.extras[DISCOVERY_RAIL], host=context.ports.commit))
 register_rail_provider(HOST_HISTORY, lambda _params, context: HostHistoryRail(context))
@@ -961,7 +967,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     REPLY_PACING: (request, spec.model, host, progress, confirmation is not None),
                     RESUME_WINDOW: confirmation is not None,
                     HOST_HISTORY: (request, spec, query, grant, confirmation is not None),
-                    EVIDENCE_FINALIZATION: finalization_state},
+                    EVIDENCE_FINALIZATION: finalization_state,
+                    TURN_BUDGET: (request.continuationRemainingRounds or 0) > 0},
         )
         room_key = f"pa:{request.bot.id}:{execution.session_id}:hyperbot_room"
         if confirmation is None:
@@ -1064,7 +1071,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         cancelled = False
         async with aclosing(invocation_events(events, context.binding)) as stream:
             async for event in stream:
-                if event.event_type == "reply.delta" and progress is not None:
+                if (event.event_type == "reply.delta" and progress is not None
+                        and not ((request.continuationRemainingRounds or 0) > 0 and finalization_state.get("finalized_at_limit"))):
                     progress.append(event.payload.text)
                 elif event.event_type == "output.proposed" and event.payload.share_mode == "message":
                     candidates[event.payload.output_id] = event.payload.text
