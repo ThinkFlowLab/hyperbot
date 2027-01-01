@@ -88,13 +88,14 @@ UNCONFIRMED_EDIT = "hyperbot_unconfirmed_edit"
 class HostToolGate(BaseInterruptRail):
     interrupt_kind = InterruptKind.CONFIRM
 
-    def __init__(self, names, results, window, accepts_images, read_names, room_mode=None):
+    def __init__(self, names, results, window, accepts_images, read_names, room_mode=None, *, first_round=False):
         super().__init__(tool_names=names)
         self.interrupt_owner = HOST_GATE
         self.results = results
         self.window = window
         self.accepts_images = accepts_images
         self.read_names = read_names
+        self.first_round = first_round
         self.room_mode = room_mode
 
     async def before_model_call(self, ctx):
@@ -125,7 +126,9 @@ class HostToolGate(BaseInterruptRail):
                 spent.add("propose_bot")
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in spent]
         if self.read_names and ctx.inputs.messages:
-            notice = read_progress_notice(ctx.inputs.messages, self.window.run_id)
+            prompt_milestone = (self.first_round and "report_progress" in self.read_names
+                                and any(t.name == "report_progress" for t in (ctx.inputs.tools or ())))
+            notice = read_progress_notice(ctx.inputs.messages, self.window.run_id, prompt_milestone=prompt_milestone)
             if notice:
                 # Agent Core rebuilds the provider window from the current context after these rails.
                 await ctx.context.add_messages(notice)
@@ -508,7 +511,10 @@ register_rail_provider(CACHE_USAGE, lambda _params, context: CacheUsageRail(cont
 
 
 def build_host_gate(params, context):
-    return HostToolGate(params["names"], *context.extras[HOST_GATE])
+    request = context.extras[HOST_HISTORY][0]
+    return HostToolGate(params["names"], *context.extras[HOST_GATE],
+                        first_round=request.continuationCheckpoint is None and not request.triggerSource
+                        and not (request.runHooks and "report_progress" in request.runHooks.deniedTools))
 
 
 register_rail_provider(HOST_GATE, build_host_gate)

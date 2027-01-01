@@ -26,6 +26,18 @@ def read_scope(*names):
 
 
 class BatchReadTests(unittest.TestCase):
+    def test_milestone_reminder_requires_three_distinct_results_and_an_available_tool(self):
+        def read(i, tool="lookup"):
+            return read_evidence.read_receipt_message("run", tool, str(i), True, f"page {i}")
+
+        calls = [read(i) for i in range(3)]
+        notice = read_evidence.read_progress_notice
+        self.assertIn("report_progress", notice(calls, "run", prompt_milestone=True).content)
+        self.assertIsNone(notice(calls, "run"))
+        for seq in [calls[:2], calls[:2] + [read(1)], calls + [read(3)], [read(5, "report_progress"), *calls]]:
+            self.assertIsNone(notice(seq, "run", prompt_milestone=True))
+
+
     def test_attachment_search_miss_is_not_a_new_page(self):
         miss = '{"status":"not_found","message":"No match"}'
         self.assertEqual(read_evidence.classify_receipt(True, miss, "read_artifact"), ("empty", None))

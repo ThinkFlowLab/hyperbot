@@ -752,7 +752,7 @@ files and browser sessions. Immediate operations return 409 while the desktop is
 
 ## Model failure diagnostics
 
-For a failed run with `error: "execution_failed"`, the owner using the original
+For a failed run with `execution_failed` or `agent_iteration_limit`, the owner using the original
 application may see `run.lastModelFailure` on run reads, summaries, run lists
 and conversation snapshots. It describes the latest primary agent call in
 the current attempt. Auxiliary calls and earlier attempts are excluded.

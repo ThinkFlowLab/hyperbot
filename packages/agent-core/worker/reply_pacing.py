@@ -57,7 +57,10 @@ class ReplyPacingRail(DeepAgentRail):
         super().__init__()
         self.binding = context.binding
         self.request, self.model, self.host, self.progress, self.resumed = context.extras[REPLY_PACING]
-        self.deep = params["deep"]
+        # A short prompt can still require several rounds. The next invocation
+        # has a fresh Core window, so the existing reasoning switch can run
+        # before any tool calls without changing the saved rail fingerprint.
+        self.deep = params["deep"] or getattr(self.request, "continuationCheckpoint", None) is not None
         self.assigned = context.extras.get(ASSIGNED_ROOM_TURN, False)
         self.skip_opening = context.extras.get(SKIP_ROOM_OPENING, False)
         self.switched = False

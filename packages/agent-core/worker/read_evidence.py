@@ -153,7 +153,7 @@ def read_receipt_message(run_id, tool, call_id, ok, text):
     )
 
 
-def read_progress_notice(messages, run_id):
+def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     # ToolMessage metadata is saved by PersistentAgent and restored across a host tool pause.
     # Keep the reminder after the current tool results and leave recorded receipts intact.
     if not messages or not isinstance(messages[-1], ToolMessage):
@@ -208,6 +208,14 @@ def read_progress_notice(messages, run_id):
                                 "the requested rows, sheets or members. A file listing or setup check alone does "
                                 "not verify a calculation. Use the verified result in the requested format.",
                         metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
+        if (prompt_milestone and len(seen) == 3 and not stalled
+                and all(r["tool"] != "report_progress" for r in recent)):
+            return UserMessage(
+                content="If there is more work, call report_progress before the next lookup. "
+                        "Share a concrete verified finding and the next step in the user's language. "
+                        "Skip this for final-only requests or if there is no useful update. "
+                        "Continue without waiting. Do not write or save anything unless requested.",
+                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
         if web_reads >= 12:
             return UserMessage(
                 content="Research checkpoint. Silently match each requested field to a verified fact or calculation. "

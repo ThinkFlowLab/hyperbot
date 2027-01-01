@@ -64,6 +64,12 @@ function compareKeys(a: string | null, b: string | null): number {
   return a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1;
 }
 
+// Agent Core can surface a failed tool-free final call as an iteration limit.
+// Preserve the underlying bounded reason for the owner on every read path.
+function canShowModelFailure(run: Pick<Run, "state" | "error">): boolean {
+  return run.state === "failed" && (run.error === "execution_failed" || run.error === "agent_iteration_limit");
+}
+
 function classifyModelFailure(call: { denied: number; status: string | null; reason: string | null } | undefined): Run["lastModelFailure"] | undefined {
   if (!call || call.denied || typeof call.reason !== "string") return undefined;
   if (call.reason === "output_truncated" && (call.status === "known" || call.status === "unknown")) return call.reason;
@@ -84,7 +90,7 @@ export class ModelUsageStore {
   constructor(private db: Sqlite, private policy?: ModelUsagePolicy) {}
 
   withFailure(run: Run, principal?: Principal): Run {
-    if (!principal || run.state !== "failed" || run.error !== "execution_failed") return run;
+    if (!principal || !canShowModelFailure(run)) return run;
     // Inspect the latest call first. An older rejection can precede a successful retry.
     const call = this.db.get<{ denied: number; status: string | null; reason: string | null }>(`
       SELECT c.denied,
@@ -100,7 +106,7 @@ export class ModelUsageStore {
   withFailuresBatch(runs: readonly Pick<Run, "id" | "state" | "error" | "attempt">[], principal?: Principal): Map<string, NonNullable<Run["lastModelFailure"]>> {
     const result = new Map<string, NonNullable<Run["lastModelFailure"]>>();
     if (!principal) return result;
-    const eligible = runs.filter((run) => run.state === "failed" && run.error === "execution_failed");
+    const eligible = runs.filter(canShowModelFailure);
     if (!eligible.length) return result;
     const rows = this.db.all<{ runId: string; call: string | null }>(`
       SELECT r.id AS runId,

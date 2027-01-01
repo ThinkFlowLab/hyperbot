@@ -73,6 +73,8 @@ test("visibleRuns and listRuns batch model failure reasons and failure stages wi
   const conv = store.createConversation(bot.id, localOwnerId);
 
   const cases = [
+    { id: randomUUID(), state: "failed", error: "agent_iteration_limit", usage: { status: "unknown", reason: "model_http_429" }, expectedFailure: "model_http_429", stage: "execution" },
+    { id: randomUUID(), state: "failed", error: "agent_iteration_limit", usage: { status: "known" }, expectedFailure: undefined, stage: "execution" },
     { id: randomUUID(), state: "failed", error: "execution_failed", usage: { status: "known", reason: "output_truncated" }, expectedFailure: "output_truncated", stage: "model" },
     { id: randomUUID(), state: "failed", error: "execution_failed", usage: { status: "unknown", reason: "model_http_429" }, expectedFailure: "model_http_429", stage: "model" },
     { id: randomUUID(), state: "failed", error: "execution_failed", usage: { status: "unknown", reason: "model_http_503" }, expectedFailure: "model_http_5xx", stage: "worker" },

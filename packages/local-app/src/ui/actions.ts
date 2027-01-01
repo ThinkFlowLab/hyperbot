@@ -329,7 +329,7 @@ const modelFailures: Record<NonNullable<Run["lastModelFailure"]>, string> = {
 };
 
 export function failure(error: string, lastModelFailure?: Run["lastModelFailure"]) {
-  if (error === "execution_failed" && lastModelFailure && Object.hasOwn(modelFailures, lastModelFailure)) {
+  if ((error === "execution_failed" || error === "agent_iteration_limit") && lastModelFailure && Object.hasOwn(modelFailures, lastModelFailure)) {
     return modelFailures[lastModelFailure] + " Review completed actions before repeating the task.";
   }
   return Object.hasOwn(runFailures, error)
