@@ -61,6 +61,11 @@ jobs:
       - run: python -m pip install -r packages/agent-core/worker/requirements.txt -r tests/support/gaia-requirements.txt
       - uses: ./.github/actions/chromium
       - run: pnpm build && pnpm build:chat
+      - name: Verify live web search
+        id: search
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: node tests/support/search-preflight.mjs
       - name: Prepare isolated evaluator tools
         run: docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
       - name: Prepare the pinned authorized validation split and official scorer
@@ -110,6 +115,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           CREDENTIALS_OUTCOME: ${{ steps.credentials.outcome }}
+          SEARCH_OUTCOME: ${{ steps.search.outcome }}
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
           BROWSER_OUTCOME: ${{ steps.browser.outcome }}
           SCORE_OUTCOME: ${{ steps.score.outcome }}

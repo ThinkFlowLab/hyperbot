@@ -13,6 +13,20 @@
 
 The schedule fixes the first IDs for regression checks and advances a circular window over the remainder. LoCoMo orders question IDs by SHA-256. The weekly plan partitions the entire bank into disjoint shards. Up to four jobs run concurrently. A missing shard fails publication checks while preserving partial counts. Retry the entire workflow to regenerate a complete report in the new attempt.
 
+## Search availability
+
+GAIA Nightly and each AssistantBench shard first request a public documentation source using the same native DeepSeek search provider as the benchmark. This infrastructure check has no score. The model gateway and the search service use separate credentials. Text-only model replies, empty results and failed requests stop the run before evaluation.
+
+A GAIA run with search errors and no working searches cannot become a baseline. AssistantBench withholds scores for incomplete samples or a recorded search outage without a successful page fallback. Raw case outcomes remain available for diagnosis. Use the same dataset selection, provider and model configuration for comparisons.
+
+## Reading progress and completion
+
+The simulator profiles allow the environment bridge, progress reports and result paging. A local shell would change a different filesystem than the one the verifier checks. The harness automatically approves simulator actions only. A blocked request stays in the planned denominator.
+
+The runner samples the SDK every 650 ms. It keeps distinct observed timestamps for substantive updates, including replacements, and ignores check-ins. Time starts at message submission and ends when the runner observes termination or stops waiting. This includes simulator latency and excludes grading. A silent run contributes its whole observed duration to the longest gap. The median first update uses only tasks that reported. Inspect coverage alongside this median. A progress event may be a blocker and does not imply success.
+
+**Passed after continuation** counts full-credit tasks among those that entered another round without human help. Check this alongside the number that continued. A high continuation rate alone can also indicate that many tasks used the entire budget. Older reports without timestamps retain their original scores and have no timing estimates.
+
 ## Reproduce a shard
 
 After the usual Worker setup and build, use Python 3.12, Node 24 and Docker on Linux. Export the gateway credential as LLMBOTS_API_KEY only after installing dependencies. Review upstream dataset terms first. AppWorld downloads its data using its own installer.
@@ -24,4 +38,4 @@ bash tests/support/official/setup.sh
 COUNT=32 FIXED=8 OFFSET=0 DEEPSEEK_MODEL=deepseek-flash node tests/live/official.mjs
 ```
 
-A fresh private Bot handles each question. AssistantBench needs `DEEPSEEK_API_KEY` for the search provider in addition to the inference gateway key. It uses the personal profile with web tools and no simulator. Only the original task goes to the Bot. References stay in the scorer. If all searches are unavailable and no page was successfully read, the run records a provider error and excludes the answer from mean accuracy. The blind test split is excluded. Other non-memory tasks use a scoped simulator bridge. The harness approves only that bridge, counts other requests for user input as blocked and cancels runs at the deadline (120 seconds for memory, 600 seconds for action tasks). LoCoMo uses the application profile and the existing LongMemEval history importer. Only substantive progress events count. Calls and tokens describe the tested agent and exclude MCP grading. Raw questions, answers, simulator files and traces stay out of artifacts. The public-first-pass artifact keeps numeric case indices, outcomes and bounded telemetry. Clean up the private data directory after use.
+A fresh private Bot handles each question. AssistantBench needs `DEEPSEEK_API_KEY` for the search provider in addition to the inference gateway key. It uses the personal profile with web tools and no simulator. Only the original task goes to the Bot. References stay in the scorer. If all searches are unavailable and no page was successfully read, the run records a provider error and excludes the answer from mean accuracy. The dashboard withholds AssistantBench scores for incomplete samples, search provider outages, and runs where page reads were unavailable with zero successes. The blind test split is excluded. Other non-memory tasks use a scoped simulator bridge. The harness approves only that bridge, counts other requests for user input as blocked and cancels runs at the deadline (120 seconds for memory, 600 seconds for action tasks). LoCoMo uses the application profile and the existing LongMemEval history importer. Only substantive progress events count. Calls and tokens describe the tested agent and exclude MCP grading. Raw questions, answers, simulator files and traces stay out of artifacts. The public-first-pass artifact keeps numeric case indices, outcomes and bounded telemetry. Clean up the private data directory after use.

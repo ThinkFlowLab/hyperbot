@@ -1,16 +1,61 @@
 import { defaultToolInlineLimit } from "@hyperbot/core";
+import { setTimeout as sleep } from "node:timers/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withDeadline } from "@hyperbot/runtime";
 import { registerSearch } from "../upstream/dsh.mjs";
-import { previewText, type ResearchProgress } from "./research-progress.js";
+import { previewText, type ResearchProgress, type SearchHealth } from "./research-progress.js";
 import type { WebSearchProvider, WebSearchReply } from "./service.js";
 
 interface Turn {
   progress?: ResearchProgress;
+  health: SearchHealth;
+  httpStatus?: number;
   failed: Set<string>;
   reused: number;
   omitted: number;
   admitted: number;
+}
+
+function transient(code: number) {
+  return code === 429 || code >= 500;
+}
+
+function guidance(code: number) {
+  if (code === 422) return "Check the query format. Avoid repeating rejected requests.";
+  if (transient(code)) return "Search temporarily unavailable. Use existing evidence or another source.";
+  if ([401, 402, 403].includes(code)) return "Search access unavailable for this run. Use existing evidence or report the blocker.";
+  return "The search request was rejected. Check the request or use another source.";
+}
+
+// Charge retries to the originating request so concurrent cache hits share
+// both the backoff and result. Cached successes remain readable during outages.
+async function retrieve(provider: WebSearchProvider, query: string, limit: number, signal: AbortSignal,
+                        health: SearchHealth): Promise<WebSearchReply> {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    if (health.blocked && (!health.retryAfter || Date.now() < health.retryAfter)) {
+      return { status: "unavailable", httpStatus: health.blocked, sources: [] };
+    }
+    const result = await provider.search(query, limit, signal);
+    signal.throwIfAborted();
+    const code = result.httpStatus;
+    if (result.status === "ok") health.rejected = 0;
+    if (result.status !== "unavailable" || !code || !Number.isInteger(code) || code < 400 || code > 599) return result;
+    if (transient(code)) {
+      if (!attempt) {
+        await sleep(code === 429 ? 1000 : 300, undefined, { signal });
+        continue;
+      }
+      if (!health.blocked || health.retryAfter) {
+        health.blocked = code;
+        health.retryAfter = Date.now() + 15_000;
+      }
+    } else if ([401, 402, 403].includes(code) || (code === 422 && (health.rejected = (health.rejected ?? 0) + 1) >= 3)) {
+      health.blocked = code;
+      delete health.retryAfter;
+    }
+    return result;
+  }
 }
 
 export function searchTool(provider: WebSearchProvider, budget: number, nativeOutput: boolean) {
@@ -32,7 +77,7 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
       const limit = structuredQueryLimit ?? maxResults;
       const request = Promise.resolve().then(async () => {
         signal.throwIfAborted();
-        const result = await provider.search(query, limit, signal);
+        const result = await retrieve(provider, query, limit, signal, turn.health);
         signal.throwIfAborted();
         if (result.status !== "ok") return result;
         // Project once, before caching. Native DSH output keeps its own field limits.
@@ -59,7 +104,11 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
     let response: WebSearchReply;
     try {
       response = await reply;
-      if (response.status !== "ok") throw new Error(response.status);
+      if (response.status !== "ok") {
+        const code = response.httpStatus;
+        if (code && Number.isInteger(code) && code >= 400 && code <= 599) turn.httpStatus = code;
+        throw new Error(response.status);
+      }
     } catch (error) {
       if (cache?.get(key) === reply) cache?.delete(key);
       signal.throwIfAborted();
@@ -74,8 +123,8 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
   }, structuredQueryLimit);
   return {
     definition: upstream.definition,
-    async execute(queries: unknown, signal: AbortSignal, progress?: ResearchProgress) {
-      const turn: Turn = { progress, failed: new Set(), reused: 0, omitted: 0, admitted: 0 };
+    async execute(queries: unknown, signal: AbortSignal, progress?: ResearchProgress, health = progress ? progress.health ??= {} : {}) {
+      const turn: Turn = { progress, health, failed: new Set(), reused: 0, omitted: 0, admitted: 0 };
       // Release the timer as soon as the call settles, including cache hits.
       const timeout = new AbortController();
       const deadline = AbortSignal.any([signal, timeout.signal]);
@@ -87,11 +136,15 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
           next: "Use a source already found." }) };
         const unavailableQueries = turn.failed.size && Array.isArray(queries)
           ? queries.flatMap((query, i) => turn.failed.has(query) ? [i + 1] : []) : undefined;
-        if (unavailableQueries && !result.sources.length) return { content: JSON.stringify({ status: "unavailable", untrustedSources: [] }) };
+        const code = turn.httpStatus;
+        const failure = code ? { httpStatus: code, next: guidance(code) } : {};
+        if (unavailableQueries && !result.sources.length) return { content: JSON.stringify({
+          status: "unavailable", ...failure, untrustedSources: [],
+        }) };
         if (nativeOutput) {
           for (const source of result.sources) progress?.sources.add(source.url);
           const warning = unavailableQueries ? `Partial web search. Unavailable query positions (1-based): ${unavailableQueries.join(", ")}.\n\n` : "";
-          return { content: warning + rendered };
+          return { content: warning + (code ? `HTTP ${code}. ${guidance(code)}\n\n` : "") + rendered };
         }
         const sources = [];
         let length = 2; // JSON array brackets, plus one comma between entries.
@@ -99,14 +152,14 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
           if (item.url.length > 768 || !item.title) continue;
           const source = { title: item.title, url: item.url, snippet: item.snippet ?? "", date: item.publishedAt ?? "" };
           length += JSON.stringify(source).length + (sources.length ? 1 : 0);
-          if (length > defaultToolInlineLimit - 256) break;
+          if (length > defaultToolInlineLimit - (code ? 512 : 256)) break;
           sources.push(source);
         }
         const newSources = sources.filter(s => !progress?.sources.has(s.url)).length;
         for (const source of sources) progress?.sources.add(source.url);
         return { content: JSON.stringify({
           status: sources.length ? "ok" : unavailableQueries ? "unavailable" : "empty",
-          unavailableQueries,
+          unavailableQueries, ...failure,
           ...(progress && { research: { newSources, reusedQueries: turn.reused, omittedQueries: turn.omitted,
             ...(Number.isFinite(budget) && { remainingQueries: budget - progress.searches.size }) } }),
           untrustedSources: sources,

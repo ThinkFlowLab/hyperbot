@@ -145,21 +145,41 @@ export function evaluateProgressUpdate(
   return { accept: true, text, dedupeKey };
 }
 
-// A model may keep reading without reporting. Count distinct completed
-// reads in the existing loop-detection window, never exposing the contents.
+function prefersFinalOnly(prompt: string) {
+  return /只(?:需)?(?:输出|回复|返回)|不要(?:汇报|报告)|无需(?:汇报|报告)|(?:answer|result) only|no (?:updates|commentary)|only (?:return|output|reply)/iu.test(prompt);
+}
+
+// Use only trusted receipt fields. Never include the provider message, query
+// or a source excerpt in an automatic user-visible update.
+export function searchAccessBlocker(prompt: string, content: string): string | undefined {
+  if (prefersFinalOnly(prompt)) return;
+  let receipt;
+  try { receipt = JSON.parse(content); } catch { return; }
+  if (receipt?.status !== "unavailable" || ![401, 402, 403].includes(receipt.httpStatus)
+      || !Array.isArray(receipt.untrustedSources) || receipt.untrustedSources.length) return;
+  return detectProgressLocale(prompt) === "zh"
+    ? `搜索服务拒绝了请求（HTTP ${receipt.httpStatus}）。我会检查现有资料，并注明还无法核实的内容。`
+    : `The search service rejected the request (HTTP ${receipt.httpStatus}). I'll check the available evidence and flag any gaps.`;
+}
+
+// Count reads and action receipts separately. A successful dispatch can
+// still return a task error, so never claim the underlying action succeeded.
 export function firstReadCheckin(
   recent: readonly ToolCallFingerprint[], batchSize: number, prompt: string, policy: ProgressPolicy = {},
 ): string | undefined {
   if (recent.length < 4 || (policy.checkinIntervalMs ?? defaultProgressCheckinMs) <= 0) return;
-  if (/只(?:需)?(?:输出|回复|返回)|不要(?:汇报|报告)|无需(?:汇报|报告)|(?:answer|result) only|no (?:updates|commentary)|only (?:return|output|reply)/iu.test(prompt)) return;
-  const reads = new Set<string>();
+  if (prefersFinalOnly(prompt)) return;
+  const reads = new Set<string>(), actions = new Set<string>();
   for (const [index, call] of recent.entries()) {
-    if (index === recent.length - batchSize && reads.size >= 4) return;
+    if (index === recent.length - batchSize && Math.max(reads.size, actions.size) >= 4) return;
     if (call.name === "report_progress") return;
-    if (call.read && call.ok) reads.add(call.name + ":" + call.argsHash);
+    if (call.ok && call.read !== undefined) (call.read ? reads : actions).add(call.name + ":" + call.argsHash);
   }
-  if (reads.size < 4) return;
   const zh = detectProgressLocale(prompt) === "zh";
+  if (reads.size < 4) {
+    if (actions.size < 4) return;
+    return zh ? "已收到多个步骤的执行结果，正在核对。" : "Several steps have returned results. I'm checking them now.";
+  }
   if (batchSize > recent.length) {
     return zh ? "已完成多次读取，正在继续处理。" : "Several reads have finished. I'm continuing with the task.";
   }

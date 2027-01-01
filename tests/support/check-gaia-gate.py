@@ -7,7 +7,18 @@ import runpy
 import sys
 
 
+def search_outage(summary):
+    pages = (summary.get("web_read_outcomes") or {}).get("fetch_webpage") or {}
+    if pages.get("unavailable") and not pages.get("ok"):
+        return True
+    data = summary.get("search_diagnostics") or {}
+    failed = any(data.get(k + "_web_searches") for k in ("unavailable", "missing_credentials"))
+    return failed and not any(data.get(k + "_web_searches") for k in ("distinct", "repeated", "partial", "empty"))
+
+
 def check(summary, floor):
+    if search_outage(summary):
+        raise ValueError("Incomplete web search or page retrieval in this GAIA run")
     if summary.get("attempt", 1) != 1:
         raise ValueError("The GAIA gate requires the first pass")
     expected = 33 if os.getenv("BENCH_MODE") == "sample" else 165
@@ -37,6 +48,8 @@ def candidate_report(source, result):
 
 if __name__ == "__main__":
     result = json.loads(Path(sys.argv[1]).read_text())
+    if search_outage(result):
+        sys.exit("Incomplete web search or page retrieval in this GAIA run. Score withheld.")
     floor = int(os.environ.get("HYPERBOT_GAIA_MIN_CORRECT") or "0")
     label = (f'GAIA 2023 validation scored **{result["correct"]}/{result["total"]}** (minimum {floor}). '
              f'{result["browser_verified"]} replies were verified in Chromium. '

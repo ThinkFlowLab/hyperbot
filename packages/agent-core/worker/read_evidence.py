@@ -154,6 +154,18 @@ def read_receipt_message(run_id, tool, call_id, ok, text):
 
 
 def action_message(run_id, call_id, text):
+    # Transport success does not imply that the command succeeded. Preserve
+    # the diagnostic for recovery without treating it as a verified finding.
+    if re.match(r"^Exit -?[1-9]\d*(?:\n|$)", text):
+        return ToolMessage(content=text, tool_call_id=call_id)
+    if text.startswith("{"):
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError):
+            data = None
+        if isinstance(data, dict) and (data.get("isError") is True or data.get("ok") is False
+                                      or data.get("status") in ("failed", "error", "denied")):
+            return ToolMessage(content=text, tool_call_id=call_id)
     # Keep successful action results separate from read evidence and stall detection.
     return ToolMessage(content=text, tool_call_id=call_id,
                        metadata={"hyperbot_action_run": run_id})
@@ -167,6 +179,7 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     recent = []
     web_reads = 0
     milestones = set()
+    since_update = False
     # A successful lookup, calculation or attachment read can break a stall
     # without resolving the question. Count across such breaks in this turn.
     checkpoint = False
@@ -177,12 +190,18 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
             checkpoint = True
             if len(recent) >= 12:
                 break
+        # A reminder or explicit report starts a fresh interval. Keep scanning
+        # older reads for stalls and research checkpoints independently.
+        if message.metadata.get("hyperbot_milestone") == run_id:
+            since_update = True
         if isinstance(message, ToolMessage):
-            if prompt_milestone and message.metadata.get("hyperbot_action_run") == run_id:
+            if prompt_milestone and not since_update and message.metadata.get("hyperbot_action_run") == run_id:
                 milestones.add(("action", message.tool_call_id))
             receipt = message.metadata.get(RECEIPT_KEY)
             if receipt and receipt["run"] == run_id:
-                if prompt_milestone and receipt["status"] == "returned_content":
+                if receipt["tool"] == "report_progress":
+                    since_update = True
+                elif prompt_milestone and not since_update and receipt["status"] == "returned_content":
                     milestones.add(("read", receipt["fingerprint"]))
                 if not checkpoint and receipt["tool"] in ("web_search", "fetch_webpage"):
                     web_reads += 1
@@ -191,15 +210,17 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
                 if len(recent) == 12 and (checkpoint or web_reads >= 12):
                     break
     latest = messages[-1].metadata.get(RECEIPT_KEY)
-    if (len(milestones) == 3 and all(r["tool"] != "report_progress" for r in recent)
+    if (len(milestones) >= (8 if since_update else 3)
             and (messages[-1].metadata.get("hyperbot_action_run") == run_id
-                 or (latest and latest["run"] == run_id and latest["status"] == "returned_content"))
-            and not any(m.metadata.get("hyperbot_milestone") == run_id for m in messages[-192:])):
+                 or (latest and latest["run"] == run_id and latest["status"] == "returned_content"))):
         return UserMessage(
             content="If there is more work, call report_progress before the next step. "
-                    "Share a concrete verified finding and the next step in the user's language. "
+                    "Use kind=result with a brief summary (under 280 characters) of a new verified finding "
+                    "and what comes next, in the user's language. Never include secrets or account details. "
                     "Skip this for final-only requests or if there is no useful update. "
-                    "Continue without waiting. Do not write or save anything unless requested.",
+                    "Continue without waiting. Check each requested outcome against the available evidence, "
+                    "reserve time for verification and delivery, and respect denials. Never repeat a completed "
+                    "write. Do not write or save anything unless requested.",
             metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE, "hyperbot_milestone": run_id})
     if not latest or latest["run"] != run_id:
         return None

@@ -39,9 +39,24 @@ class BatchReadTests(unittest.TestCase):
         self.assertNotIn("private", milestone.content)
         self.assertIsNone(notice(mixed, "other", prompt_milestone=True))
         self.assertIsNone(notice([*mixed, milestone, mixed[-1]], "run", prompt_milestone=True))
-        for seq in [calls[:2], calls[:2] + [read(1)], calls + [read(3)], [read(5, "report_progress"), *calls]]:
+        for seq in [calls[:2], calls[:2] + [read(1)], [read(5, "report_progress"), *calls]]:
             self.assertIsNone(notice(seq, "run", prompt_milestone=True))
 
+        batch = [read(i) for i in range(4)]
+        self.assertIsNotNone(notice(batch, "run", prompt_milestone=True))
+        for boundary in (milestone, read(7, "report_progress")):
+            prefix = [*batch, boundary, *[read(i) for i in range(10, 17)]]
+            self.assertIsNone(notice(prefix, "run", prompt_milestone=True))
+            self.assertIsNotNone(notice([*prefix, read(17)], "run", prompt_milestone=True))
+            resumed = [*prefix, read_evidence.UserMessage(content="resume"), *batch]
+            self.assertIsNotNone(notice(resumed, "run", prompt_milestone=True))
+
+    def test_failed_actions_do_not_create_milestones(self):
+        actions = [read_evidence.action_message("run", str(i), "Exit 0\nok") for i in range(2)]
+        for content in ('Exit 1\nerror', 'Exit -9', '{"isError":true}', '{"ok":false}', '{"status":"denied"}'):
+            action = read_evidence.action_message("run", "failed", content)
+            self.assertEqual(action.content, content)
+            self.assertIsNone(read_evidence.read_progress_notice([*actions, action], "run", prompt_milestone=True))
 
     def test_attachment_search_miss_is_not_a_new_page(self):
         miss = '{"status":"not_found","message":"No match"}'

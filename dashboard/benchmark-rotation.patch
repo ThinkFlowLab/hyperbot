@@ -1,32 +1,51 @@
 diff --git a/single-repo/gsb/project.py b/single-repo/gsb/project.py
-index 82eb95017..002de94d4 100644
+index 82eb95017..d7d6c3b14 100644
 --- a/single-repo/gsb/project.py
 +++ b/single-repo/gsb/project.py
-@@ -410,3 +410,3 @@ def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
+@@ -10,2 +10,3 @@ import re
+ import zipfile
++from statistics import median
+ from urllib.parse import quote
+@@ -137,2 +138,3 @@ def parse_gaia_aggregate_zip(data: bytes):
+                     ("unavailable", "unavailable_web_searches"),
++                    ("missing", "missing_credentials_web_searches"),
+                     ("budget_exhausted", "budget_exhausted_web_searches"),
+@@ -410,3 +412,3 @@ def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
          score = None
 -        if counts and counts["tests"] == 165 and counts["passed"] + counts["failed"] > 0:
 +        if counts and counts["tests"] in (33, 165) and counts["passed"] + counts["failed"] > 0:
              score = {"correct": counts["passed"], "finished": counts["passed"] + counts["failed"], "total": counts["tests"]}
-@@ -418,2 +418,3 @@ def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
+@@ -414,6 +416,13 @@ def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
+             score = agg["score"]
++        search = agg.get("search", {})
++        outage = (search.get("unavailable") or search.get("missing")) and not any(
++            search.get(k) for k in ("distinct", "repeated", "partial", "empty"))
++        if outage:
++            score = None
+         failed = {step for job in detail["jobs"] for step in job.get("failed_steps", [])}
+-        failure_stage = next((stage for step, stage in (
++        failure_stage = "search" if outage else next((stage for step, stage in (
++            ("Verify live web search", "search"),
+             ("Require authorized evaluation credentials", "credentials"),
              ("Prepare the pinned authorized validation split and official scorer", "dataset"),
 +            ("Run selected questions through the browser with the real model", "execution"),
              ("Run all 165 questions through the browser with the real model", "execution"),
-@@ -550,2 +551,4 @@ def parse_execution_zip(data: bytes, track: str):
+@@ -550,2 +559,4 @@ def parse_execution_zip(data: bytes, track: str):
      out = {"score": overall}
 +    if doc.get("mode") in ("weekly", "sample"):
 +        out["mode"] = doc["mode"]
      if isinstance(doc.get("model"), str):
-@@ -556,3 +559,3 @@ def parse_execution_zip(data: bytes, track: str):
+@@ -556,3 +567,3 @@ def parse_execution_zip(data: bytes, track: str):
      if track == "execution":
 -        for key in ("coding", "challenges", "base", "stretch"):
 +        for key in ("published", "regression", "coding", "challenges", "base", "stretch"):
              if (group := score(doc.get(key))) and group["total"] <= overall["total"]:
-@@ -602,2 +605,4 @@ def parse_long_horizon_zip(data: bytes):
+@@ -602,2 +613,4 @@ def parse_long_horizon_zip(data: bytes):
      out = {"score": overall}
 +    if doc.get("mode") in ("weekly", "sample"):
 +        out["mode"] = doc["mode"]
      if isinstance(doc.get("model"), str) and doc["model"].strip():
-@@ -652,2 +657,66 @@ def parse_long_horizon_zip(data: bytes):
+@@ -652,2 +665,99 @@ def parse_long_horizon_zip(data: bytes):
 
 +def parse_public_zip(data):
 +    """Only numeric aggregates and validated modes cross the dashboard boundary."""
@@ -59,6 +78,9 @@ index 82eb95017..002de94d4 100644
 +    seen = set()
 +    outcomes = dict.fromkeys(("passed", "miss", "blocked", "runtime", "environment", "provider"), 0)
 +    calls = tokens = progress = continued = controls = control_hits = 0
++    first_updates, gaps = [], []
++    continued_passes = 0
++    search_stats = None
 +    points = 0.0
 +    for case in rows:
 +        if not isinstance(case, dict):
@@ -74,8 +96,32 @@ index 82eb95017..002de94d4 100644
 +            return None
 +        calls += case.get("calls", 0)
 +        tokens += case.get("tokens", 0)
++        if track == "assistantbench" and "searchCalls" in case:
++            fields = ("searchCalls", "withSources", "failedSearches", "pagesRead", "pagesUnavailable")
++            case = {"pagesUnavailable": 0, **case}
++            if any(type(case.get(k)) is not int or not 0 <= case[k] <= 10**6 for k in fields):
++                return None
++            if case["withSources"] + case["failedSearches"] > case["searchCalls"]:
++                return None
++            if search_stats is None:
++                search_stats = dict.fromkeys(fields, 0)
++            for key in fields:
++                search_stats[key] += case[key]
 +        progress += case.get("progress") is True
-+        continued += case.get("rounds", 0) > 0
++        if case.get("rounds", 0) > 0:
++            continued += 1
++            continued_passes += status == "passed"
++        if "longestSilenceMs" in case or "firstProgressMs" in case:
++            gap, first = case.get("longestSilenceMs"), case.get("firstProgressMs")
++            if type(gap) is not int or not 0 <= gap <= 10**9:
++                return None
++            if case.get("progress") is True:
++                if type(first) is not int or not 0 <= first <= gap:
++                    return None
++                first_updates.append(first)
++            elif first is not None:
++                return None
++            gaps.append(gap)
 +        if index < fixed:
 +            controls += 1
 +            control_hits += status == "passed"
@@ -85,26 +131,32 @@ index 82eb95017..002de94d4 100644
 +                return None
 +            points += value
 +    graded = outcomes["passed"] + outcomes["miss"]
-+    return dict(mode=doc["mode"], pool=pool, recorded=len(rows), planned=total, graded=graded,
-+                score=dict(correct=outcomes["passed"], total=total) if graded else None,
-+                fixed=dict(correct=control_hits, total=fixed) if fixed and controls == fixed else None,
-+                mean=round(points / graded, 4) if graded else None, calls=calls, tokens=tokens,
-+                progress=progress, continued=continued, **outcomes)
++    no_pages = search_stats is not None and search_stats["pagesUnavailable"] > 0 and not search_stats["pagesRead"]
++    withheld = track == "assistantbench" and (len(rows) != total or no_pages or any(
++        case.get("searchUnavailable") is True for case in rows))
++    return dict(withheld=withheld, search_stats=search_stats, mode=doc["mode"], pool=pool, recorded=len(rows), planned=total, graded=graded,
++                score=dict(correct=outcomes["passed"], total=total) if graded and not withheld else None,
++                fixed=dict(correct=control_hits, total=fixed) if fixed and controls == fixed and not withheld else None,
++                mean=round(points / graded, 4) if graded and not withheld else None, calls=calls, tokens=tokens,
++                progress=progress, continued=continued, continued_passes=continued_passes,
++                timed=len(gaps), timed_updates=len(first_updates),
++                first_ms=median(first_updates) if first_updates else None, max_silence_ms=max(gaps, default=None),
++                **outcomes)
 +
 +
  def collect_execution_bench(gh, cfg, workflow, branch):
-@@ -655,2 +724,3 @@ def collect_execution_bench(gh, cfg, workflow, branch):
+@@ -655,2 +765,3 @@ def collect_execution_bench(gh, cfg, workflow, branch):
          return _scheduled_bench(gh, cfg, workflow, branch, {
 +            "public-first-pass": (None, parse_public_zip),
              "execution-first-pass": ("execution", lambda data: parse_execution_zip(data, "execution")),
-@@ -717,3 +787,4 @@ def _scheduled_bench(gh, cfg, workflow, branch, parsers, *, scenarios_since=None
+@@ -717,3 +828,4 @@ def _scheduled_bench(gh, cfg, workflow, branch, parsers, *, scenarios_since=None
              name = artifact.get("name")
 -            scenario = scenarios_since and (run["created_at"] or "")[:10] >= scenarios_since and name in SCENARIO_REPORTS
 +            scenario = scenarios_since and name in SCENARIO_REPORTS and (
 +                name == "gaia-100-browser-results" or (run["created_at"] or "")[:10] >= scenarios_since)
              if name not in parsers and not scenario:
 diff --git a/single-repo/static/app.js b/single-repo/static/app.js
-index 19ab80672..a38194764 100644
+index 19ab80672..052c23a61 100644
 --- a/single-repo/static/app.js
 +++ b/single-repo/static/app.js
 @@ -906,3 +906,3 @@
@@ -159,7 +211,7 @@ index 19ab80672..a38194764 100644
 +    const [latest, ...older] = trackRuns(data, track).filter((r) => r.score);
 +    const prev = older.find(r => cadence(r, track) === cadence(latest, track));
      if (!latest) {
-@@ -1134,5 +1144,60 @@
+@@ -1134,5 +1144,74 @@
 
 +  const banks = {
 +    tau2: ['τ²-bench', 'Telecom · solo test tickets', 'Gym reward = 1'],
@@ -186,6 +238,7 @@ index 19ab80672..a38194764 100644
 +    const fractional = ['locomo', 'atlas', 'assistantbench'].includes(key);
 +    const mean = key === 'locomo' ? 'Mean F1' : key === 'assistantbench' ? 'Mean accuracy' : 'Claim coverage';
 +    const quality = (r) => r.mean == null ? null : 100 * r.mean;
++    const seconds = ms => ms == null ? '—' : (ms / 1000).toFixed(1) + ' s';
 +    const failureCount = r => r.environment + r.provider + r.runtime;
 +    const items = [
 +      { label: metric, value: scoreRatio(latest.score), sub: pct(benchAcc(latest.score)) + ' of planned' },
@@ -197,12 +250,25 @@ index 19ab80672..a38194764 100644
 +      { label: 'Needs input', value: n(latest.blocked), sub: 'Stopped for user action' },
 +      { label: 'Run errors', value: n(failureCount(latest)), sub: n(latest.environment) + ' environment · ' + n(latest.provider) + ' provider · ' + n(latest.runtime) + ' runtime' },
 +    ];
++    if (latest.search_stats) {
++      const s = latest.search_stats;
++      items.push({ label: 'Searches with sources', value: n(s.withSources) + ' / ' + n(s.searchCalls),
++        sub: n(s.failedSearches) + ' unavailable · Page reads ' + n(s.pagesRead) + ' OK, ' + n(s.pagesUnavailable) + ' unavailable' });
++    }
++    if (latest.withheld) items[0] = { label: metric, value: 'Withheld', sub: 'Web evidence unavailable or incomplete sample' };
++    if (latest.timed) items.push(
++      { label: 'First update', value: seconds(latest.first_ms), sub: 'Median across ' + n(latest.timed_updates) + ' reporting tasks' },
++      { label: 'Longest silence', value: seconds(latest.max_silence_ms), sub: n(latest.timed) + ' timed tasks, check-ins excluded' },
++      { label: 'Passed after continuation', value: n(latest.continued_passes) + ' / ' + n(latest.continued), sub: 'Full credit without human input · simulator approvals automatic' },
++    );
 +    if (fractional) items[2] = { label: mean, value: pct(quality(latest)), sub: n(latest.graded) + ' graded answers' };
 +    const columns = [
 +      { key: 'number', label: 'Run', render: r => link(r.url, '#' + n(r.number)) },
 +      { key: 'created_at', label: 'Local time', render: r => shortDateTime(r.created_at) },
 +      { key: 'score', label: 'Full credit', render: r => scoreRatio(r.score) },
 +      ...(fractional ? [{ key: 'mean', label: mean, render: r => pct(quality(r)) }] : []),
++      { key: 'first_ms', label: 'First update', num: true, render: r => seconds(r.first_ms) },
++      { key: 'max_silence_ms', label: 'Longest silence', num: true, render: r => seconds(r.max_silence_ms) },
 +      ...['recorded', 'graded', 'progress', 'continued', 'blocked', 'calls', 'tokens'].map(key =>
 +        ({ key, label: key[0].toUpperCase() + key.slice(1), num: true, render: r => n(r[key]) })),
 +      { key: 'sha', label: 'Commit', render: benchSha },
@@ -221,7 +287,7 @@ index 19ab80672..a38194764 100644
 -    const head = sectionHead('Nightly Bench', 'Daily benchmark · Trends, breakdowns, and tool/model diagnostics');
 +    const head = sectionHead('Nightly Bench', 'Fixed controls and rotating questions · Full eligible banks on Sundays');
      let html = head + sectionState(sec, 'Bench');
-@@ -1140,22 +1205,55 @@
+@@ -1140,22 +1219,55 @@
 
 -    const suites = [['gaia', 'GAIA 2023 Validation', data.runs || []]];
 -    if (data.longmemeval?.runs?.length) suites.push(['longmemeval', 'LongMemEval_S &amp; Memory benchmark', data.longmemeval.runs]);
@@ -293,21 +359,21 @@ index 19ab80672..a38194764 100644
 +    if (active === 'longmemeval') return html + renderLongMemEvalBench({ ...data.longmemeval, runs });
 +    return html + renderExecutionBench({ ...data.execution, runs }, active);
    }
-@@ -1203,3 +1301,3 @@
+@@ -1203,3 +1315,3 @@
        {
 -        label: 'Accuracy (165 q)',
 +        label: 'Accuracy',
          value: selAcc != null ? `${pct(selAcc)} ${benchDeltaHtml(selAcc, prevAcc)}` : status(selected),
-@@ -1470,3 +1568,3 @@
+@@ -1470,3 +1582,3 @@
        {
 -        label: 'Synthetic memory benchmark (200 q)',
 +        label: 'Synthetic memory benchmark',
          value: sm ? `${n(sm.passed)} / ${n(sm.total)}` : '—',
-@@ -3851,2 +3949,3 @@
+@@ -3851,2 +3963,3 @@
      if (benchJump) {
 +      STATE.benchMode = null;
        STATE.benchSuite = benchJump.dataset.benchJump;
-@@ -3855,2 +3954,8 @@
+@@ -3855,2 +3968,8 @@
      }
 +    const mode = ev.target.closest('[data-bench-mode]');
 +    if (mode) {
@@ -317,18 +383,18 @@ index 19ab80672..a38194764 100644
 +    }
      const benchSuiteBtn = ev.target.closest('[data-bench-suite]');
 diff --git a/single-repo/static/index.html b/single-repo/static/index.html
-index b1cda7e88..8c5f5ebb1 100644
+index b1cda7e88..0026fba00 100644
 --- a/single-repo/static/index.html
 +++ b/single-repo/static/index.html
 @@ -7,3 +7,3 @@
  <!-- Keep the UI bundle on one cache version so GitHub Pages cannot mix old CSS with new JS. -->
 -<link rel="stylesheet" href="./style.css?v=20261225.1">
-+<link rel="stylesheet" href="./style.css?v=20270101.2">
++<link rel="stylesheet" href="./style.css?v=20270101.3">
  </head>
 @@ -56,3 +56,3 @@
  <div id="tooltip" class="tooltip hidden"></div>
 -<script src="./board-local.js?v=20261203.10"></script><script src="./app.js?v=20261230.2"></script>
-+<script src="./board-local.js?v=20270101.2"></script><script src="./app.js?v=20270101.2"></script>
++<script src="./board-local.js?v=20270101.3"></script><script src="./app.js?v=20270101.3"></script>
  <script src="./board.js?v=20261203.10"></script>
 diff --git a/single-repo/static/style.css b/single-repo/static/style.css
 index 35c8c8745..f1b11d380 100644

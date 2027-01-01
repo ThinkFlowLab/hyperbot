@@ -185,13 +185,14 @@ test("search counts partition completed calls across DSH text and structured rep
       ? "Partial web search. Unavailable query positions (1-based): 2.\n\n" + first.content
       : JSON.stringify({ ...JSON.parse(first.content), unavailableQueries: [2] }) });
   }
+  rows.push({ ...rows[4], content: rows[4].content.replace("External web", "HTTP 402. Search unavailable.\n\nExternal web") });
   for (const status of ["unavailable", "missing_credentials", "retrieval_budget_exhausted", "private"]) {
     rows.push({ name: "web_search", status: "complete", content: JSON.stringify({ status }) });
   }
   rows.push({ ...rows[0], status: "failed" }, { ...rows[0], content: "private" },
     { ...rows[0], content: rows[0].content.slice(0, 60) }, { ...rows[0], content: null });
   const result = evidenceOutcomes({ state: "failed" }, rows);
-  assert.deepEqual(result.searchOutcomes, { distinct: 4, repeated: 2, partial: 2, empty: 2,
+  assert.deepEqual(result.searchOutcomes, { distinct: 4, repeated: 2, partial: 3, empty: 2,
     unavailable: 1, missing_credentials: 1, budget_exhausted: 1, unknown: 4 });
   assert.equal(result.toolFailures.failed, 1);
   assert.equal(evidenceOutcomes({ state: "failed" }, [rows[0]]).searchOutcomes.distinct, 1);

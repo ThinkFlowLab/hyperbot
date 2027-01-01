@@ -1,4 +1,4 @@
-import { canContinueRun, defaultMaxContinuationRounds, defaultProgressCheckinMs, detectToolCycle, firstReadCheckin, formatCheckinText, formatCycleBlockerText, isCheckinDue, type ContinuationPolicy, type ProgressPolicy } from "@hyperbot/core";
+import { canContinueRun, defaultMaxContinuationRounds, defaultProgressCheckinMs, detectToolCycle, firstReadCheckin, searchAccessBlocker, formatCheckinText, formatCycleBlockerText, isCheckinDue, type ContinuationPolicy, type ProgressPolicy } from "@hyperbot/core";
 import { roomChoice, roomChoicePrompt } from "@hyperbot/agent-core";
 import { workspaceOffers, harnessOffers, supportsTools, toolRevision, type HarnessTools } from "./harness-tools.js";
 import { harnessOutput, readHarnessFiles } from "./harness-files.js";
@@ -1175,7 +1175,8 @@ export class Queue {
     const prepared = this.offered.get(run.id);
     const canPage = !!prepared?.tools.has("read_tool_result") && !prepared.hooks?.deniedTools.includes("read_tool_result");
     const toolResultLimits = this.store.hostExecutionRequest?.(run.id)?.toolResultLimits;
-    const replies = this.store.tools.calls(pause).map(call => ({
+    const completed = this.store.tools.calls(pause);
+    const replies = completed.map(call => ({
       interruptId: call.interruptId, ok: call.status === "complete", content: toolReply(call, canPage, toolResultLimits),
       ...(call.imageRef ? { imageRef: call.imageRef } : {}),
     }));
@@ -1184,6 +1185,14 @@ export class Queue {
       const cycle = detectToolCycle(recent, this.continuationPolicy);
       if (cycle.status === "ok" && prepared?.tools.has("report_progress")
           && !prepared.hooks?.deniedTools.includes("report_progress")) {
+        for (const [index, call] of completed.entries()) {
+          if (call.name !== "web_search" || call.status !== "complete") continue;
+          const blocker = searchAccessBlocker(run.input, replies[index]!.content);
+          if (blocker) {
+            this.store.recordRunProgress(run.id, { kind: "blocker", text: blocker, dedupeKey: "search-access" }, this.progressPolicy);
+            break;
+          }
+        }
         const text = firstReadCheckin(recent, replies.length, run.input, this.progressPolicy);
         if (text && !this.store.getRun(run.id)?.progressUpdates?.length) {
           this.store.recordRunProgress(run.id, { kind: "checkin", text, dedupeKey: "first-reads" }, this.progressPolicy);

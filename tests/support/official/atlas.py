@@ -55,7 +55,7 @@ def action(raw, enabled):
         else:
             raise ValueError()
     except (ValueError, KeyError, TypeError, AttributeError):
-        return "Use a listed tool with its required arguments and exact file path."
+        return json.dumps(dict(isError=True, message="Use a listed tool with its required arguments and exact file path."))
     result = rpc("tools/call", dict(name=tool, arguments=args))
     return "\n".join(c["text"] for c in result["content"]).replace(str(root / "csv"), "/data")
 

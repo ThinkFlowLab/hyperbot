@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { RecentTurns } from "../../packages/core/dist/index.js";
+import { RecentTurns, searchAccessBlocker } from "../../packages/core/dist/index.js";
 import { Store } from "../../packages/persistence/dist/store.js";
 import { localAdmin } from "../../packages/persistence/dist/access.js";
 import { createExecutionSession } from "../../packages/execution/dist/session.js";
 import { RunProgressTools } from "../../packages/execution/dist/run-progress-tool.js";
 import { testDirectory } from "../support/process.mjs";
+
+test("search access blockers use only the status from failed searches and respect final-only requests", () => {
+  const failed = { status: "unavailable", httpStatus: 402, untrustedSources: [], detail: "private" };
+  const content = JSON.stringify(failed);
+  assert.match(searchAccessBlocker("帮我查一下", content), /搜索服务.*402/);
+  assert.doesNotMatch(searchAccessBlocker("Research it", content), /private/);
+  assert.equal(searchAccessBlocker("只输出答案", content), undefined);
+  for (const fields of [{ status: "ok" }, { httpStatus: 503 }, { untrustedSources: ["source"] }]) {
+    assert.equal(searchAccessBlocker("Research it", JSON.stringify({ ...failed, ...fields })), undefined);
+  }
+  assert.equal(searchAccessBlocker("Research it", "HTTP 402"), undefined);
+});
 
 const stubRetriever = { async retrieve() { return []; } };
 

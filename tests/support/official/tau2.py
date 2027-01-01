@@ -42,7 +42,7 @@ def handle(request):
         if call["name"] not in tools or not isinstance(call.get("arguments", {}), dict):
             raise ValueError()
     except (ValueError, KeyError, TypeError):
-        return "Use one JSON object with a listed name and an arguments object."
+        return json.dumps(dict(isError=True, message="Use one JSON object with a listed name and an arguments object."))
     obs, score, ended, _, info = env.step(json.dumps({"name": call["name"], "arguments": call.get("arguments", {})}))
     return obs or "Simulation ended."
 

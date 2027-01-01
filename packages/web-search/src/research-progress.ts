@@ -10,7 +10,14 @@ export interface CachedPage {
   retry?: "available" | "spent";
 }
 
+export interface SearchHealth {
+  blocked?: number;
+  retryAfter?: number;
+  rejected?: number;
+}
+
 export interface ResearchProgress {
+  health?: SearchHealth;
   searches: Map<string, Promise<WebSearchReply>>;
   pages: Map<string, CachedPage>;
   blockedHosts: Set<string>;

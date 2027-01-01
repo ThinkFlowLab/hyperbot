@@ -9,6 +9,8 @@ import { join, resolve } from "node:path";
 import { writeFileSync, renameSync, appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { seed, createGrader } from "../support/long-memory.mjs";
+import { requireLiveSearch } from "../support/search-preflight.mjs";
+import { progressTiming } from "../support/official/adapter.mjs";
 import { Store } from "../../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { deepSeekSettings } from "../support/live-dependencies.mjs";
@@ -21,6 +23,7 @@ const { model: name, key, url } = deepSeekSettings();
 const web = track === "assistantbench";
 const searchKey = web && process.env.DEEPSEEK_API_KEY?.trim();
 if (web && !searchKey) throw Error("AssistantBench requires DEEPSEEK_API_KEY for web search");
+if (web) await requireLiveSearch(searchKey);
 delete process.env.LLMBOTS_API_KEY;
 delete process.env.DEEPSEEK_API_KEY;
 const judge = createGrader({ name, key, url: url.href }, {});
@@ -65,7 +68,9 @@ const moduleUrl = pathToFileURL(resolve("tests/support/official/adapter.mjs"));
 writeFileSync(extension, `import {adapter} from "${moduleUrl}";export default adapter("http://127.0.0.1:${server.address().port}", "${token}")`);
 const profile = join(dir, "profile.json");
 // Personal bundles report_progress with the built-in tools. Keep that capability on.
-writeFileSync(profile, JSON.stringify({ base: "personal", extensions: web ? [] : [extension] }));
+writeFileSync(profile, JSON.stringify({ base: "personal", extensions: web ? [] : [extension],
+  disableFeatures: web ? [] : ["desktop-cua", "subagents", "session-search", "app-connections", "schedules", "webhooks", "bot-memory"],
+}));
 
 function environment() {
   const child = spawn(python, ["-P","-u", script], { env, stdio: ["pipe", "pipe", "ignore"] });
@@ -101,7 +106,7 @@ async function lane(client, db) {
     while (jobs.length) {
       const index = jobs.shift();
       const entry = { index, status: "environment" };
-      let bot, run, done, failed = false;
+      let bot, run, done, timing, failed = false;
       let start = Date.now();
       try {
         world ??= environment();
@@ -117,13 +122,13 @@ async function lane(client, db) {
         const input = context ? context + "\n\nTask:\n" + prompt : prompt;
         entry.status = "runtime";
         start = Date.now();
+        timing = progressTiming(start);
         run = await client.sendMessage(chat.id, input, randomUUID());
-        let progress = false;
         const timeout = track === "locomo" ? 120000 : 600000;
         while (Date.now() - start < timeout) {
           const r = await client.getRun(run.id);
           entry.rounds = r.continuationRound || 0;
-          entry.progress = progress ||= r.progressUpdates?.some(u => u.kind !== "checkin") ?? false;
+          timing.observe(r.progressUpdates);
           if (["succeeded", "failed", "cancelled", "interrupted"].includes(r.state)) { done = r; break; }
           if (failed) throw Error("Environment unavailable");
           if (r.state === "waiting_user") {
@@ -137,14 +142,25 @@ async function lane(client, db) {
           }
           await sleep(650);
         }
-        entry.progress = progress;
+        Object.assign(entry, timing.finish(Date.now()));
         const usage = (await client.runUsage(run.id)).totals;
         entry.calls = usage.calls;
         entry.tokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
         if (!done || failed) throw Error("Session incomplete");
-        if (web && done.state === "succeeded" && searchUnavailable(collectToolEvidence(db, { runId: run.id }).evidence)) {
-          entry.status = "provider";
-          continue;
+        if (web) {
+          const { evidence } = collectToolEvidence(db, { runId: run.id });
+          const s = evidence.searchOutcomes;
+          entry.searchCalls = Object.values(s).reduce((n, count) => n + count, 0);
+          entry.withSources = s.distinct + s.repeated + s.partial;
+          entry.failedSearches = s.unavailable + s.missing_credentials;
+          const reads = evidence.webReads.fetch_webpage;
+          entry.pagesRead = reads?.ok ?? 0;
+          entry.pagesUnavailable = reads?.unavailable ?? 0;
+          if (searchUnavailable(evidence)) {
+            entry.status = "provider";
+            entry.searchUnavailable = true;
+            continue;
+          }
         }
         if (done.state === "succeeded") {
           entry.status = "environment";
@@ -185,6 +201,7 @@ async function lane(client, db) {
         world?.close(); world = undefined;
       } finally {
         if (bot) active.delete(bot.id);
+        if (run && entry.progress === undefined) Object.assign(entry, timing.finish(Date.now()));
         entry.ms = Date.now() - start;
         results.push(entry);
         publish();
@@ -208,10 +225,12 @@ try {
   if (db) t.after(() => db.close());
   await Promise.all(Array.from({ length: track === "atlas" ? 1 : 2 }, () => lane(client, db)));
 } finally { for (const fn of cleanup) await fn(); }
+const invalidWeb = web && (results.length !== count || results.some(r => r.searchUnavailable) ||
+  (results.some(r => r.pagesUnavailable) && !results.some(r => r.pagesRead)));
 if (process.env.GITHUB_STEP_SUMMARY) {
   const passed = results.filter(r => r.status === "passed").length;
   const graded = results.filter(r => r.status === "passed" || r.status === "miss").length;
-  const score = graded ? `${passed}/${count} full credit` : "no score";
+  const score = invalidWeb ? "incomplete web evidence, score withheld" : graded ? `${passed}/${count} full credit` : "no score";
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${track} · ${score} · ${graded}/${count} graded on first pass\n`);
 }
-if (results.some(r => !["passed", "miss", "blocked"].includes(r.status))) process.exitCode = 1;
+if (invalidWeb || results.some(r => !["passed", "miss", "blocked"].includes(r.status))) process.exitCode = 1;

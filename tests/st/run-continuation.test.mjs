@@ -300,13 +300,21 @@ test("cross-tool cycle detection allows changing polls and stops unchanged loops
 test("native Worker multi-round continuation automatically continues under the same runId", { timeout: 60_000 }, async (t) => {
   const directory = await testDirectory(t, "run-continuation-native-");
   let modelCalls = 0;
-  let sawCheckpoint = false;
+  let sawCheckpoint = false, reminderCount = 0;
   const model = await startFakeModel(t, (body, res) => {
     modelCalls++;
     const id = `cont-call-${modelCalls}`;
     const serialized = JSON.stringify(body.messages);
     if (serialized.includes("continuation_checkpoint")) {
-      sawCheckpoint = true;
+      if (!sawCheckpoint) {
+        sawCheckpoint = true;
+        return modelReply(res, body, { role: "assistant", content: null,
+          tool_calls: [1, 2, 3, 4].map(i => ({ id: "lookup-" + i, type: "function",
+            function: { name: "lookup", arguments: JSON.stringify({ i }) } })) },
+        { id, model: "cont-fixture" });
+      }
+      reminderCount = body.messages.filter(m => m.role === "user" &&
+        String(m.content).includes("call report_progress before the next step")).length;
       return modelReply(res, body, { role: "assistant", content: "Finished in continuation round 2." },
         { id, model: "cont-fixture" });
     }
@@ -327,11 +335,20 @@ test("native Worker multi-round continuation automatically continues under the s
   const extension = join(directory, "cont-ext.mjs");
   const source = new URL("../../packages/agent-core/dist/index.js", import.meta.url).href;
   await writeFile(extension, `import { nativeFinalizationPlugin, nativeToolIterationsPlugin, nativeContinuationRoundsPlugin } from ${JSON.stringify(source)};
-    export default { apiVersion: 1, id: "cont-fixture", version: "1", plugins: [nativeToolIterationsPlugin(4), nativeFinalizationPlugin, nativeContinuationRoundsPlugin(2)] };`);
+    const registered = { id: "registered-tools" };
+    const lookup = { id: "lookup", version: "1", contributes: [registered], activate(host) {
+      host.contribute(registered, {
+        definitions: () => [{ name: "lookup", version: "1", effect: "read", description: "Read one item.",
+          parameters: { type: "object", properties: { i: { type: "integer" } }, required: ["i"] } }],
+        async execute(_, { i }) { return { content: "Item " + i }; },
+      });
+    } };
+    export default { apiVersion: 1, id: "cont-fixture", version: "1",
+      plugins: [lookup, nativeToolIterationsPlugin(4), nativeFinalizationPlugin, nativeContinuationRoundsPlugin(2)] };`);
   const profile = await writeProfile(directory, [extension], [], "personal");
   const host = await spawnApi(t, worker, { api: apiToken, worker: workerToken }, join(directory, "state.sqlite"), { HYPERBOT_PROFILE: profile });
   const client = new HyperbotClient(host.address, apiToken);
-  const bot = await client.createBot("ContBot", "Work across continuation rounds.");
+  const bot = await client.createBot("ContBot", "Work across continuation rounds.", { enabledTools: ["lookup"] });
   const chat = await client.createConversation(bot.id);
   const run = await client.sendMessage(chat.id, "Run a multi-round task", randomUUID());
   const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(45_000));
@@ -341,6 +358,7 @@ test("native Worker multi-round continuation automatically continues under the s
   assert.equal(sawCheckpoint, true, "Round 2 should receive continuation_checkpoint from host");
   assert.equal(result.continuationRound, 1);
   assert.equal(result.progressUpdates.length, 4);
+  assert.equal(reminderCount, 1, "Four parallel results in the new round should trigger one reminder");
 });
 
 test("continuation exposes continuationRound, passes remaining rounds, and replaces prior preview cleanly", async (t) => {

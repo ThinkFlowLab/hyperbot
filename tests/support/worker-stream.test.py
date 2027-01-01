@@ -42,6 +42,33 @@ class WorkerStartupTests(unittest.TestCase):
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_delivery_checkpoint_reserves_budget_without_forcing_writes_or_ending_a_round(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from persistent import TurnBudgetRail
+        for can_continue in (False, True):
+            rail = TurnBudgetRail(9, can_continue)
+            ctx = SimpleNamespace(inputs=SimpleNamespace(messages=[object()], tools=[]),
+                                  context=SimpleNamespace(add_messages=AsyncMock()), extra={"_react_iteration": 5})
+            await rail.before_model_call(ctx)
+            ctx.context.add_messages.assert_not_awaited()
+            ctx.inputs.tools = [SimpleNamespace(name=name) for name in ("sandbox_bash", "save_text_artifact")]
+            for i in range(1, 7):
+                ctx.extra["_react_iteration"] = i
+                await rail.before_model_call(ctx)
+            ctx.context.add_messages.assert_awaited_once()
+            prompt = ctx.context.add_messages.await_args.args[0].content
+            self.assertIn("5 iterations", prompt)
+            self.assertIn("Respect denials", prompt)
+            ctx.extra.update(_react_iteration=5, _finalizing_max_iterations=True)
+            await rail.before_model_call(ctx)
+            ctx.context.add_messages.assert_awaited_once()
+            ctx.extra.update(_react_iteration=7, _finalizing_max_iterations=False)
+            await rail.before_model_call(ctx)
+            self.assertEqual(ctx.context.add_messages.await_count, 1 if can_continue else 2)
+            if not can_continue:
+                self.assertIn("source_artifact_id", ctx.context.add_messages.await_args.args[0].content)
+
     async def test_model_cooldown_respects_provider_limits_and_route_isolation(self):
         import httpx
         from types import SimpleNamespace

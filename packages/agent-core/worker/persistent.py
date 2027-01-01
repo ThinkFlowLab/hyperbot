@@ -59,6 +59,7 @@ HOST_GATE = "hyperbot_host_tools"
 RESUME_WINDOW = "hyperbot_resume_window"
 EVIDENCE_FINALIZATION = "hyperbot_evidence_finalization"
 TURN_BUDGET = "hyperbot_turn_budget"
+DELIVERY_CHECK_SOURCE = "hyperbot_delivery_check"
 TURN_BUDGET_SOURCE = "hyperbot_turn_budget_notice"
 TURN_BUDGET_FINAL_SOURCE = "hyperbot_turn_budget_final_notice"
 IMAGE_REFERENCE = re.compile(r"hyperbot-tool-image:([a-zA-Z0-9_-]+):([0-9a-f]{64})")
@@ -88,14 +89,14 @@ UNCONFIRMED_EDIT = "hyperbot_unconfirmed_edit"
 class HostToolGate(BaseInterruptRail):
     interrupt_kind = InterruptKind.CONFIRM
 
-    def __init__(self, names, results, window, accepts_images, read_names, room_mode=None, *, first_round=False):
+    def __init__(self, names, results, window, accepts_images, read_names, room_mode=None, *, allow_milestones=False):
         super().__init__(tool_names=names)
         self.interrupt_owner = HOST_GATE
         self.results = results
         self.window = window
         self.accepts_images = accepts_images
         self.read_names = read_names
-        self.first_round = first_round
+        self.allow_milestones = allow_milestones
         self.room_mode = room_mode
 
     async def before_model_call(self, ctx):
@@ -126,7 +127,7 @@ class HostToolGate(BaseInterruptRail):
                 spent.add("propose_bot")
             ctx.inputs.tools = [t for t in ctx.inputs.tools if t.name not in spent]
         if self.read_names and ctx.inputs.messages:
-            prompt_milestone = (self.first_round and "report_progress" in self.read_names
+            prompt_milestone = (self.allow_milestones and "report_progress" in self.read_names
                                 and any(t.name == "report_progress" for t in (ctx.inputs.tools or ())))
             notice = read_progress_notice(ctx.inputs.messages, self.window.run_id, prompt_milestone=prompt_milestone)
             if notice:
@@ -183,7 +184,7 @@ class HostToolGate(BaseInterruptRail):
                           for key in ("received_amendments", "amendment_outcomes"))):
                 metadata[AMENDED_DELIVERY] = True
             message = ToolMessage(content=content, tool_call_id=tool_call.id, metadata=metadata)
-        elif result.ok and self.first_round and "report_progress" in self.read_names and not result.imageRef:
+        elif result.ok and self.allow_milestones and "report_progress" in self.read_names and not result.imageRef:
             message = action_message(self.window.run_id, tool_call.id, content)
         else:
             message = ToolMessage(content=content, tool_call_id=tool_call.id)
@@ -233,7 +234,7 @@ class EvidenceFinalizationRail(DeepAgentRail):
 
 
 class TurnBudgetRail(DeepAgentRail):
-    """Emit a single convergence reminder once a run nears its tool-iteration ceiling."""
+    """Reserve room for verification and delivery inside the native iteration limit."""
 
     def __init__(self, max_iterations, can_continue=False):
         super().__init__()
@@ -249,6 +250,32 @@ class TurnBudgetRail(DeepAgentRail):
             return
         warn_at = min(5, max(2, limit // 5))
         remaining = limit - iteration + 1
+        # An approval and its confirmation take different model turns. A
+        # short run also needs time to produce and verify the deliverable.
+        tools = {t.name for t in ctx.inputs.tools or ()}
+        file_work = (tools.intersection(("sandbox_bash", "sandbox_python"))
+                     and tools.intersection(("save_text_artifact", "sandbox_python_file")))
+        if file_work and limit >= 7 and iteration == (limit + 1) // 2:
+            await ctx.context.add_messages(UserMessage(
+                content=f"Delivery check: {remaining} iterations including this one remain in this round. "
+                        "Compare the latest evidence with the current request. If investigating only, "
+                        "stop once the cause is clear. For a requested repair, move from inspection to "
+                        "a focused change and test now. Batch checks, verify the diff and reserve two "
+                        "iterations for normal approval and confirmation. A private draft is not delivered. "
+                        "Respect denials. Never repeat a completed write.",
+                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: DELIVERY_CHECK_SOURCE}))
+            return
+        if (remaining == 3 and not self.can_continue and limit >= 7
+                and {"sandbox_bash", "save_text_artifact"} <= tools):
+            await ctx.context.add_messages(UserMessage(
+                content="Final delivery window. For an outstanding requested text file, this is the last "
+                        "step to generate and verify a private draft before normal approval and confirmation. "
+                        "If needed, set intermediate_filename and write that exact file under $HB_OUTPUT_DIR "
+                        "in the same sandbox_bash call. Submit an already verified draft by source_artifact_id. "
+                        "Never submit an unverified change, repeat a write or override a denial. "
+                        "If no file is requested, answer from the evidence.",
+                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: DELIVERY_CHECK_SOURCE}))
+            return
         if remaining > warn_at:
             return
         # A normal text response ends the task. Only Agent Core's forced,
@@ -276,7 +303,8 @@ class TurnBudgetRail(DeepAgentRail):
             source = TURN_BUDGET_SOURCE
             notice = (
                 f"Hyperbot turn budget: {remaining} tool iterations remain before the limit ({limit}). "
-                "Stop broad exploration. If a requested deliverable is ready, use its normal delivery "
+                "Stop broad exploration. Check which requested outcomes have verified receipts. "
+                "If a requested deliverable is ready, use its normal delivery "
                 "and approval flow now. Respect any denial. Reserve the last iteration to report "
                 "the verified result or explain what remains incomplete."
             )
@@ -515,7 +543,7 @@ register_rail_provider(CACHE_USAGE, lambda _params, context: CacheUsageRail(cont
 def build_host_gate(params, context):
     request = context.extras[HOST_HISTORY][0]
     return HostToolGate(params["names"], *context.extras[HOST_GATE],
-                        first_round=request.continuationCheckpoint is None and not request.triggerSource
+                        allow_milestones=not request.triggerSource
                         and not (request.runHooks and "report_progress" in request.runHooks.deniedTools))
 
 

@@ -374,10 +374,40 @@ class PackageEvidenceTests(unittest.TestCase):
         report = dict(version=1, track="assistantbench", mode="sample", selected=4, pool=33, fixed=1,
                       cases=[dict(index=0, status="passed", score=1), dict(index=1, status="miss", score=0.4),
                              dict(index=2, status="provider"), dict(index=3, status="provider")])
+        report["cases"][0].update(searchCalls=4, withSources=2, failedSearches=1, pagesRead=3)
         metrics = parse_public_zip(zip_json("assistantbench-results.json", report))["assistantbench"]
+        self.assertEqual(metrics["search_stats"]["withSources"], 2)
         self.assertEqual(metrics["mean"], 0.7)
         self.assertEqual(metrics["score"], {"correct": 1, "total": 4})
         self.assertEqual(metrics["provider"], 2)
+        report["cases"][0].update(pagesUnavailable=18, pagesRead=0)
+        self.assertTrue(parse_public_zip(zip_json("assistantbench-results.json", report))["assistantbench"]["withheld"])
+        report["cases"][1].update(searchCalls=0, withSources=0, failedSearches=0, pagesRead=1)
+        self.assertFalse(parse_public_zip(zip_json("assistantbench-results.json", report))["assistantbench"]["withheld"])
+        report["cases"][-1]["searchUnavailable"] = True
+        for _ in range(2):
+            metrics = parse_public_zip(zip_json("assistantbench-results.json", report))["assistantbench"]
+            self.assertTrue(metrics["withheld"])
+            for key in ("mean", "score", "fixed"):
+                self.assertIsNone(metrics[key])
+            report["cases"].pop()
+
+    def test_public_timing_excludes_missing_telemetry_and_counts_silent_tasks(self):
+        rows = [dict(index=0, status="passed", rounds=1, progress=True, firstProgressMs=10, longestSilenceMs=20),
+                dict(index=1, status="miss", rounds=2, progress=True, firstProgressMs=40, longestSilenceMs=40),
+                dict(index=2, status="blocked", progress=False, longestSilenceMs=80),
+                dict(index=3, status="provider")]
+        report = dict(version=1, track="tau2", mode="sample", selected=4, pool=40, fixed=0, cases=rows)
+
+        def parse():
+            return parse_public_zip(zip_json("tau2-results.json", report))
+
+        data = parse()["tau2"]
+        self.assertEqual([data[k] for k in ("timed", "timed_updates", "first_ms", "max_silence_ms")], [3, 2, 25, 80])
+        self.assertEqual([data["continued_passes"], data["continued"]], [1, 2])
+        for value in (-1, 21, True, "10", None):
+            rows[0]["firstProgressMs"] = value
+            self.assertIsNone(parse())
 
     def test_public_banks_separate_incomplete_runs_from_graded_failures(self):
         report = dict(version=1, track="locomo", mode="sample", selected=5, pool=1986, fixed=1,

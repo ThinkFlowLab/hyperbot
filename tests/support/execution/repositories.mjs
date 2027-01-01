@@ -82,14 +82,14 @@ export async function repositoryCases(runner, directory) {
     const files = [{ name: "source.zip", bytes }];
     const inspect = { inspect: true, files, prompt:
       "Investigate the following " + project + " issue in the attached source snapshot. " + workspace
-      + " Trace or reproduce the failure using the source and nearby tests. Once localized, stop searching. "
+      + " Trace or reproduce the failure using the source and nearby tests. Aim to localize in ten calls. Once localized, stop searching. "
       + "Give a concise handoff with the failing example, exact files and symbols, root cause, proposed change, "
       + "compatibility risks and focused test commands. Do not edit the implementation or deliver a file yet.\n\n" + issue };
     const repair = { files, name: "fix.patch", tool: "save_text_artifact", judgePatch,
       preflight: (patch, signal) => checkPatch(runner, bytes, flags, patch, signal),
       prompt: "Implement the repair you diagnosed. This turn starts with a new snapshot. " + workspace
         + " Change only " + project + " Python sources, never tests. Preserve unrelated behavior. Verify the failing example and nearby tests. "
-        + "Keep enough calls for delivery. When ready, use sandbox_bash with intermediate_filename set to fix.patch. "
+        + "Apply the handoff early. Check the root cause with a focused regression and review the diff for unrelated changes. Reserve five calls for verification and delivery. When ready, use sandbox_bash with intermediate_filename set to fix.patch. "
         + "Use git add -N for any new source files. Check git diff --check HEAD, then write the patch with\n"
         + 'git diff HEAD -- ' + project + '/ > "$HB_OUTPUT_DIR/fix.patch"\n'
         + "The patch must apply to a clean copy. "
