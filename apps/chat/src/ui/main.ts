@@ -1744,8 +1744,8 @@ async function send(current: Thread, steerIfActive: boolean) {
   if (current.kind === "bot" && current.conversationId) {
     const path = `/api/conversations/${segment(current.conversationId)}`;
     if (has("message-quotes")) {
-      const { message, runs, steering } = await api<MessageDispatch>(`${path}/dispatch`, { input, key, replyToMessageId, artifactIds, steerIfActive });
-      loadDispatch(current, message, runs);
+      const { message, runs, steering, reply } = await api<MessageDispatch>(`${path}/dispatch`, { input, key, replyToMessageId, artifactIds, steerIfActive });
+      loadDispatch(current, message, runs, reply);
       if (steering) notice("Added to the current task.");
     } else {
       const run = await api<Run>(`${path}/messages`, { input, key });
@@ -1834,16 +1834,21 @@ function drainPendingOutput(current: Thread, run: Run): Run {
   return next;
 }
 
-function loadDispatch(current: Thread, message: Message | GroupMessage, runs: Run[]) {
+function loadDispatch(current: Thread, message: Message | GroupMessage, runs: Run[], reply?: Message) {
   if (current.kind === "group" && !current.messages.has(message.id)) {
     (current.pendingGroupOrder ??= new Set()).add(message.id);
   }
   current.messages.set(message.id, message);
+  if (reply) current.messages.set(reply.id, reply);
   if (current.kind === "bot") refreshInspectorActivity(current.id);
   for (const run of runs) {
     trackRun(run);
-    if (!current.runs.has(run.id)) current.runs.set(run.id, drainPendingOutput(current, run));
-    current.source.set(run.id, message.id);
+    if (!current.runs.has(run.id)) {
+      current.runs.set(run.id, drainPendingOutput(current, run));
+      current.source.set(run.id, message.id);
+    } else if (isDone(run.state)) {
+      current.runs.set(run.id, run);
+    }
   }
 }
 

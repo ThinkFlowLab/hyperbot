@@ -6,11 +6,11 @@ const system = matchMedia("(prefers-color-scheme: dark)");
 const key = "hyperbot.chat.preferences";
 let theme = "light";
 let shortcut = "enter";
-let queuedMessages = "queue";
+let queuedMessages = "immediate";
 try {
   const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
   if (saved?.theme === "dark" || saved?.theme === "system") theme = saved.theme;
-  if (saved?.queuedMessages === "immediate") queuedMessages = saved.queuedMessages;
+  if (saved?.queuedMessages === "queue" || saved?.queuedMessages === "immediate") queuedMessages = saved.queuedMessages;
   if (saved?.shortcut === "modifier") shortcut = saved.shortcut;
 } catch { /* Storage is optional. */ }
 

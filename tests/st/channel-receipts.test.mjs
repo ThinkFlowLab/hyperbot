@@ -74,7 +74,7 @@ test("an inaccessible run does not block prompts or offer incomplete approvals",
 
 test("revoking a pairing aborts SDK requests without launching queued work", async () => {
   const { HyperbotClient } = await import("../../packages/sdk/dist/index.js");
-  for (const stage of ["me", "runs", "run", "actions", "artifacts", "download"]) {
+  for (const stage of ["me", "messages", "run", "actions", "artifacts", "download"]) {
     const entered = Promise.withResolvers();
     let requests = 0;
     const client = new HyperbotClient("https://fixture.invalid", "token", { fetch: async (url, { signal }) => {
@@ -87,6 +87,7 @@ test("revoking a pairing aborts SDK requests without launching queued work", asy
       }
       if (op === "me") return Response.json({ id: "owner" });
       if (op === "run" && stage === "actions") return Response.json({ id: "run", botId: "bot", conversationId: "chat", state: "waiting_user" });
+      if (op === "messages") return Response.json({ message: { id: "m1", text: "task" }, runs: [{ id: "run", botId: "bot", conversationId: "chat", state: "queued" }] });
       if (op === "artifacts") return Response.json([{ runId: "run", id: "file", name: "test.txt" }]);
       return Response.json({ id: "run", botId: "bot", conversationId: "chat", state: "succeeded", output: "ok" });
     } });
@@ -166,5 +167,51 @@ test("coalesces intermediate progress updates across restart and suppresses prog
   assert.equal(deliveries.length, 4);
   assert.equal(deliveries[3], "final-answer");
   assert.doesNotMatch((await readFile(file)).toString(), /Fetched 3 sources|final-answer/);
+  link.close();
+});
+
+test("Telegram steers active runs by default, delivers instant status/cancel replies, and resolves inline option buttons", async () => {
+  const deliveries = [];
+  const resolved = [];
+  const dispatches = [];
+  const actions = [{
+    id: "act-1", kind: "clarification", status: "pending", runId: "run-1", toolName: "ask_user",
+    parameters: { question: "Pick a format?", options: ["Markdown", "Plain text"], allowOther: true },
+  }];
+  const client = {
+    currentUser: async () => ({ id: "owner" }),
+    postMessage: async (_chatId, body) => {
+      dispatches.push(body);
+      if (body.input === "status") {
+        return { message: { id: "m-status", text: "status" }, runs: [], reply: { id: "r-status", text: "Still working on this." } };
+      }
+      if (body.input === "steer note") {
+        return { message: { id: "m-steer", text: "steer note" }, runs: [], steering: { id: "st-1", runId: "run-1", status: "pending" } };
+      }
+      return { message: { id: "m-1", text: body.input }, runs: [{ id: "run-1", botId: "bot", conversationId: "chat", state: "waiting_user" }] };
+    },
+    getRun: async id => ({ id, botId: "bot", conversationId: "chat", state: "waiting_user", attempt: 0 }),
+    listActions: async () => actions,
+    resolveAction: async (actionId, resolution) => { resolved.push({ actionId, resolution }); },
+  };
+  const link = new Link(":memory:", {
+    id: "link", botId: "bot", userId: "owner", conversationId: "chat", peer: "42", receive: true, client,
+  }, async body => { deliveries.push(body); });
+
+  assert.equal(await link.accept({ id: "1", peer: "42", text: "start work" }), "accepted");
+  assert.equal(dispatches[0].steerIfActive, true);
+  assert.equal(await link.accept({ id: "2", peer: "42", text: "status" }), "accepted");
+  assert.equal(deliveries.at(-1).text, "Still working on this.");
+  assert.equal(await link.accept({ id: "3", peer: "42", text: "steer note" }), "accepted");
+
+  await link.flush();
+  const choiceDelivery = deliveries.find(d => d.choices);
+  assert(choiceDelivery, "Expected inline choice buttons delivery");
+  assert.deepEqual(choiceDelivery.choices.options, ["Markdown", "Plain text"]);
+  assert.equal(
+    await link.accept({ id: "4", peer: "42", decision: "choose", token: choiceDelivery.choices.token, choice: 1 }),
+    "accepted",
+  );
+  assert.deepEqual(resolved, [{ actionId: "act-1", resolution: { decision: "answer", text: "Plain text", expectedAttempt: 0 } }]);
   link.close();
 });

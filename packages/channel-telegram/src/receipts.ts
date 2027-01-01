@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { ChannelPairing } from "@hyperbot/core";
 import type { HyperbotClient } from "@hyperbot/sdk";
-import type { Delivery, Update } from "./index.js";
+import { formatTelegramPrompt, type Delivery, type Update } from "./index.js";
 
 type Pair = ChannelPairing & { client: HyperbotClient };
 type Callback = { run: string; action: string; attempt: number; kind: string };
@@ -53,8 +53,29 @@ export class Link {
     const id = key(this.#scope, update.id);
     if (this.#db.prepare("SELECT 1 FROM incoming WHERE id=?").get(id)) return "duplicate" as const;
     let run: string | null = null;
+    let instantReply: string | null = null;
     if ("text" in update) {
-      run = (await client.createRun(botId, update.text, id, conversationId, this.#abort.signal)).id;
+      if (typeof client.postMessage === "function") {
+        const dispatch = await client.postMessage(conversationId, { input: update.text, steerIfActive: true }, id, this.#abort.signal);
+        if (dispatch.reply?.text) {
+          instantReply = dispatch.reply.text;
+        } else if (dispatch.runs.length > 0 && !["succeeded", "failed", "cancelled", "interrupted"].includes(dispatch.runs[0]!.state)) {
+          run = dispatch.runs[0]!.id;
+        }
+      } else {
+        run = (await client.createRun(botId, update.text, id, conversationId, this.#abort.signal)).id;
+      }
+    } else if (update.decision === "choose") {
+      const row = this.#db.prepare("SELECT * FROM prompts WHERE token=? AND scope=?").get(update.token, this.#scope) as Callback | undefined;
+      if (!row || row.kind !== "clarification") return "rejected" as const;
+      const actions = await client.listActions(row.run, this.#abort.signal);
+      const pending = actions.find((a) => a.id === row.action && a.status === "pending");
+      const options = Array.isArray(pending?.parameters.options)
+        ? pending.parameters.options.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        : [];
+      const chosen = options[update.choice];
+      if (!chosen) return "rejected" as const;
+      await client.resolveAction(row.action, { decision: "answer", text: chosen, expectedAttempt: row.attempt }, this.#abort.signal);
     } else {
       const row = this.#db.prepare("SELECT * FROM prompts WHERE token=? AND scope=?").get(update.token, this.#scope) as Callback | undefined;
       if (!row || (row.kind === "clarification") !== (update.decision === "answer")) return "rejected" as const;
@@ -62,6 +83,7 @@ export class Link {
       await client.resolveAction(row.action, { ...resolution, expectedAttempt: row.attempt }, this.#abort.signal);
     }
     this.#abort.signal.throwIfAborted();
+    if (instantReply) await this.once(key(id, "instant"), async () => ({ text: instantReply }));
     this.#db.prepare("INSERT OR IGNORE INTO incoming VALUES(?,?,?)").run(id, this.#scope, run);
     return "accepted" as const;
   }
@@ -92,16 +114,20 @@ export class Link {
           if (action.runId !== task.id || action.status !== "pending" || action.kind === "takeover"
             || action.toolName === "computer_browser_fill_secret") continue;
           const prompt = key(String(id), action.id, String(attempt));
-          const text = action.toolName + "\n" + JSON.stringify(action.parameters);
-          if (text.length > 3800 || ["request_connector", "request_gmail_search"].includes(action.toolName)) {
+          const rawLength = action.toolName.length + JSON.stringify(action.parameters).length;
+          if (rawLength > 3800 || ["request_connector", "request_gmail_search"].includes(action.toolName)) {
             await this.once(prompt, async () => ({ text: "Open Hyperbot to review this request in the paired conversation." }));
             continue;
           }
           this.#db.prepare("INSERT OR IGNORE INTO prompts VALUES(?,?,?,?,?,?,?)")
             .run(prompt, this.#scope, randomBytes(16).toString("hex"), task.id, action.id, attempt, action.kind);
           const token = String(this.#db.prepare("SELECT token FROM prompts WHERE id=?").get(prompt)!.token);
-          await this.once(prompt, async () => action.kind === "approval" ? { text, approve: token }
-            : { text: text + "\n/answer " + token + " <response>" });
+          const formatted = formatTelegramPrompt(action, token);
+          if ("text" in formatted && formatted.text.length > 3800) {
+            await this.once(prompt, async () => ({ text: "Open Hyperbot to review this request in the paired conversation." }));
+            continue;
+          }
+          await this.once(prompt, async () => formatted);
         }
       }
       if (!["succeeded", "failed", "cancelled", "interrupted"].includes(task.state)) {

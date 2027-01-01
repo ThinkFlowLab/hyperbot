@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  classifyActiveFollowUp,
   detectProgressLocale,
+  formatCancelConfirmation,
+  formatInstantStatusReply,
   evaluateProgressUpdate,
   formatCheckinText,
   friendlyToolActivity,
@@ -110,4 +113,48 @@ test("isCheckinDue and localized formatCheckinText cover English and Chinese fri
   assert.match(zhCheckin, /还在处理中，正在运行命令，完成后马上发你。已完成：已收集 3 份日志/);
   assert.doesNotMatch(zhCheckin, /长程|续跑|第.*轮|分钟/);
 
+});
+
+test("classifyActiveFollowUp recognizes unambiguous cancel and status queries conservatively", () => {
+  for (const phrase of ["停下", "停止", "算了", "别做了", "取消", "先停下吧！", "stop", "cancel", "Stop it!", "please cancel"]) {
+    assert.equal(classifyActiveFollowUp(phrase), "cancel", phrase);
+  }
+  for (const phrase of ["进展怎么样", "好了吗？", "到哪一步了", "现在进度如何？", "status", "any update?", "how's it going?", "are you done"]) {
+    assert.equal(classifyActiveFollowUp(phrase), "status", phrase);
+  }
+  for (const normal of [
+    "stop using var and use const instead",
+    "please cancel the meeting tomorrow at 3pm",
+    "帮我取消明天的会议",
+    "别用旧接口了，改用新接口",
+    "write a status report for Q4",
+    "check the server status on prod",
+    "继续排查日志并输出结论",
+  ]) {
+    assert.equal(classifyActiveFollowUp(normal), null, normal);
+  }
+});
+
+test("formatInstantStatusReply and formatCancelConfirmation speak plainly without internal jargon", () => {
+  const zhStatus = formatInstantStatusReply({
+    state: "running",
+    progressUpdates: [{ text: "已整理完 3 份对账单", kind: "result" }],
+    queryText: "进展怎么样",
+  });
+  assert.match(zhStatus, /还在处理中.*已整理完 3 份对账单/);
+  assert.doesNotMatch(zhStatus, /长程|续跑|第.*轮|continuation|round/i);
+
+  const enStatus = formatInstantStatusReply({
+    state: "running",
+    activeTool: "web_search",
+    queryText: "any update?",
+  });
+  assert.match(enStatus, /Still working on this \(searching the web\)/);
+  assert.doesNotMatch(enStatus, /web_search|continuation|round/i);
+
+  const waitZh = formatInstantStatusReply({ state: "waiting_user", queryText: "好了吗" });
+  assert.match(waitZh, /等你确认/);
+
+  assert.match(formatCancelConfirmation("停下"), /已经停下来了/);
+  assert.match(formatCancelConfirmation("stop"), /stopped/i);
 });

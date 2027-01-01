@@ -188,3 +188,98 @@ export function formatCheckinText(input: {
   const base = stage ? `Still working on this (${stage}), will share once ready.` : "Still working on this, will share once ready.";
   return redactProgressText(milestone ? `${base} Latest: ${milestone}` : base);
 }
+
+export type ActiveFollowUpIntent = "cancel" | "status";
+
+const cancelPhrasesZh = new Set([
+  "停", "停下", "停一下", "停止", "暂停", "取消", "算了", "别做了", "不用做了", "不要做了",
+  "不用继续了", "别继续了", "先停", "先停下", "先别做了", "不用了", "停止任务", "取消任务", "停掉",
+]);
+
+const cancelPhrasesEn = new Set([
+  "stop", "cancel", "abort", "halt", "nevermind", "never mind",
+  "stop it", "stop this", "cancel it", "cancel this", "stop now", "cancel now", "forget it",
+]);
+
+const statusPhrasesZh = new Set([
+  "进展怎么样", "进度怎么样", "进度如何", "进展如何", "好了吗", "做好了吗", "搞定了吗",
+  "完成没", "完成了吗", "到哪一步了", "到哪了", "现在到哪了", "现在怎么样了", "还在做吗",
+  "还要多久", "有进展吗", "什么进度", "什么进展", "状态怎么样", "怎么样了", "做完了吗", "完事了吗",
+]);
+
+const statusPhrasesEn = new Set([
+  "status", "progress", "update", "any update", "any updates", "how is it going", "how's it going",
+  "are you done", "done yet", "almost done", "what's the status", "whats the status",
+  "where are we", "what step are we on", "still working", "how far along", "any progress",
+]);
+
+export function classifyActiveFollowUp(input: string): ActiveFollowUpIntent | null {
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.length > 48 || trimmed.includes("\n")) return null;
+  const cleaned = trimmed
+    .replace(/^[\s,，。！？.!?~～、]+|[\s,，。！？.!?~～、]+$/gu, "")
+    .replace(/\s+/gu, " ");
+  if (!cleaned) return null;
+
+  const lower = cleaned.toLowerCase();
+  const enTrimmed = lower.replace(/^(?:please\s+|pls\s+|hey\s+|um\s+)/u, "").replace(/(?:\s+please|\s+pls)$/u, "").trim();
+  if (cancelPhrasesEn.has(enTrimmed)) return "cancel";
+  if (statusPhrasesEn.has(enTrimmed)) return "status";
+
+  const zhTrimmed = cleaned
+    .replace(/^(?:请问|麻烦|帮我|请|现在|目前|这个|那个|喂|嗨|哈喽)+/u, "")
+    .replace(/(?:吧|呀|啊|呢|哈|啦|哦|呗)+$/u, "")
+    .trim();
+  if (cancelPhrasesZh.has(cleaned) || cancelPhrasesZh.has(zhTrimmed)) return "cancel";
+  if (statusPhrasesZh.has(cleaned) || statusPhrasesZh.has(zhTrimmed)) return "status";
+  return null;
+}
+
+export function formatInstantStatusReply(input: {
+  state: RunState;
+  activeTool?: string | null;
+  progressUpdates?: readonly { text: string; kind?: RunProgressKind }[];
+  outputPreview?: string | null;
+  userPrompt?: string | null;
+  queryText?: string | null;
+}): string {
+  const locale = detectProgressLocale(input.queryText ?? input.userPrompt);
+  if (input.state === "queued") {
+    return locale === "zh" ? "已经收到了，马上开始处理。" : "Got it — starting on this right away.";
+  }
+  if (input.state === "waiting_user") {
+    return locale === "zh"
+      ? "这边在等你确认一下上面的问题，回复后我马上继续。"
+      : "I'm waiting on your reply to the question above — I'll continue as soon as you answer.";
+  }
+  const latestUpdate = input.progressUpdates?.at(-1)?.text?.trim();
+  const latest = latestUpdate ? redactProgressText(latestUpdate).slice(0, 140) : "";
+  if (locale === "zh") {
+    if (latest) return redactProgressText(`还在处理中，最新进展：${latest}。完成后马上发你。`);
+    const stage = input.state === "waiting_child"
+      ? "正在汇总子任务结果"
+      : input.state === "waiting_computer"
+        ? "正在等待环境响应"
+        : input.activeTool
+          ? `正在${friendlyToolActivity(input.activeTool, "zh")}`
+          : "";
+    return redactProgressText(stage ? `还在处理中，${stage}，完成后马上发你。` : "还在处理中，完成后马上发你。");
+  }
+  if (latest) return redactProgressText(`Still working on this — latest: ${latest}. I'll share the result once ready.`);
+  const stage = input.state === "waiting_child"
+    ? "finishing a helper step"
+    : input.state === "waiting_computer"
+      ? "waiting for the environment"
+      : input.activeTool
+        ? friendlyToolActivity(input.activeTool, "en")
+        : "";
+  return redactProgressText(stage
+    ? `Still working on this (${stage}) — I'll share the result once ready.`
+    : "Still working on this — I'll share the result once ready.");
+}
+
+export function formatCancelConfirmation(queryText?: string | null): string {
+  return detectProgressLocale(queryText) === "zh"
+    ? "好的，已经停下来了。有需要随时告诉我。"
+    : "Got it — stopped. Let me know whenever you want to pick this back up.";
+}
