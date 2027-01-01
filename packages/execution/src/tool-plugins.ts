@@ -10,6 +10,7 @@ import { BotCreationTools } from "./bot-creation.js";
 import { BotMemorySearch } from "./memory-search.js";
 import { AttachmentTools, HandoffTools } from "./task-materials.js";
 import { ToolResultPages } from "./tool-results.js";
+import { RunProgressTools } from "./run-progress-tool.js";
 import { submittedHostTools } from "./submitted-host-tools.js";
 import { LocalTextTools, ToolRegistry } from "./tools.js";
 
@@ -183,7 +184,7 @@ export function createRunTools({ store, memories, retriever, artifacts, computer
   ].filter((provider) => provider !== undefined), [
     features.enabled("bot-memory") ? selected.memorySearch : undefined,
     features.privateMessaging ? selected.handoff : undefined,
-    features.enabled("bot-creation") ? selected.botCreation : undefined, selected.attachments, connector, submitted,
+    features.enabled("bot-creation") ? selected.botCreation : undefined, selected.attachments, features.enabled("bot-creation") && features.enabled("bundled-tools") ? new RunProgressTools(store) : undefined, connector, submitted,
     ...(enabledLocal ? scopedToolProviders : []),
   ].filter((provider) => provider !== undefined), bindings, connector);
   return { registry, desktopTools, desktopBinding: (desktopTools && bindings.get(desktopTools)) ?? null };

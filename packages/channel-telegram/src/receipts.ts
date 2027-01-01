@@ -104,7 +104,21 @@ export class Link {
             : { text: text + "\n/answer " + token + " <response>" });
         }
       }
-      if (!["succeeded", "failed", "cancelled", "interrupted"].includes(task.state)) continue;
+      if (!["succeeded", "failed", "cancelled", "interrupted"].includes(task.state)) {
+        const pending = (task.progressUpdates ?? []).filter(
+          (u) => !this.#db.prepare("SELECT 1 FROM sent WHERE id=?").get(key(String(id), "progress", String(u.sequence))),
+        );
+        if (pending.length) {
+          const labels: Record<string, string> = { result: "Result", decision: "Decision", blocker: "Blocker", plan_change: "Plan", checkin: "Check-in" };
+          const text = pending.map((u) => `• [${labels[u.kind] ?? u.kind}] ${u.text}`).join("\n").slice(0, 3800);
+          if (!this.active()) throw new Error("Pairing revoked");
+          await this.publish({ text }, this.#abort.signal);
+          this.#abort.signal.throwIfAborted();
+          const mark = this.#db.prepare("INSERT OR IGNORE INTO sent VALUES(?)");
+          for (const u of pending) mark.run(key(String(id), "progress", String(u.sequence)));
+        }
+        continue;
+      }
       const output = task.state === "succeeded" && task.output ? task.output : "Task " + task.state + ".";
       const parts = output.match(/[\s\S]{1,2000}/gu)!;
       for (const [i, text] of parts.entries()) await this.once(key(String(id), "text", String(i)), async () => ({ text }));

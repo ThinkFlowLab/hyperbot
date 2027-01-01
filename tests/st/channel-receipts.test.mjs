@@ -104,3 +104,62 @@ test("revoking a pairing aborts SDK requests without launching queued work", asy
     link.close();
   }
 });
+
+test("coalesces intermediate progress updates across restart and suppresses progress once terminal", async t => {
+  const file = (await testDirectory(t, "channel-progress-")) + "/links.sqlite";
+  const deliveries = [];
+  let state = "running";
+  let output = null;
+  let progressUpdates = [
+    { sequence: 1, kind: "result", text: "Fetched 3 sources", at: "2027-01-01T00:01:00.000Z" },
+    { sequence: 2, kind: "decision", text: "Using primary dataset", at: "2027-01-01T00:02:00.000Z" },
+  ];
+  const pair = {
+    id: "link", botId: "bot", conversationId: "chat", userId: "owner", peer: "42",
+    receive: true, sendAsUser: false,
+    client: {
+      currentUser: async () => ({ id: "owner" }),
+      createRun: async () => ({ id: "run-p1" }),
+      getRun: async id => ({ id, botId: "bot", conversationId: "chat", state, output, progressUpdates }),
+      listArtifacts: async () => [],
+    },
+  };
+  const publish = async part => { deliveries.push(part.text); };
+
+  let link = new Link(file, pair, publish);
+  assert.equal(await link.accept({ id: "u1", peer: "42", text: "long-task" }), "accepted");
+  await link.flush();
+  assert.equal(deliveries.length, 1);
+  assert.match(deliveries[0], /\[Result\] Fetched 3 sources/);
+  assert.match(deliveries[0], /\[Decision\] Using primary dataset/);
+
+  // Restart Link: already-sent sequences are not duplicated
+  link.close();
+  link = new Link(file, pair, publish);
+  await link.flush();
+  assert.equal(deliveries.length, 1);
+
+  // New milestone while still running delivers only delta
+  progressUpdates = [
+    ...progressUpdates,
+    { sequence: 3, kind: "checkin", text: "Still working (5m elapsed) — Working.", at: "2027-01-01T00:07:00.000Z" },
+  ];
+  await link.flush();
+  assert.equal(deliveries.length, 2);
+  assert.match(deliveries[1], /\[Check-in\] Still working/);
+  assert.doesNotMatch(deliveries[1], /Fetched 3 sources/);
+
+  // Once terminal, unsent progress is skipped and only final answer is delivered
+  progressUpdates = [
+    ...progressUpdates,
+    { sequence: 4, kind: "result", text: "Late unsent milestone", at: "2027-01-01T00:08:00.000Z" },
+  ];
+  state = "succeeded";
+  output = "final-answer";
+  await link.flush();
+  await link.flush();
+  assert.equal(deliveries.length, 3);
+  assert.equal(deliveries[2], "final-answer");
+  assert.doesNotMatch((await readFile(file)).toString(), /Fetched 3 sources|final-answer/);
+  link.close();
+});
