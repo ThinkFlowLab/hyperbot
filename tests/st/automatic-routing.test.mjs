@@ -106,6 +106,14 @@ test("one native Bot turn selects tools and resumes only a verified public deliv
     assert.doesNotMatch(first.system, /invite.*separate line: @Name/);
     const data = JSON.parse(first.prompt);
     assert.equal(data.current_request, input);
+    if (starting) {
+      assert.equal(data.first_assignment.bot_id, "new");
+      assert.deepEqual(data.first_assignment.role_fields, ["name", "description", "instructions", "capabilities"]);
+      assert.deepEqual(data.first_assignment.task_fields, ["project", "instruction", "summary"]);
+      assert.match(data.first_assignment.direct, /explicit solo/);
+      assert.match(data.first_assignment.delegate, /intermediate results/);
+    } else assert.equal(data.first_assignment, undefined);
+    if (data.deliveries.length) assert.match(data.revision_rule, /request_project even when it equals project/);
     assert.deepEqual(data.coordination, {
       direct: ["simple_answer", "conversation", "status", "clarification", "solo_request"],
       multi_step: {tool:"delegate", channel:"public", create_with:"new", can_reuse:!starting},
