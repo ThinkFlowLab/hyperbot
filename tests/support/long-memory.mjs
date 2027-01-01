@@ -77,10 +77,21 @@ function judgeBackoff(headers, attempt) {
   const ms = headers.get("retry-after-ms");
   const seconds = headers.get("retry-after");
   const hint = ms ?? seconds;
-  if (hint === null) return 1000 * 2 ** attempt;
+  if (hint === null) return 5000 * 3 ** attempt;
   if (!/^\d+(?:\.\d+)?$/.test(hint)) return;
   const wait = Math.ceil(Number(hint) * (ms === null ? 1000 : 1));
   if (wait <= 20_000) return wait;
+}
+
+// Keep the four independent Bot runs, but let only one grade use the endpoint
+// at a time. Hold the slot through backoff so other workers cannot pile on.
+export function createGrader(model, retries) {
+  let tail = Promise.resolve();
+  return content => {
+    const verdict = tail.then(() => judge(model, content, retries));
+    tail = verdict.then(() => {}, () => {});
+    return verdict;
+  };
 }
 
 export async function judge(model, content, retries = {}) {
@@ -158,6 +169,7 @@ export async function evaluate(t, folder, full, model, {
   const { client } = await launchStack(t, { model, database, profile,
     env: { server: { HYPERBOT_MAX_ACTIVE_RUNS: "4" } } });
   const judgeFailures = {}, judgeRetries = {}, runFailures = {}, deadlines = {};
+  const grade = createGrader(model, judgeRetries);
   const stats = Object.fromEntries(categories.map(k => [k, { correct: 0, total: 0, runErrors: 0, judgeErrors: 0 }]));
   await Promise.all(Array.from({ length: 4 }, async () => {
     while (queue.length) {
@@ -179,7 +191,7 @@ export async function evaluate(t, folder, full, model, {
           continue;
         }
         status = "judgeErrors";
-        const verdict = await judge(model, prompt(templates, q, result.output), judgeRetries);
+        const verdict = await grade(prompt(templates, q, result.output));
         if (verdict.error) {
           bucket.judgeErrors++;
           judgeFailures[verdict.error] = (judgeFailures[verdict.error] ?? 0) + 1;

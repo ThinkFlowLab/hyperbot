@@ -318,3 +318,31 @@ test("same-turn private and group update vectors remain eligible before model se
     assert.deepEqual(eligibleStatements(records.join("\n"), group), records);
   }
 });
+
+test("concurrent LongMemEval answers wait behind a throttled grade, including its retry", async t => {
+  const { createGrader } = await import("../support/long-memory.mjs");
+  const calls = [];
+  const first = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    calls.push(JSON.parse(init.body).messages[0].content);
+    if (calls.length === 1) return first.promise;
+    return Response.json({ choices: [{ message: { content: calls.length === 2 ? "No" : "Yes" } }] });
+  });
+  const retries = {};
+  const grade = createGrader({ url: "https://example.invalid" }, retries);
+  const a = grade("a"), b = grade("b");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ["a"]);
+  first.resolve(new Response("", { status: 429, headers: { "retry-after-ms": "1" } }));
+  assert.deepEqual(await Promise.all([a, b]), [{ correct: false }, { correct: true }]);
+  assert.deepEqual(calls, ["a", "a", "b"]);
+  assert.deepEqual(retries, { http_429: 1 });
+});
+
+test("a rejected LongMemEval grade releases the queue for the next answer", async t => {
+  const { createGrader } = await import("../support/long-memory.mjs");
+  const grade = createGrader({ url: "https://example.invalid" }, {});
+  t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ message: { content: "Yes" } }] }));
+  await assert.rejects(grade(1n), TypeError);
+  assert.deepEqual(await grade("next"), { correct: true });
+});
