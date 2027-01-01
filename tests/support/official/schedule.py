@@ -1,22 +1,25 @@
-"""One plan per run. Shard only the weekly pass, retaining first-attempt coverage."""
+"""One plan per run. Shard the selected IDs, retaining first-attempt coverage."""
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import sys
 
-# Pinned eligible size, daily sample, maximum weekly shard, fixed daily controls.
-BANKS = {"tau2": (40, 6, 20, 2), "appworld": (168, 12, 24, 3), "terminal": (4, 2, 4, 1),
-         "atlas": (7, 3, 7, 1), "locomo": (1986, 32, 72, 8), "assistantbench": (33, 4, 17, 1)}
+# Pinned eligible size, daily sample, maximum shard, fixed daily controls.
+BANKS = {"tau2": (40, 26, 20, 2), "appworld": (168, 72, 24, 3), "terminal": (4, 3, 4, 1),
+         "atlas": (7, 6, 7, 1), "locomo": (1986, 200, 72, 8), "assistantbench": (33, 16, 17, 1)}
 
 
 def plan(full, day):
     tasks = []
     for track, (size, count, chunk, fixed) in BANKS.items():
-        for start in range(0, size if full else 1, chunk):
-            rotating = count - fixed
-            tasks.append(dict(track=track, pool=size, offset=start if full else day * rotating % (size - fixed),
-                              fixed=0 if full else fixed, count=min(chunk, size - start) if full else count))
+        indices = list(range(size))
+        if not full:
+            width = count - fixed
+            indices = indices[:fixed] + [fixed + (day * width + i) % (size - fixed) for i in range(width)]
+        for start in range(0, len(indices), chunk):
+            shard = indices[start:start + chunk]
+            tasks.append(dict(track=track, pool=size, offset=start, count=len(shard), indices=shard))
     return dict(mode="weekly" if full else "sample", include=tasks)
 
 
@@ -32,15 +35,15 @@ def merge(spec, root):
             if not path.is_file():
                 continue
             doc = json.loads(path.read_text())
-            anchor = job["fixed"]
-            allowed = set(range(anchor)) | {anchor + (job["offset"] + i) % (size - anchor)
-                                           for i in range(job["count"] - anchor)}
+            allowed = set(job["indices"])
             if (doc["track"] != track or doc["pool"] != size or doc["selected"] != job["count"]
                     or doc["model"] != "deepseek-flash" or doc["version"] != 1):
                 raise ValueError("Unexpected shard")
             for case in doc["cases"]:
                 allowed.remove(case["index"])
                 results.append(case)
+        if len({case["index"] for case in results}) != len(results):
+            raise ValueError("Duplicate case across shards")
         if len(results) != total:
             incomplete = True
         report = dict(version=1, track=track, pool=size, mode=spec["mode"], selected=total,

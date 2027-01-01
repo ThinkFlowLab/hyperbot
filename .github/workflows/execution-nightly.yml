@@ -144,7 +144,7 @@ jobs:
     env:
       HYPERBOT_TEST_PYTHON: python
       TRACK: ${{ matrix.track }}
-      FIXED: ${{ matrix.fixed }}
+      BANK_INDICES: ${{ toJSON(matrix.indices) }}
       OFFSET: ${{ matrix.offset }}
       COUNT: ${{ matrix.count }}
       POOL: ${{ matrix.pool }}

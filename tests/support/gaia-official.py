@@ -28,7 +28,7 @@ BATCH_ERRORS = ("tool_arguments_invalid", "tool_arguments_shape", "tool_call_id"
 LAST_CALL = re.compile("|".join(BATCH_ERRORS) + r"|model_(?:(?:http|provider)_[45][0-9]{2}|timeout|transport|context_overflow|api_error)|output_truncated|empty_response|no_call|denied|unreported|measured|missing_usage")
 
 
-SAMPLE_LEVELS = {1: 11, 2: 17, 3: 5}
+SAMPLE_LEVELS = {1: 32, 2: 52, 3: 15}
 
 
 def selected_levels():

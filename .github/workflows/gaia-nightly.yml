@@ -91,13 +91,13 @@ jobs:
             "$RUNNER_TEMP/gaia-asr/bin/python" tests/support/gaia-with-audio.py node --test apps/chat/test/gaia-official.browser.mjs; then
             shopt -s nullglob
             receipts=("$HYPERBOT_GAIA_OFFICIAL_DIR"/outcomes/*.json)
-            echo "::error::GAIA browser execution failed after writing ${#receipts[@]}/${{ env.BENCH_MODE == 'sample' && 33 || 165 }} case receipts."
+            echo "::error::GAIA browser execution failed after writing ${#receipts[@]}/${{ env.BENCH_MODE == 'sample' && 99 || 165 }} case receipts."
             exit 1
           fi
       - name: Publish aggregate metrics and enforce the score gate
         id: score
         env:
-          HYPERBOT_GAIA_MIN_CORRECT: ${{ env.BENCH_MODE == 'sample' && '28' || '137' }}
+          HYPERBOT_GAIA_MIN_CORRECT: ${{ env.BENCH_MODE == 'sample' && '84' || '137' }}
         run: |
           python tests/support/gaia-official.py score "$HYPERBOT_GAIA_OFFICIAL_DIR"
           python tests/support/check-gaia-gate.py "$HYPERBOT_GAIA_OFFICIAL_DIR/summary.json"

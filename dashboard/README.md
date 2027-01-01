@@ -13,14 +13,16 @@ The E2E tab also shows the last seven UTC days of reported HX and HB scenarios f
 Coverage lists linked test suites separately from V8 measurements. The build checks the local checkout for colocated suites, direct workspace imports and known Python and dynamic plugin entry points. Expand a file count to inspect the evidence. This scan cannot prove that code ran or find every indirect dependency. A missing link or measurement is unknown. Measured 0% means the report included executable lines with no hits.
 Coverage uses the LCOV report from successful unit and SDK system tests on `main`, scoped to the JavaScript files under `packages/**/dist/` included by V8.
 
+The eight public banks in the daily sample cover 590 questions across three workflows. The weekly pass covers 2,903. Both counts exclude repository, execution and product regression checks.
+
 Nightly Bench separates daily samples from weekly full runs in the latest 12 scheduled workflow runs. The dashboard workflow applies the base patch first, then `benchmark-rotation.patch` against the same pinned upstream tree. After reruns only the latest attempt qualifies. Missing artifacts have no score.
 
 | Family | Daily selection | Sunday in China |
 | --- | --- | --- |
-| Long tasks and tools | τ² 6, AppWorld 12, MCP-Atlas 3 | 40, 168, 7 |
-| Memory and context | LongMemEval_S 84 across seven categories, LoCoMo 32 | 500, 1,986 |
-| Research and reasoning | GAIA 2023 validation 33, AssistantBench 4 | 165, 33 |
-| Engineering and delivery | Terminal-Bench 2, four repository issues, category samples from the execution bank | 4, 8, 58 |
+| Long tasks and tools | τ² 26, AppWorld 72, MCP-Atlas 6 | 40, 168, 7 |
+| Memory and context | LongMemEval_S 168 across seven categories, LoCoMo 200 | 500, 1,986 |
+| Research and reasoning | GAIA 2023 validation 99, AssistantBench 16 | 165, 33 |
+| Engineering and delivery | Terminal-Bench 3, four repository issues, category samples from the execution bank | 4, 8, 58 |
 | Product regression checks | Two adapted long-horizon fixtures per domain on each arm, 13 GAIA-inspired browser checks, 72 synthetic memory checks | 15 per arm, 90, 115 |
 
 Public task performance and product regression checks serve different decisions. Keep the 42 published execution tasks separate from the 16 local delivery, coding and approval checks. The adapted long-horizon suite compares continuation on and off, duplicate writes, steering, recovery and progress. GAIA-inspired browser tests cover product interactions. Each daily sample rotates one case per interaction type, including clarification and denial. The ten standalone reasoning prompts remain available locally. Synthetic memory keeps all 50 capture inputs as prerequisites for recall. The 85 deterministic state cases run in unit CI only.
