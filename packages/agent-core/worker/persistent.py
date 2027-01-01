@@ -205,12 +205,20 @@ class ResumeWindowRail(DeepAgentRail):
 
 
 class EvidenceFinalizationRail(DeepAgentRail):
+    def __init__(self, state=None):
+        super().__init__()
+        self._state = state
+
     def init(self, agent):
         # The published rail is part of the PersistentAgent fingerprint. Configure
         # Agent Core's own final model call in both the current and derived config.
         agent.deep_config.on_max_iterations = "final_answer"
         if agent.react_agent is not None:
             agent.react_agent.config.on_max_iterations = "final_answer"
+
+    async def before_model_call(self, ctx):
+        if ctx.extra.get("_finalizing_max_iterations") and self._state is not None:
+            self._state["finalized_at_limit"] = True
 
 
 class TurnBudgetRail(DeepAgentRail):
@@ -492,7 +500,7 @@ def build_host_gate(params, context):
 
 
 register_rail_provider(HOST_GATE, build_host_gate)
-register_rail_provider(EVIDENCE_FINALIZATION, lambda _params, _context: EvidenceFinalizationRail())
+register_rail_provider(EVIDENCE_FINALIZATION, lambda _params, context: EvidenceFinalizationRail(context.extras.get(EVIDENCE_FINALIZATION)))
 register_rail_provider(TURN_BUDGET, lambda params, _context: TurnBudgetRail(params["max_iterations"]))
 register_rail_provider(DISCOVERY_RAIL, lambda params, context: HostToolDiscoveryRail(
     **params, **context.extras[DISCOVERY_RAIL], host=context.ports.commit))
@@ -937,6 +945,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             history = {key: data.pop(key) for key in ("history_summaries", "prior_turns") if key in data}
             prefix = history_messages(history.get("history_summaries"), history.get("prior_turns", []))
             query = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        finalization_state = {}
         context = PersistentBuildContext(
             execution=execution,
             session=create_agent_session(session_id=execution.session_id, card=spec.card, checkpointer=NoopCheckpointer()),
@@ -951,7 +960,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     },
                     REPLY_PACING: (request, spec.model, host, progress, confirmation is not None),
                     RESUME_WINDOW: confirmation is not None,
-                    HOST_HISTORY: (request, spec, query, grant, confirmation is not None)},
+                    HOST_HISTORY: (request, spec, query, grant, confirmation is not None),
+                    EVIDENCE_FINALIZATION: finalization_state},
         )
         room_key = f"pa:{request.bot.id}:{execution.session_id}:hyperbot_room"
         if confirmation is None:
@@ -1074,4 +1084,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         text = visible_text("".join(candidates[ref] for ref in output_refs or ()))
         if not text.strip():
             raise RuntimeError("PersistentAgent did not commit an answer")
-        return {"output": text}
+        reply = {"output": text}
+        if finalization_state.get("finalized_at_limit"):
+            reply["finalizedAtLimit"] = True
+        return reply

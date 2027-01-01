@@ -7,7 +7,7 @@ const validators = new Ajv2020().addSchema(schema);
 
 type RunEnvelope = Pick<ExecutionRequest, "protocol" | "runId">;
 type Continuation = RunEnvelope & { continuation: string; persistent?: NativeToolResume | null };
-type Answer = RunEnvelope & { output: string };
+type Answer = RunEnvelope & { output: string; finalizedAtLimit?: boolean };
 type Pause = RunEnvelope & { continuation: string; tools: WorkerToolCall[] };
 type WorkerError = { error: string };
 

@@ -1,5 +1,5 @@
 import type { LocalHarnesses } from "./local-harness.js";
-import type { AgentRuntime, ArtifactStore, ProgressPolicy, ContextCompressor, MemoryCapture, MemoryRetriever, MemoryStore,
+import type { AgentRuntime, ArtifactStore, ContinuationPolicy, ProgressPolicy, ContextCompressor, MemoryCapture, MemoryRetriever, MemoryStore,
   ResolveRunHooks, SchedulePoller, ScheduleRunner, SteeringPolicy } from "@hyperbot/core";
 import type { RunFailureStage } from "@hyperbot/contracts";
 import { MemoryArtifactStore } from "@hyperbot/persistence/artifacts";
@@ -30,6 +30,7 @@ export interface ExecutionSessionOptions extends RunToolOptions {
   nativeFinalization?: "final_answer";
   nativeToolIterations?: number;
   progressPolicy?: ProgressPolicy;
+  continuationPolicy?: ContinuationPolicy;
   store: RuntimeStore;
   runtime: AgentRuntime;
   compressor: ContextCompressor;
@@ -55,7 +56,7 @@ export interface ExecutionReports {
 }
 
 export function createExecutionSession({ store, localHarnesses, queueFactory = createQueue, agentStateChannel, runtime, compressor, memories, retriever,
-  memoryCapture, memoryCaptureRunner, resolveRunHooks, steeringPolicy, replyPacing, nativeWindowTokens, nativeFinalization, nativeToolIterations, progressPolicy, clock = Date.now, schedulePollMs, scheduleSource, scheduleRunner,
+  memoryCapture, memoryCaptureRunner, resolveRunHooks, steeringPolicy, replyPacing, nativeWindowTokens, nativeFinalization, nativeToolIterations, progressPolicy, continuationPolicy, clock = Date.now, schedulePollMs, scheduleSource, scheduleRunner,
   shutdownDrainMs = 5_000, maxActiveRuns, connector, computers: installedComputers, artifacts = new MemoryArtifactStore(),
   ...toolOptions }: ExecutionSessionOptions, reports: ExecutionReports = {}) {
   const features = store.features;
@@ -82,7 +83,7 @@ export function createExecutionSession({ store, localHarnesses, queueFactory = c
       else reports.queueError?.(error, code, stage);
     }, tools, artifacts, maxActiveRuns, agentState, desktopTools, resolveRunHooks, agentState ? steeringPolicy : undefined,
     agentState && replyPacing === "adaptive-v1" ? replyPacing : undefined, agentState ? nativeWindowTokens : undefined,
-    agentState ? nativeFinalization : undefined, agentState ? nativeToolIterations : undefined, localHarnesses, progressPolicy, clock);
+    agentState ? nativeFinalization : undefined, agentState ? nativeToolIterations : undefined, localHarnesses, progressPolicy, clock, continuationPolicy);
 
   let schedules: BackgroundRunner | undefined;
   let preparation: Promise<void> | undefined;

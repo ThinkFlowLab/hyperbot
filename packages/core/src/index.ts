@@ -629,3 +629,4 @@ export class KeywordMemories implements MemoryRetriever {
 export { usageServices, type ModelBudgetGrant, type ModelUsageLimit, type ModelUsagePolicy, type ModelUsageScope } from "./usage.js";
 
 export * from "./run-progress.js";
+export * from "./run-continuation.js";

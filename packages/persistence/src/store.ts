@@ -8,7 +8,7 @@ import type { ExpiredApprovalSummary, SavedLocation, GroupSettings, GroupSetting
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
 import { memoryIndexTerms, type SubagentCommand } from "@hyperbot/core";
-import type { Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, TrajectoryRun } from "@hyperbot/contracts";
+import type { ContinuationCheckpoint, ContinuationToolReceipt, Subagent, GroupRouteDecision, TrajectoryQuery, TrajectoryReport, TrajectoryRun } from "@hyperbot/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
@@ -47,7 +47,7 @@ import { defaultBotInstructions, isTerminal, type ActionInboxEvent, type ActionR
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
   type ModelCallPurpose, type RunFailureStage, type RunOutputChange, type RunProgressKind, type RunProgressUpdate, type UsageDimension, type RunState, type RunSummary,
   type Schedule, type ScheduleOccurrence, type ToolDefinition, type Turn, type WebhookReceipt, type WorkerToolCall } from "@hyperbot/contracts";
-import { conversationScheduleTool, evaluateProgressUpdate, materializeContext, type ProgressPolicy, type StoredProgressEntry, type ApplicationSubject, type MemoryStore, type ResultPublisher,
+import { conversationScheduleTool, evaluateProgressUpdate, formatContinuationNotice, materializeContext, redactProgressText, type ProgressPolicy, type ToolCallFingerprint, type StoredProgressEntry, type ApplicationSubject, type MemoryStore, type ResultPublisher,
   type ToolContext, type ToolScope } from "@hyperbot/core";
 import { failureStage, prefixInvalidations, runTrace, type DiagnosticActivity, type DiagnosticObserver } from "./run-diagnostics.js";
 
@@ -221,7 +221,7 @@ const visibleRunFilter = `(NOT EXISTS (SELECT 1 FROM host_executions WHERE run_i
     WHERE conversation_id = runs.group_id AND kind = 'user' AND member_id = ? AND left_at IS NULL))
 )`;
 const visibleRunFeed = `${visibleRunFilter}
-  AND (? OR runs.group_id IS NULL) AND (events.kind <> 'run.delivery_changed' OR runs.owner_id = ?)`;
+  AND (? OR runs.group_id IS NULL) AND events.kind <> 'run.continuation_checkpoint' AND (events.kind <> 'run.delivery_changed' OR runs.owner_id = ?)`;
 type ReplyDeliveryStatus = ResultDelivery["status"];
 // After a handoff, the receiving Bot owns publication of the final reply.
 const automationReplyStatus = `(SELECT CASE WHEN result.message_id IS NULL THEN 'pending' ELSE 'published' END
@@ -4889,6 +4889,91 @@ export class Store implements MemoryStore {
     if (existing) this.writeRunOutput(runId, existing, existing.revision + 1, null, null);
   }
 
+  latestContinuationCheckpoint(runId: string): ContinuationCheckpoint | undefined {
+    const row = this.db.get<{ payload: string }>(
+      "SELECT payload FROM events WHERE run_id = ? AND kind = 'run.continuation_checkpoint' ORDER BY id DESC LIMIT 1",
+      runId,
+    );
+    return row ? (JSON.parse(row.payload) as ContinuationCheckpoint) : undefined;
+  }
+
+  hasDeniedAction(runId: string, attempt: number): boolean {
+    return !!this.db.get(
+      "SELECT 1 FROM tool_calls WHERE run_id = ? AND attempt = ? AND status = 'denied' LIMIT 1",
+      runId, attempt,
+    );
+  }
+
+  recentToolFingerprints(runId: string, attempt: number, limit = 16): ToolCallFingerprint[] {
+    const rows = this.db.all<{ name: string; parameters: string; status: string; content: string | null }>(`
+      SELECT name, parameters, status, content FROM tool_calls
+      WHERE run_id = ? AND attempt = ? AND status IN ('complete', 'failed')
+      ORDER BY rowid DESC LIMIT ?
+    `, runId, attempt, limit).reverse();
+    return rows.map((row) => ({
+      name: row.name,
+      argsHash: createHash("sha256").update(row.parameters ?? "").digest("hex").slice(0, 16),
+      resultHash: createHash("sha256").update(`${row.status}:${row.content ?? ""}`).digest("hex").slice(0, 16),
+      ok: row.status === "complete",
+    }));
+  }
+
+  buildContinuationCheckpoint(run: ClaimedRun, nextRound: number, maxRounds: number, previousSummary: string): ContinuationCheckpoint {
+    const attempt = run.attempt ?? 0;
+    const progressUpdates = this.progressUpdatesFor(run.id).slice(-8).map((u) => u.text);
+    const toolRows = this.db.all<{ name: string; effect: string | null; status: string; content: string | null }>(`
+      SELECT name, effect, status, content FROM tool_calls
+      WHERE run_id = ? AND attempt = ? AND status IN ('complete', 'failed')
+      ORDER BY rowid DESC LIMIT 16
+    `, run.id, attempt).reverse();
+    const completedTools: ContinuationToolReceipt[] = toolRows.map((row) => ({
+      name: row.name,
+      ...(row.effect ? { effect: row.effect as ContinuationToolReceipt["effect"] } : {}),
+      ok: row.status === "complete",
+      summary: redactProgressText((row.content ?? "").slice(0, 320)),
+    }));
+    const steering = this.steering.list(run, attempt).slice(-8).map((item) => item.text.slice(0, 1000));
+    const artifactNames = this.db.all<{ name: string }>(
+      "SELECT name FROM artifacts WHERE run_id = ? ORDER BY rowid DESC LIMIT 8",
+      run.id,
+    ).map((r) => r.name.slice(0, 160));
+    return {
+      round: nextRound,
+      maxRounds,
+      previousSummary: previousSummary.slice(0, 2000).toWellFormed(),
+      progressUpdates,
+      completedTools,
+      steering,
+      artifactNames,
+    };
+  }
+
+  continueRun(run: ClaimedRun, checkpoint: ContinuationCheckpoint, policy?: ProgressPolicy): boolean {
+    let continued = false;
+    this.db.transaction(() => {
+      const current = this.runRecord(run.id);
+      if (!current || current.state !== "running" || !this.authorized(current)) return;
+      if (!this.db.get("SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?", run.id, run.leaseId)) return;
+      this.db.cached("UPDATE runs SET state = 'queued' WHERE id = ? AND state = 'running'").run(run.id);
+      this.db.cached("DELETE FROM agent_requests WHERE run_id = ? AND attempt = ?").run(run.id, run.attempt ?? 0);
+      this.db.cached("DELETE FROM agent_windows WHERE run_id = ? AND attempt = ?").run(run.id, run.attempt ?? 0);
+      this.tools.clearPause(run.id);
+      this.db.cached("DELETE FROM context_snapshots WHERE run_id = ? AND execution_id = ?").run(run.id, run.leaseId);
+      this.db.cached("INSERT INTO events (run_id, state, at, kind, reference_id, payload) VALUES (?, '', ?, 'run.continuation_checkpoint', ?, ?)")
+        .run(run.id, new Date().toISOString(), String(checkpoint.round), JSON.stringify(checkpoint));
+      this.addEvent(run.id, "queued", true);
+      continued = true;
+    });
+    if (continued) {
+      this.recordRunProgress(run.id, {
+        kind: "plan_change",
+        text: formatContinuationNotice(checkpoint),
+        dedupeKey: `continuation:round:${checkpoint.round}`,
+      }, policy);
+    }
+    return continued;
+  }
+
   recordRunProgress(
     runId: string,
     input: { kind: RunProgressKind; text: string; dedupeKey?: string; nowMs?: number },
@@ -5085,7 +5170,7 @@ export class Store implements MemoryStore {
     if (latest - cursor <= 256) {
       return this.db.all<RunEventRow>(`
         SELECT ${eventColumns} FROM events CROSS JOIN runs ON runs.id = events.run_id
-        WHERE events.id > ? AND events.id <= ? AND runs.conversation_id = ? AND kind <> 'run.delivery_changed'
+        WHERE events.id > ? AND events.id <= ? AND runs.conversation_id = ? AND kind NOT IN ('run.delivery_changed', 'run.continuation_checkpoint')
         ORDER BY events.id LIMIT ?
       `, cursor, latest, conversationId, eventPageSize).map(publicRunEvent);
     }
@@ -5130,7 +5215,7 @@ export class Store implements MemoryStore {
   private readRunEvents(scope: string, id: string, cursor: number, includeDeliveries: boolean, limit: number): RunEvent[] {
     return this.db.all<RunEventRow>(`
       SELECT ${eventColumns} FROM events
-      WHERE ${scope} AND events.id > ? AND (? OR kind <> 'run.delivery_changed') ORDER BY events.id LIMIT ?
+      WHERE ${scope} AND events.id > ? AND kind <> 'run.continuation_checkpoint' AND (? OR kind <> 'run.delivery_changed') ORDER BY events.id LIMIT ?
     `, id, cursor, Number(includeDeliveries), limit).map(publicRunEvent);
   }
 
