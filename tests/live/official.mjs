@@ -59,7 +59,8 @@ const extension = join(dir, "extension.mjs");
 const moduleUrl = pathToFileURL(resolve("tests/support/official/adapter.mjs"));
 writeFileSync(extension, `import {adapter} from "${moduleUrl}";export default adapter("http://127.0.0.1:${server.address().port}", "${token}")`);
 const profile = join(dir, "profile.json");
-writeFileSync(profile, JSON.stringify({ base: "personal", extensions: [extension], disableFeatures: ["bundled-tools", "bot-creation"] }));
+// Personal bundles report_progress with the built-in tools. Keep that capability on.
+writeFileSync(profile, JSON.stringify({ base: "personal", extensions: [extension] }));
 
 function environment() {
   const child = spawn(python, ["-P","-u", script], { env, stdio: ["pipe", "pipe", "ignore"] });
