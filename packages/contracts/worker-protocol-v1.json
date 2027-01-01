@@ -123,6 +123,18 @@
           "title": "Output",
           "type": "string"
         },
+        "finalizedAtLimit": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finalizedatlimit"
+        },
         "type": {
           "const": "result",
           "title": "Type",
@@ -567,6 +579,115 @@
       "title": "Continuation",
       "type": "object"
     },
+    "ContinuationCheckpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "round": {
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Round",
+          "type": "integer"
+        },
+        "maxRounds": {
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Maxrounds",
+          "type": "integer"
+        },
+        "previousSummary": {
+          "maxLength": 4000,
+          "title": "Previoussummary",
+          "type": "string"
+        },
+        "progressUpdates": {
+          "items": {
+            "maxLength": 320,
+            "type": "string"
+          },
+          "maxItems": 12,
+          "title": "Progressupdates",
+          "type": "array"
+        },
+        "completedTools": {
+          "items": {
+            "$ref": "#/$defs/ContinuationToolReceipt"
+          },
+          "maxItems": 24,
+          "title": "Completedtools",
+          "type": "array"
+        },
+        "steering": {
+          "items": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "maxItems": 12,
+          "title": "Steering",
+          "type": "array"
+        },
+        "artifactNames": {
+          "items": {
+            "maxLength": 160,
+            "type": "string"
+          },
+          "maxItems": 12,
+          "title": "Artifactnames",
+          "type": "array"
+        }
+      },
+      "required": [
+        "round",
+        "maxRounds",
+        "previousSummary"
+      ],
+      "title": "ContinuationCheckpoint",
+      "type": "object"
+    },
+    "ContinuationToolReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "effect": {
+          "anyOf": [
+            {
+              "enum": [
+                "read",
+                "write",
+                "user_input",
+                "desktop",
+                "handoff"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Effect"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "summary": {
+          "maxLength": 400,
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "ok",
+        "summary"
+      ],
+      "title": "ContinuationToolReceipt",
+      "type": "object"
+    },
     "ErrorFrame": {
       "additionalProperties": false,
       "properties": {
@@ -887,6 +1008,17 @@
           ],
           "default": null,
           "title": "Teamdrafts"
+        },
+        "continuationCheckpoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContinuationCheckpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "nativeWindowTokens": {
           "anyOf": [
@@ -4568,6 +4700,18 @@
           "pattern": "[^\t-\r\u001c- \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]",
           "title": "Output",
           "type": "string"
+        },
+        "finalizedAtLimit": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finalizedatlimit"
         }
       },
       "required": [

@@ -915,6 +915,23 @@ export interface RunHooks {
   deniedTools: string[];
 }
 
+export interface ContinuationToolReceipt {
+  name: string;
+  effect?: ToolDefinition["effect"];
+  ok: boolean;
+  summary: string;
+}
+
+export interface ContinuationCheckpoint {
+  round: number;
+  maxRounds: number;
+  previousSummary: string;
+  progressUpdates: string[];
+  completedTools: ContinuationToolReceipt[];
+  steering: string[];
+  artifactNames: string[];
+}
+
 export interface ExecutionRequest extends ContextModelInput {
   runHooks?: RunHooks;
   protocol: 1;
@@ -941,6 +958,7 @@ export interface ExecutionRequest extends ContextModelInput {
   nativeFinalization?: "final_answer";
   nativeToolIterations?: number;
   teamDrafts?: { author: string; output?: string; status: "available" | "unavailable" }[];
+  continuationCheckpoint?: ContinuationCheckpoint;
 }
 
 export interface WorkerToolCall {
@@ -966,7 +984,7 @@ export interface NativeToolResume {
 export type ExecutionResult = {
   protocol: 1;
   runId: string;
-} & ({ output: string } | { routed: true } | { continuation: string; tools: WorkerToolCall[]; durable?: true });
+} & ({ output: string; finalizedAtLimit?: boolean } | { routed: true } | { continuation: string; tools: WorkerToolCall[]; durable?: true });
 
 export const isTerminal = (state: RunState): boolean =>
   state === "succeeded" || state === "failed" || state === "interrupted" || state === "cancelled";

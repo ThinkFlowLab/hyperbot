@@ -76,3 +76,15 @@ export function nativeToolIterationsPlugin(iterations: number | "unlimited"): Hy
     activate(host) { host.provide(nativeToolIterations, iterations); },
   };
 }
+
+export const nativeContinuationRounds = pluginService<number>("agent-core-continuation-rounds");
+
+export function nativeContinuationRoundsPlugin(maxRounds: number): HyperbotPlugin {
+  if (!Number.isSafeInteger(maxRounds) || maxRounds < 0 || maxRounds > 16) {
+    throw new Error("Agent Core continuation rounds must be an integer between 0 and 16");
+  }
+  return {
+    id: nativeContinuationRounds.id, version: "1", provides: [nativeContinuationRounds],
+    activate(host) { host.provide(nativeContinuationRounds, maxRounds); },
+  };
+}
