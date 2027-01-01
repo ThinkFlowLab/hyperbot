@@ -223,7 +223,7 @@ test("a persisted public relay uses one model call per speaker", { timeout: 4500
   const group = await client.createGroup("Relay");
   for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
   const { runs: [first] } = await client.postGroupMessage(group.id, {
-    input: "@Atlas 接力，每人只发一行。点名 Reviewer 接棒。不用工具，不访问文件。",
+    input: "@Atlas 接力，每人只发一行。点名 Reviewer 接棒。不用工具，不访问文件。", replyOptions: { toolMode: "text" },
   }, randomUUID());
   await client.waitForRun(first.id, undefined, t.signal);
   const invited = (await client.groupChat(group.id)).runs.find(r => r.invitationMessageId);
