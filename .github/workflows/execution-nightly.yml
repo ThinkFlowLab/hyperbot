@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        track: [execution, repository]
+        track: [execution, repository, long-horizon]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 155
@@ -43,6 +43,19 @@ jobs:
       - run: python tests/support/prepare-ci.py --office
       - run: python -m pip install pyarrow==21.0.0
       - run: docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
+        if: matrix.track != 'long-horizon'
+      - name: Verify long-horizon benchmark controls before using model credentials
+        if: matrix.track == 'long-horizon'
+        run: node --test tests/unit/long-horizon-score.test.mjs tests/st/long-horizon-benchmark.test.mjs
+      - name: Run multi-domain long-horizon benchmark (tau2, appworld, terminal)
+        if: matrix.track == 'long-horizon'
+        env:
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
+          DEEPSEEK_MODEL: deepseek-flash
+        run: |
+          test -n "$LLMBOTS_API_KEY"
+          umask 077
+          node --test tests/live/long-horizon-benchmark.mjs
       - name: Verify eight repository issues before using model credentials
         if: matrix.track == 'repository'
         env:

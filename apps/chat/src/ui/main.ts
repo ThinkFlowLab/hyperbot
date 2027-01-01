@@ -2391,7 +2391,7 @@ function runCard(current: Thread, run: Run, owned: boolean, replyFiles: readonly
   const action = inbox.filter(({ runId }) => runId === run.id);
   const artifacts = (current.artifacts.get(run.id) ?? []).filter((file) => !replyFiles.some(({ id }) => id === file.id));
   const pending = owned ? current.pendingDeliveries.get(run.id) ?? [] : [];
-  if (current.kind === "bot" && run.state === "succeeded" && !artifacts.length) return "";
+  if (current.kind === "bot" && run.state === "succeeded" && !artifacts.length) return runProgressTimeline(run);
   const liveStep = run.state === "running" ? currentSteps(current, run)?.activeStep ?? undefined : undefined;
   const displaySteps = owned && has("run-trajectory") && run.state !== "queued";
   const liveMeta = liveStep ? formatActiveStepMeta(liveStep) : "";
