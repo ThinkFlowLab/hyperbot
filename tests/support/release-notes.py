@@ -82,6 +82,29 @@ def benchmark(repo, sha):
         return "GAIA first pass unavailable for this commit."
 
 
+def cache_measurement(repo, sha, identifier, attempt):
+    # Recompute the weighted rates from the four warmed turns. Never print
+    # arbitrary strings from the uploaded report or reuse another attempt.
+    try:
+        report, = download(identifier, "deepseek-performance-baseline", "performance/history-prefix.json")
+        if (report["repo"] != repo or report["sha"] != sha or report["run"] != str(identifier)
+                or report["attempt"] != str(attempt) or report["calls"] != 12):
+            raise ValueError()
+        totals = [[0, 0], [0, 0]]
+        for row, (pair, enabled) in zip(report["samples"], [(0, 0), (0, 1), (1, 1), (1, 0)], strict=True):
+            count, cached = row["input"], row["cached"]
+            if (any(type(n) is not int for n in (row["pair"], row["enabled"], count, cached))
+                    or (row["pair"], row["enabled"]) != (pair, enabled)
+                    or not 0 <= cached <= count or not 0 < count <= 2**53 - 1):
+                raise ValueError()
+            totals[enabled][0] += cached
+            totals[enabled][1] += count
+        control, current = (cached / count for cached, count in totals)
+        return f"Warmed history cache hit rate (12 live calls, both orders) · default {current:.2%}, inline {control:.2%}."
+    except errors:
+        return "History cache measurement unavailable for this release attempt."
+
+
 def notes(repo, sha, identifier, attempt):
     link = f"https://github.com/{repo}/actions/runs/{identifier}/attempts/{attempt}"
     rows = ["## Candidate evidence", "", f"[Release checks]({link}) passed for [`{sha[:12]}`]"
@@ -91,6 +114,7 @@ def notes(repo, sha, identifier, attempt):
         for key, title in [("NIGHTLY_INTEGRATION", "Trusted integration"), ("NIGHTLY_GAIA", "GAIA")]:
             rows.append(f"- [{title}](https://github.com/{repo}/actions/runs/{int(os.environ[key])}) passed")
         return "\n".join(rows)
+    rows.extend([cache_measurement(repo, sha, identifier, attempt), ""])
     try:
         report, = download(identifier, "ci-gates-reports", "daily.json")
         if (report["repo"] != repo or report["sha"] != sha or report["run"]["id"] != identifier

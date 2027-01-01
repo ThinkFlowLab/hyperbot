@@ -142,5 +142,6 @@ jobs:
           path: |
             test-results/acceptance-deepseek.json
             test-results/performance/deepseek.json
+            test-results/performance/history-prefix.json
             test-results/diagnostics/deepseek.json
           if-no-files-found: ignore

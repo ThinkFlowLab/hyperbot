@@ -1,3 +1,4 @@
+import { mkdir, writeFile } from "node:fs/promises";
 import { historyOf, historyPrefix } from "../support/bot-call.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -130,4 +131,11 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
   const rates = warmCacheRates(rows);
   t.diagnostic(JSON.stringify({ live, model: name, calls, rows, rates }));
   assert.ok(rates.retained, "Expected warmed cache hits and at least 95% of the inline history hit rate");
+  if (live && process.env.GITHUB_ACTIONS === "true") {
+    const { GITHUB_SHA: sha, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, GITHUB_REPOSITORY: repo } = process.env;
+    await mkdir("test-results/performance", { recursive: true });
+    const samples = rows.map(({pair, enabled, final}) => ({pair, enabled, input:final.input, cached:final.cached}));
+    await writeFile("test-results/performance/history-prefix.json",
+      JSON.stringify({ sha, run, attempt, repo, calls, samples }));
+  }
 });
