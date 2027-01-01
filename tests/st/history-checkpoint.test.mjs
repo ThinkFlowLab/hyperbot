@@ -11,7 +11,7 @@ import { localAdmin } from "../../packages/persistence/dist/access.js";
 import { usageProfile } from "../support/usage.mjs";
 import { writeProfile } from "../support/profiles.mjs";
 
-async function setup(t, count, respond, { route = "small", dedicated, output, cap, auxiliary } = {}) {
+async function setup(t, count, respond, { route = "small", dedicated, output, cap, auxiliary, sandbox } = {}) {
   let chat, bot, database;
   const helpers = [], main = [];
   const stack = await nativeProduct(t, body => {
@@ -38,7 +38,17 @@ async function setup(t, count, respond, { route = "small", dedicated, output, ca
           store.releaseRunLease(lease);
         }
       } finally { store.close(); }
-      if (cap) return { HYPERBOT_PROFILE: await usageProfile(options.directory, { server: [{ period: "attempt", calls: cap }] }) };
+      if (cap) {
+        const profile = await usageProfile(options.directory, { server: [{ period: "attempt", calls: cap }] });
+        if (!sandbox) return { HYPERBOT_PROFILE: profile };
+        // Exercise the installed-image menu without launching a container.
+        const cli = join(options.directory, "docker");
+        await writeFile(cli, `#!/bin/sh
+[ "$1 $2" = "image inspect" ] || exit 1
+echo sha256:${"a".repeat(64)}
+`, { mode: 0o700 });
+        return { HYPERBOT_DOCKER_COMMAND: cli, HYPERBOT_PROFILE: profile };
+      }
       if (auxiliary) {
         const path = join(options.directory, "auxiliary.mjs");
         await writeFile(path, `import { auxiliaryModelsPlugin } from ${JSON.stringify(new URL("../../packages/execution/dist/index.js", import.meta.url).href)};
@@ -181,6 +191,19 @@ test("an explicit attempt budget leaves one call for the main reply and resumes 
   assert.match(main.at(-1).text, /Q89/);
   assert.ok(helpers.length > 12 && helpers.length < 24);
   assert.equal(helpers.filter(h => h.text.includes("START-SRC")).length, 1);
+});
+
+test("8K sandbox schemas leave room for the latest exchange and resumable history", { timeout: 45000 }, async t => {
+  const { helpers, send, main } = await setup(t, 42, keep, {
+    output: i => i === 41 ? "Latest exchange" : distinct(i), cap: 13, sandbox: true,
+  });
+  assert.ok((await send()).fallbackFrom);
+  assert.equal(helpers.length, 12);
+  assert.equal(main.length, 1);
+  assert.match(main[0].text, /sandbox_python/);
+  assert.match(main[0].text, /Latest exchange/);
+  assert.equal((await send()).fallbackFrom, undefined);
+  assert.match(main.at(-1).text, /Q89/);
 });
 
 test("a private checkpoint still saves progress at its own safety limit", { timeout: 35000 }, async t => {

@@ -329,7 +329,7 @@ test("steering a stalled opening line goes straight to the revised main request"
   assert.ok(JSON.stringify(main[0]).includes(receipt.id));
 });
 
-test("private dispatch answers instant status queries without disrupting active work and routes clear stop phrases to cancelRun", { timeout: 25000 }, async t => {
+test("private dispatch answers explicit status commands without disrupting active work and routes stop commands to cancelRun", { timeout: 25000 }, async t => {
   const started = Promise.withResolvers();
   const steered = Promise.withResolvers();
   let calls = 0;
@@ -347,24 +347,27 @@ test("private dispatch answers instant status queries without disrupting active 
   const { runs: [run] } = await client.postMessage(chat.id, { input: "请帮我整理本月账单", steerIfActive: true }, randomUUID());
   await started.promise;
 
-  // Ask for status naturally without disrupting the active run
-  const statusRes = await client.postMessage(chat.id, { input: "进展怎么样？", steerIfActive: true }, randomUUID());
+  // Only the explicit command can read status without interrupting the run.
+  const statusRes = await client.controlConversation(chat.id, "status", randomUUID());
   assert.deepEqual(statusRes.runs, []);
   assert.equal(statusRes.steering, undefined);
   assert.match(statusRes.reply.text, /还在处理中/);
   assert.doesNotMatch(statusRes.reply.text, /长程|续跑|第.*轮|continuation/i);
   assert.equal((await client.getRun(run.id)).state, "running");
 
-  // Conservative check: a sentence containing "stop" steers instead of cancelling
-  const steerRes = await client.postMessage(chat.id, { input: "stop using var and use const instead", steerIfActive: true }, randomUUID());
+  // Ordinary prose must follow the selected delivery mode, even for an old shortcut.
+  const steerRes = await client.postMessage(chat.id, { input: "/stop", steerIfActive: true }, randomUUID());
   assert.equal(steerRes.steering?.runId, run.id);
   assert.equal(steerRes.reply, undefined);
   await steered.promise;
   assert.equal((await client.getRun(run.id)).state, "running");
 
-  // Unambiguous stop phrase cancels the active run directly and confirms plainly
-  const stopRes = await client.postMessage(chat.id, { input: "先停下吧", steerIfActive: true }, randomUUID());
+  // Explicit stop cancels the active run directly and confirms plainly.
+  const stopRes = await client.controlConversation(chat.id, "cancel", randomUUID());
   assert.equal(stopRes.runs[0]?.state, "cancelled");
   assert.match(stopRes.reply.text, /已经停下来了/);
   assert.equal((await client.getRun(run.id)).state, "cancelled");
+  await assert.rejects(client.controlConversation(chat.id, "cancel", randomUUID()),
+    { status: 409, code: "steering_unavailable" });
+  assert.equal(calls, 2);
 });

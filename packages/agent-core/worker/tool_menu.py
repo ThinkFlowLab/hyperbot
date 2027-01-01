@@ -1,4 +1,4 @@
-"""Local first-turn hints for broad native tool menus. Never grant a tool here."""
+"""Present granted workflows on broad native menus."""
 
 import re
 
@@ -9,7 +9,6 @@ MIN_MENU = 16
 MIN_OPTIONAL = 5
 CONNECTOR_TOOL = re.compile(r"[A-Z][A-Z0-9]+_[A-Z0-9_]+|mcp_[A-Za-z0-9_-]+")
 APP_ACTION = re.compile(r"find_([a-z0-9_-]+)_tools")
-FOLLOW_UP = re.compile(r"again|continue|same|instead|repeat|that one|再|继续|刚才|改成|换成|上面|相同")
 
 # Select whole workflows. Do not separate a lookup from its continuation or
 # an approval from the delivery tool. Unrecognized extensions stay direct.
@@ -22,14 +21,11 @@ FAMILIES = {
     "schedule": ("schedule_follow_up",),
 }
 FAMILY = {name: family for family, names in FAMILIES.items() for name in names}
-HINTS = {
-    "code": r"python|bash|shell|sandbox|terminal|workspace|scratch|local file|script|coding|module|patch|calculat|compute|run code|沙箱|工作区|本地文件|代码|脚本|编程|计算|终端|命令",
-    "files": r"download|upload|attach|file|export|save|artifact|report|source|https?://|下载|上传|附件|文件|导出|保存|报告",
-    "office": r"\b(docx?|pptx?|xlsx?|pdf|word|excel)\b|powerpoint|slide|presentation|spreadsheet|document|演示|幻灯|表格|文档",
-    "agents": r"agent|delegate|specialist|reviewer|parallel|fork|代理|智能体|委派|并行|分工|复核",
-    "desktop": r"desktop|computer|browser|take.?over|桌面|电脑|接管|浏览器",
-    "schedule": r"schedule|remind|follow.up|recurring|tomorrow|daily|weekly|定时|提醒|稍后|明天|每天|每周|跟进",
-}
+
+# Keep the published discovery rail and its approval fingerprints stable.
+# The granted native actions below stay visible even on a short first turn.
+DIRECT = frozenset((*FAMILIES["agents"], *FAMILIES["schedule"], "local_bash",
+                    "local_apply_patch", "export_local_file", "save_text_artifact"))
 
 
 def optional_tools(request):
@@ -57,31 +53,10 @@ def optional_tools(request):
     return {name: families[name] for name in eligible if name in families}
 
 
-def preloaded_names(request, families):
-    if not families:
-        return ()
-    text = request.input.casefold()
-    # Follow-ups often omit the application or file type. Use recent requests,
-    # never tool output or retrieved content, and keep the scan bounded.
-    if FOLLOW_UP.search(text):
-        text += " " + " ".join(turn.input[:1024].casefold() for turn in request.history[-2:])
-    text += " " + request.bot.instructions.casefold()
-    active = {key for key, pattern in HINTS.items() if re.search(pattern, text, re.ASCII)}
-    words = set(re.findall(r"[a-z0-9_-]+", text))
-    for name, family in families.items():
-        if name in words or (family.startswith("app:") and family[4:] in words):
-            active.add(family)
-    if not active.intersection({"app:gmail", "app:outlook"}) and re.search(
-            r"\b(e-?mail|inbox)\b|邮件|邮箱|收件箱", text, re.ASCII):
-        active.update(("app:gmail", "app:outlook"))
-    if request.inputArtifacts or "office" in active:
-        active.add("code")
-    if "code" in active or "desktop" in active:
-        active.add("files")
-    selected = [name for name, family in families.items() if family in active]
-    # An explicitly requested automatic app or MCP action already has a
-    # stable schema. The rail intersects these names with its granted index.
-    exact = set(re.findall(r"[A-Za-z0-9_-]+", request.input))
-    selected.extend(t.name for t in request.tools if t.discovery == "auto"
-                    and t.name in exact and CONNECTOR_TOOL.fullmatch(t.name))
+def preloaded_names(families, *, has_files=False):
+    """Only host grants and attached inputs affect the first tool menu."""
+    selected = [name for name in families if name in DIRECT]
+    if has_files:
+        selected.extend(name for name, family in families.items()
+                        if family in ("code", "files") and name not in DIRECT)
     return tuple(selected)

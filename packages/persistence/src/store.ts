@@ -12,7 +12,7 @@ import type { ContinuationCheckpoint, ContinuationToolReceipt, Subagent, GroupRo
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { migrateReceipts, migrateCompactState, migrateGroupReplies, migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
+import { migrateReplyOptions, migrateReceipts, migrateCompactState, migrateGroupReplies, migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
 import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { schema, version as schemaVersion } from "./sqlite-schema.js";
 import { uploadMediaType } from "./artifact-media.js";
@@ -344,7 +344,7 @@ export class Store implements MemoryStore {
       this.db.exec(process.platform === "linux" ? "PRAGMA cache_size = -12288" : "PRAGMA cache_size = -16000");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps, migrateGroupReplies, migrateCompactState, migrateReceipts];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps, migrateGroupReplies, migrateCompactState, migrateReceipts, migrateReplyOptions];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -2540,42 +2540,44 @@ export class Store implements MemoryStore {
   }
 
   cancelRun(run: Run, expectedAttempt?: number, onlyIfQueued = false): { run: Run; stopped: { runId: string; pause?: ToolPause }[] } | "attempt_changed" {
-    return this.db.transaction(() => {
-      const stopped: { runId: string; pause?: ToolPause }[] = [];
-      const current = this.getRun(run.id)!;
-      if (expectedAttempt !== undefined && expectedAttempt !== (current.attempt ?? 0)) return "attempt_changed";
-      if (isTerminal(current.state) || (onlyIfQueued && current.state !== "queued")) return { run: current, stopped };
-      const coordinator = this.groupTeam.task(current.id)?.coordinatorId;
-      const root = this.getRun(coordinator ?? current.parentRunId ?? current.id)!;
-      const ids = [...this.groupTeam.draftIds(root.id), ...this.subagents(root).map(task => task.id), root.id, ...(root.childRunId ? [root.childRunId] : [])];
-      if (this.waitingPeer(root.id)) {
-        const peer = this.db.get<{ id: string }>("SELECT id FROM runs WHERE parent_run_id = ? AND group_id IS NULL AND conversation_id IS NOT NULL", root.id);
-        if (peer) ids.push(peer.id);
-      }
-      const descendants = this.db.all<{ id: string }>(`
-        WITH RECURSIVE descendants(id) AS (
-          SELECT child_run_id FROM host_tool_waits WHERE run_id = ? AND child_run_id IS NOT NULL AND cancelled = 0
-          UNION
-          SELECT w.child_run_id FROM host_tool_waits w JOIN descendants d ON w.run_id = d.id
-          WHERE w.child_run_id IS NOT NULL AND w.cancelled = 0
-        ) SELECT id FROM descendants
-      `, current.id);
-      ids.push(...descendants.map(({ id }) => id));
-      const uncertain = ids.some((id) => this.tools.hasUnconfirmedSideEffects(id));
-      const error = uncertain ? "tool_outcome_unknown" : "cancelled";
-      const abort = this.db.cached(`
-        UPDATE runs SET state = 'interrupted', error = ? WHERE id = ? AND state IN ('queued', 'running')
-      `);
-      for (const id of ids) {
-        if (!abort.run(error, id).changes) continue;
-        const pause = this.tools.pause(id);
-        this.interruptTools(id);
-        this.clearRunOutput(id);
-        this.addEvent(id, uncertain ? "interrupted" : "cancelled");
-        stopped.push({ runId: id, pause });
-      }
-      return { run: this.getRun(current.id)!, stopped };
-    });
+    return this.db.transaction(() => this.cancelRunInTransaction(run, expectedAttempt, onlyIfQueued));
+  }
+
+  private cancelRunInTransaction(run: Run, expectedAttempt?: number, onlyIfQueued = false) {
+    const stopped: { runId: string; pause?: ToolPause }[] = [];
+    const current = this.getRun(run.id)!;
+    if (expectedAttempt !== undefined && expectedAttempt !== (current.attempt ?? 0)) return "attempt_changed";
+    if (isTerminal(current.state) || (onlyIfQueued && current.state !== "queued")) return { run: current, stopped };
+    const coordinator = this.groupTeam.task(current.id)?.coordinatorId;
+    const root = this.getRun(coordinator ?? current.parentRunId ?? current.id)!;
+    const ids = [...this.groupTeam.draftIds(root.id), ...this.subagents(root).map(task => task.id), root.id, ...(root.childRunId ? [root.childRunId] : [])];
+    if (this.waitingPeer(root.id)) {
+      const peer = this.db.get<{ id: string }>("SELECT id FROM runs WHERE parent_run_id = ? AND group_id IS NULL AND conversation_id IS NOT NULL", root.id);
+      if (peer) ids.push(peer.id);
+    }
+    const descendants = this.db.all<{ id: string }>(`
+      WITH RECURSIVE descendants(id) AS (
+        SELECT child_run_id FROM host_tool_waits WHERE run_id = ? AND child_run_id IS NOT NULL AND cancelled = 0
+        UNION
+        SELECT w.child_run_id FROM host_tool_waits w JOIN descendants d ON w.run_id = d.id
+        WHERE w.child_run_id IS NOT NULL AND w.cancelled = 0
+      ) SELECT id FROM descendants
+    `, current.id);
+    ids.push(...descendants.map(({ id }) => id));
+    const uncertain = ids.some((id) => this.tools.hasUnconfirmedSideEffects(id));
+    const error = uncertain ? "tool_outcome_unknown" : "cancelled";
+    const abort = this.db.cached(`
+      UPDATE runs SET state = 'interrupted', error = ? WHERE id = ? AND state IN ('queued', 'running')
+    `);
+    for (const id of ids) {
+      if (!abort.run(error, id).changes) continue;
+      const pause = this.tools.pause(id);
+      this.interruptTools(id);
+      this.clearRunOutput(id);
+      this.addEvent(id, uncertain ? "interrupted" : "cancelled");
+      stopped.push({ runId: id, pause });
+    }
+    return { run: this.getRun(current.id)!, stopped };
   }
 
   authorizedInputArtifacts(id: string): Artifact[] {
@@ -2746,6 +2748,10 @@ export class Store implements MemoryStore {
   }
 
   // Audience selection needs the frozen delegate roster, even on a text-only turn.
+  private messageOptions(id: string) {
+    return this.db.get<{ options: string | null }>("SELECT reply_options AS options FROM messages WHERE id = ?", id)?.options ?? undefined;
+  }
+
   canOmitGroupTools(id: string): boolean {
     const run = this.runRecord(id);
     if (!run?.groupId || !run.originMessageId || run.originConnectionId) return false;
@@ -4559,69 +4565,73 @@ export class Store implements MemoryStore {
     botId: string,
     principal: Principal,
     key: string,
-    input: string,
     intent: ActiveFollowUpIntent,
+    answerId?: string,
   ): { dispatch: MessageDispatch; replayed: boolean; stopped: { runId: string; pause?: ToolPause }[] } | "idempotency_conflict" | undefined {
     if (!this.access.isHuman(principal.userId)) return undefined;
-    const existing = this.conversations.messageForKey(conversationId, principal.userId, key);
-    if (existing) {
-      const reply = this.conversations.replyForMessage(conversationId, existing.id);
-      if (!reply) return undefined;
-      if (existing.text !== input) return "idempotency_conflict";
-      return { dispatch: { message: existing, runs: [], reply }, replayed: true, stopped: [] };
-    }
-    const activeRow = this.db.get<{ id: string }>(`SELECT id FROM runs
-      WHERE conversation_id = ? AND bot_id = ? AND group_id IS NULL
-        AND owner_id = ? AND application_id IS ? AND trigger_source IS NULL
-        AND state IN ('queued', 'running')
-      ORDER BY state = 'running' DESC, queue_order DESC LIMIT 1`,
-    conversationId, botId, principal.userId, principal.appId);
-    if (!activeRow || !this.canManageRun(activeRow.id, principal.userId)) return undefined;
-    const activeRun = this.getRun(activeRow.id);
-    const bot = activeRun ? this.runBot(activeRun.id) : undefined;
-    const author = this.access.getUser(principal.userId);
-    if (!activeRun || !bot || !author) return undefined;
-
-    if (intent === "cancel") {
-      const cancelled = this.cancelRun(activeRun);
-      if (cancelled === "attempt_changed") return undefined;
-      const replyText = formatCancelConfirmation(input);
-      const { message, reply } = this.db.transaction(() => {
-        const message = this.conversations.insert({
-          conversationId, authorKind: "user", authorId: author.id, authorName: author.name, text: input, key,
-          replyToMessageId: this.messageForRun(conversationId, activeRun.id)?.id,
-        });
-        const reply = this.conversations.insert({
-          conversationId, authorKind: "bot", authorId: bot.id, authorName: bot.name, text: replyText,
-          replyToMessageId: message.id,
-        });
-        return { message, reply };
-      });
-      return { dispatch: { message, runs: [cancelled.run], reply }, replayed: false, stopped: cancelled.stopped };
-    }
-
+    if (intent !== "status" && intent !== "cancel") return undefined;
+    const input = intent === "status" ? "/status" : "/stop";
+    const receipt = JSON.stringify({ control: intent, answerToActionId: answerId });
+    // Bind the idempotency key and target in the same transaction as the stop.
+    // A failed receipt must not let a retry advance to the next queued run.
     return this.db.transaction(() => {
-      const activeTool = this.db.get<{ name: string }>(
-        "SELECT name FROM tool_calls WHERE run_id = ? AND attempt = ? AND status = 'executing' ORDER BY id DESC LIMIT 1",
-        activeRun.id, activeRun.attempt ?? 0,
-      );
-      const replyText = formatInstantStatusReply({
-        state: activeRun.state,
-        activeTool: activeTool?.name ?? null,
-        progressUpdates: activeRun.progressUpdates,
-        outputPreview: activeRun.outputPreview,
-        userPrompt: activeRun.input,
-        queryText: input,
-      });
+      const existing = this.conversations.messageForKey(conversationId, principal.userId, key);
+      if (existing) {
+        const reply = this.conversations.replyForMessage(conversationId, existing.id);
+        if (!reply || existing.text !== input || this.messageOptions(existing.id) !== receipt) {
+          return "idempotency_conflict";
+        }
+        return { dispatch: { message: existing, runs: [], reply }, replayed: true, stopped: [] };
+      }
+      const activeRow = this.db.get<{ id: string }>(`SELECT id FROM runs
+        WHERE conversation_id = ? AND bot_id = ? AND group_id IS NULL
+          AND owner_id = ? AND application_id IS ? AND trigger_source IS NULL
+          AND state IN ('queued', 'running')
+        ORDER BY state = 'running' DESC, queue_order DESC LIMIT 1`,
+      conversationId, botId, principal.userId, principal.appId);
+      if (!activeRow || !this.canManageRun(activeRow.id, principal.userId)) return undefined;
+      if (answerId) {
+        const action = this.actions.get(answerId);
+        if (!action || action.runId !== activeRow.id || action.status !== "pending" ||
+            action.toolName !== "ask_user" || Date.parse(action.expiresAt) <= Date.now()) return undefined;
+      }
+      const activeRun = this.getRun(activeRow.id);
+      const bot = activeRun ? this.runBot(activeRun.id) : undefined;
+      const author = this.access.getUser(principal.userId);
+      if (!activeRun || !bot || !author) return undefined;
+
+      // A late stop must not withdraw a queued follow-up. Queued work has
+      // its own run-specific cancellation endpoint with an attempt guard.
+      if (intent === "cancel" && activeRun.state === "queued") return undefined;
+      const cancelled = intent === "cancel" ? this.cancelRunInTransaction(activeRun) : undefined;
+      if (cancelled === "attempt_changed") return undefined;
+      let replyText: string;
+      if (cancelled) {
+        replyText = formatCancelConfirmation(activeRun.input, cancelled.run.error === "tool_outcome_unknown");
+      } else {
+        const activeTool = this.db.get<{ name: string }>(
+          "SELECT name FROM tool_calls WHERE run_id = ? AND attempt = ? AND status = 'executing' ORDER BY id DESC LIMIT 1",
+          activeRun.id, activeRun.attempt ?? 0,
+        );
+        replyText = formatInstantStatusReply({
+          state: activeRun.state,
+          activeTool: activeTool?.name ?? null,
+          progressUpdates: activeRun.progressUpdates,
+          outputPreview: activeRun.outputPreview,
+          userPrompt: activeRun.input,
+        });
+      }
       const message = this.conversations.insert({
         conversationId, authorKind: "user", authorId: author.id, authorName: author.name, text: input, key,
         replyToMessageId: this.messageForRun(conversationId, activeRun.id)?.id,
       });
+      this.db.cached("UPDATE messages SET reply_options = ? WHERE id = ?").run(receipt, message.id);
       const reply = this.conversations.insert({
         conversationId, authorKind: "bot", authorId: bot.id, authorName: bot.name, text: replyText,
         replyToMessageId: message.id,
       });
-      return { dispatch: { message, runs: [], reply }, replayed: false, stopped: [] };
+      return { dispatch: { message, runs: cancelled ? [cancelled.run] : [], reply },
+        replayed: false, stopped: cancelled?.stopped ?? [] };
     });
   }
 
