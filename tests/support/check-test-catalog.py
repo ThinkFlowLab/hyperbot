@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import sys
 
+from fast_units import WORKER_SUITES
+
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG_PATH = Path("tests/support/test-catalog.json")
 VALID_TYPES = {"UT", "ST", "E2E-server", "E2E-client", "DFX"}
@@ -143,6 +145,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
     base_selector = NODE_BASE_SELECTOR
     lane_rules: dict[str, list[tuple[str, str, set[str]]]] = {
         "L0-static": [(ci, "tests/support/release-docs.test.py", set())],
+        "L1-unit": [(ci, "python tests/support/fast_units.py", WORKER_SUITES)],
         "L1-redlines": [(ci, "tests/support/redlines.py", set())],
         "L2-base": [
             (ci, base_selector, set()),
@@ -168,6 +171,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
         "L3-sandbox": [
             (ci, "pnpm test:performance", set()),
             (ci, "sandbox.test.mjs", set()),
+            (ci, "execution-benchmark.test.mjs", set()),
             (ci, "gaia-capability-system.test.mjs", set()),
             (ci, PYTHON_RUNNER, py_skip),
             (ci, "persistent-agent.test.mjs", set()),
@@ -235,7 +239,10 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
                 if resolved in expected:
                     expected[resolved].add(lane)
                 continue
-            glob_pat = "tests/support/*.test.py" if selector == PYTHON_RUNNER else selector
+            if lane == "L1-unit":
+                glob_pat = "tests/unit/*.test.mjs"
+            else:
+                glob_pat = "tests/support/*.test.py" if selector == PYTHON_RUNNER else selector
             for p in discovered:
                 if Path(p).parent.as_posix() == Path(glob_pat).parent.as_posix() and fnmatch(Path(p).name, Path(glob_pat).name) and Path(p).name not in excludes:
                     expected[p].add(lane)
@@ -286,6 +293,10 @@ def validate_catalog(root: Path, catalog_data: dict | None = None) -> list[str]:
         errors.append(f"Flat test file not allowed: {path} (move it into tests/unit, tests/st, tests/e2e/server, or tests/dfx)")
 
     discovered = discover_test_files(root)
+    for filename in WORKER_SUITES:
+        path = f"tests/unit/{filename}"
+        if path not in discovered:
+            errors.append(f"Stale L1 Worker exclusion: {path}")
     missing = sorted(discovered - set(by_path))
     for path in missing:
         errors.append(f"Unregistered test file: {path}")

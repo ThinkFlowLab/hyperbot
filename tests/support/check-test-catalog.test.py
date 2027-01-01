@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
+import fast_units
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("check_test_catalog", ROOT / "tests/support/check-test-catalog.py")
 MOD = importlib.util.module_from_spec(SPEC)
@@ -66,6 +68,48 @@ class TestCatalogValidation(unittest.TestCase):
         target["lanes"] = [l for l in target["lanes"] if l != "L1-redlines"]
         errors = MOD.validate_catalog(ROOT, mutated)
         self.assertTrue(any("Redline suite tests/st/access.test.mjs must include lane 'L1-redlines'" in e for e in errors), errors)
+
+    def test_fast_units_match_catalog_and_remain_in_base(self):
+        selected = set(fast_units.suites(ROOT))
+        self.assertTrue(selected)
+        registered = {e["path"] for e in self.catalog["entries"] if "L1-unit" in e["lanes"]}
+        self.assertEqual(selected, registered)
+        base = set(subprocess.check_output(
+            ["node", "tests/support/run-node-tests.mjs", "--list", "base"], cwd=ROOT, text=True,
+        ).splitlines())
+        worker = {f"tests/unit/{name}" for name in fast_units.WORKER_SUITES}
+        self.assertFalse(selected & worker)
+        self.assertTrue((worker | selected) <= base)
+        mutated = copy.deepcopy(self.catalog)
+        target = next(e for e in mutated["entries"] if e["path"] in selected)
+        target["lanes"].remove("L1-unit")
+        self.assertTrue(any("Lane mismatch" in e for e in MOD.validate_catalog(ROOT, mutated)))
+
+    def test_fast_units_require_each_file_to_run_named_tests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unit = root / "tests/unit/new.test.mjs"
+            unit.parent.mkdir(parents=True)
+            unit.touch()
+            selected = fast_units.suites(root)
+            self.assertEqual(selected, ["tests/unit/new.test.mjs"])
+            report = root / "results.xml"
+            with self.assertRaisesRegex(ValueError, "missing_report"):
+                fast_units.verify(report, selected, root)
+            for name, result in [("works", "<skipped/>"), ("works", "<failure/>"), (selected[0], "")]:
+                report.write_text(f'<testsuite><testcase name="{name}" file="{unit}">{result}</testcase></testsuite>')
+                with self.assertRaisesRegex(ValueError, "passing named"):
+                    fast_units.verify(report, selected, root)
+            report.write_text(f'<testsuite><testcase name="works" file="{unit}"/></testsuite>')
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                fast_units.verify(report, selected + ["tests/unit/missing.test.mjs"], root)
+            with self.assertRaisesRegex(ValueError, "empty"):
+                fast_units.verify(report, [], root)
+            fast_units.verify(report, selected, root)
+            repeated = f'<testcase name="works" file="{unit}"/>'
+            report.write_text(f"<testsuite>{repeated}{repeated}</testsuite>")
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                fast_units.verify(report, selected, root)
 
     def test_discover_detects_new_temp_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -133,8 +177,10 @@ class TestCatalogValidation(unittest.TestCase):
                 shutil.copy2(ROOT / rel, dst)
 
             moved = {
-                "tests/unit/pure.test.mjs": {"L2-base"},
+                "tests/unit/pure.test.mjs": {"L1-unit", "L2-base"},
+                "tests/unit/conversation-ledger.test.mjs": {"L2-base"},
                 "tests/st/access.test.mjs": {"L1-redlines", "L2-base"},
+                "tests/st/execution-benchmark.test.mjs": {"L2-base", "L3-sandbox"},
                 "tests/st/sandbox.test.mjs": {"L2-base", "L3-sandbox"},
                 "tests/st/gaia-capability-system.test.mjs": {"L2-base", "L3-sandbox"},
                 "tests/st/handoff.test.mjs": {"L2-base", "L4-advanced-e2e"},

@@ -21,10 +21,10 @@ Hyperbot uses the `L0–L5` CI tier model (aligned with `openJiuwen-ai/DigitalMa
 | Tier | Lane IDs & check names | Trigger | Purpose |
 | --- | --- | --- | --- |
 | `L0` (Static & catalog) | `L0-static` (`L0 · Static checks`) | PR, merge queue, `main` push | Build, SDK reference check, doc link check, test catalog governance. |
-| `L1` (Fast red-lines & UT) | `L1-redlines` (`L1 · Red-line cases`) | PR, merge queue, `main` push | Mandatory security/correctness red-lines; future fast UT gate. |
+| `L1` (Fast red-lines & UT) | `L1-redlines`, `L1-unit` (`L1 · Red-line cases and fast units`) | PR, merge queue, `main` push | Named red-line cases and Node unit suites that run without the Python Worker. |
 | `L2` (Headless ST & packaging) | `L2-base` (`L2 · Headless base`) | Merge queue, `main` push, or PR with `full-ci` label | Full Node unit/system suite, Worker reader UT, bundle and minimal install checks, V8 coverage. |
 | `L3` (Sandbox, apps & desktops) | `L3-sandbox`, `L3-reference`, `L3-desktops` | Merge queue, `main` push, or PR with `full-ci` label | Docker sandbox ST, Python boundary UTs, performance baseline, reference apps, Linux desktop ST/E2E. |
-| `L4` (Nightly trusted integration) | `L4-deepseek`, `L4-composio`, `L4-live-group`, `L4-advanced-e2e`, `L4-desktops-live` | Nightly / dispatch on `main` | Live DeepSeek, live Composio, multi-Bot group briefing, advanced Chromium E2E, live browser basics. |
+| `L4` (Nightly trusted integration) | `L4-deepseek`, `L4-composio`, `L4-live-group`, `L4-advanced-e2e`, `L4-desktops-live` | Nightly / dispatch on `main` | DeepSeek, multi-Bot group briefing, advanced Chromium E2E and live browser basics. The standalone Composio read check is manual only. |
 | `L5` (Heavy benchmarks & release) | `L5-gaia-nightly`, `L5-execution-nightly`, `release-candidate`, `dashboard` | Nightly / release / path-filtered | Official GAIA 2023 validation, 58-task execution & repository benchmarks, packaged v1-DB release gate, dashboard collectors. |
 
 ### Merge-gate invariant
@@ -35,10 +35,77 @@ The `main` branch ruleset (`Hyperbot main merge queue`) requires the single aggr
 
 `Hyperbot CI` splits fast pull-request feedback from full pre-merge validation so changes do not run heavy suites twice before landing on `main`:
 
-- **Pull requests (`L0–L1` fast check)**: Ordinary `pull_request` runs execute `L0 · Static checks` and `L1 · Red-line cases`, deferring `L2–L3` to the merge queue. Add the `full-ci` label to a pull request to run all `L0–L3` jobs on the PR before enqueuing.
-- **Merge queue and `main` pushes (`L0–L3` full gate)**: `merge_group`, pushes to `main`, and `workflow_call` runs always require all six `L0–L3` jobs (`static`, `redlines`, `base`, `desktops`, `reference-chat`, `sandbox`) to succeed before `Hyperbot required checks` passes.
+- **Pull requests (`L0–L1` fast check)**: Ordinary `pull_request` runs execute `L0 · Static checks` and `L1 · Red-line cases and fast units`, deferring `L2–L3` to the merge queue. Add the `full-ci` label to a pull request to run all `L0–L3` jobs on the PR before enqueuing.
+- **Merge queue and `main` pushes (`L0–L3` full gate)**: `merge_group`, pushes to `main`, and `workflow_call` runs require every L0–L3 job (`static`, `redlines`, all `base` shards, `base-report`, `desktops`, `reference-chat`, `sandbox`) to succeed before `Hyperbot required checks` passes.
 - **Post-merge only (`L4–L5`)**: Nightly trusted integration (`L4`) and heavy benchmarks / release verification (`L5`) stay outside the merge queue because they depend on live model/connector credentials and exceed the 45-minute merge queue timeout.
 - **Batching**: Multiple green PRs can enqueue together (`ALLGREEN`, up to 3 built and 3 merged per batch using merge commits). If a PR fails in the queue, only that PR is evicted and subsequent PRs re-test on the updated tree.
+
+## Reproduce the PR checks
+
+After a frozen install and `pnpm build`, run the two mandatory L1 commands from the repository root.
+
+```sh
+python tests/support/redlines.py
+python tests/support/fast_units.py
+```
+
+The first command requires one pass for each named case. The second runs
+`tests/unit/*.test.mjs` except the [Worker suites](../../tests/support/fast_units.py)
+that start the Python Worker through `nativeProduct()`. A new file in this directory
+joins L1 and L2 by default. Register both lanes in the catalog. Review any exception
+alongside its dependency and retain L2 coverage. The full L2 run still includes
+the whole directory for V8 coverage.
+
+The `redline-results` and `fast-unit-results` artifacts contain separate JUnit
+reports. In L1-unit, each selected file must report named passing cases with
+unique names within that file. Missing files, empty modules, skipped cases,
+failures and duplicate results block the job.
+
+L3 uploads `python-boundary-results` with `python.xml` and `python-ids.json`.
+The JSON retains individual subtests. JUnit represents successful subtests
+through their parent and records failing subtests explicitly. Use the suite
+file and test ID together when comparing executions.
+
+## L2 parallel execution
+
+Three Linux runners take every third file from the sorted base list. Show the
+first shard locally with the following command and use 2 or 3 for the others.
+
+```sh
+node tests/support/run-node-tests.mjs --list base | python tests/support/l2_shards.py --select 1
+```
+
+Shard 1 also checks the external package bundle and minimal install. All
+shards use the same Worker, private shell and V8 coverage configuration.
+The matrix keeps the remaining shards running if one fails. A failed
+shard blocks the aggregate gate even when other shards pass.
+
+The `base-report` job fetches the three `l2-part-*` artifacts from the same
+workflow run. It recomputes each selection, checks the JUnit file set and
+rejects missing shards, empty modules and duplicate file/name pairs.
+It combines the reports into `base-test-results`, runs the private shell,
+release and GAIA capability checks once, and passes the filtered V8 ranges to Node 24 in
+one reporting process. Branch numbers in independently generated LCOV files
+can differ across shards. The report uses the compiled sources from shard 1
+to map offsets to lines and publishes a single `node-v8-coverage` artifact
+on main. For timings, count from the
+first shard start through report completion, including any wait for runners.
+
+## Private shell coverage
+
+L2 runs the DSH bubblewrap probe. If Ubuntu restricts user namespaces and the
+probe fails, the temporary runner loads an AppArmor rule for `/usr/bin/bwrap`
+and repeats the probe. The host-wide setting stays in place. L2 runs
+`pnpm setup:local-python` before the minimal deployment to avoid pruning
+workspace dependencies. Its Python 3.12 runtime includes NumPy and stays
+separate from the Worker. After the Node run, `python tests/support/verify_private_shell.py` requires one
+passing result per named private shell test in `base-results.xml`. A developer
+machine can still skip an unavailable backend. A CI skip fails the check.
+
+In full mode, `Hyperbot required checks` compares the merged L2 report with
+the two L3 Docker reports. Each skipped L2 case must have exactly one L3 pass
+under the same source file and test name. This covers the sandbox, GAIA SDK
+and repository patch delivery cases. A new skip without a match blocks merge.
 
 ## Test catalog rules
 

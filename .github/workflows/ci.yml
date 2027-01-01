@@ -37,7 +37,7 @@ jobs:
       - run: python tests/support/check-test-catalog.py
 
   redlines:
-    name: L1 · Red-line cases
+    name: L1 · Red-line cases and fast units
     needs: static
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -55,6 +55,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: python tests/support/redlines.py
+      - run: python tests/support/fast_units.py
+        id: fast-units
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && steps.fast-units.outcome != 'skipped' }}
+        with:
+          name: fast-unit-results
+          path: test-results/fast-units.xml
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -68,7 +76,11 @@ jobs:
     env:
       HYPERBOT_GAIA_LIVE_WEB: "0"
       HYPERBOT_MINIMAL_LIVE: "0"
-    name: L2 · Headless base
+    name: L2 · Headless shard ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -87,35 +99,112 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build TypeScript and install Worker dependencies
         run: python tests/support/prepare-ci.py
+      - name: Prepare the private shell and its isolated Python runtime
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
+          # Ubuntu 24.04 restricts unprivileged user namespaces. Allow only the
+          # packaged bwrap executable to create them on this ephemeral runner.
+          probe=(--ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- true)
+          if ! bwrap "${probe[@]}"; then
+            test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+            sudo apparmor_parser --add <<'PROFILE'
+          abi <abi/4.0>,
+          profile hyperbot-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            bwrap "${probe[@]}"
+          fi
+          python -m pip install uv==0.13.9
+          pnpm setup:local-python
       - name: Verify the TypeScript release bundle from an external project
+        if: matrix.shard == 1
         run: |
           export HYPERBOT_SDK_PACKS_DIR="$RUNNER_TEMP/hyperbot-sdk-packs"
           mkdir -p "$HYPERBOT_SDK_PACKS_DIR"
           pnpm --filter './packages/**' --filter '!@hyperbot/local-app' -r pack --pack-destination "$HYPERBOT_SDK_PACKS_DIR"
           node --test --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=package-results.xml tests/release/package-bundle.test.mjs
+            --test-reporter=junit --test-reporter-destination=package.part tests/release/package-bundle.test.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
       - name: Verify the minimal installation without optional adapters
+        if: matrix.shard == 1
         run: |
           export HYPERBOT_MINIMAL_DIR="$RUNNER_TEMP/hyperbot-minimal"
           pnpm --filter @hyperbot/platform --prod --no-optional deploy --legacy "$HYPERBOT_MINIMAL_DIR"
           node --test --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=minimal-results.xml tests/release/minimal-install.test.mjs
+            --test-reporter=junit --test-reporter-destination=minimal.part tests/release/minimal-install.test.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
       - name: Run unit and SDK system tests with V8 coverage
-        id: base-tests
         run: |
           set -o pipefail
-          mapfile -t test_files < <(node tests/support/run-node-tests.mjs --list base)
-          node --experimental-test-coverage --test-coverage-include="packages/**/dist/**/*.js" \
-            --test --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=base-results.xml \
-            --test-reporter=lcov --test-reporter-destination=lcov.info "${test_files[@]}" \
-            | tee unit-sdk-coverage.txt
+          node tests/support/run-node-tests.mjs --list base | python tests/support/l2_shards.py --select ${{ matrix.shard }} > selected.txt
+          mapfile -t test_files < selected.txt
+          NODE_V8_COVERAGE="$RUNNER_TEMP/l2-v8" node --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=cases.part "${test_files[@]}" \
+            | tee output.txt
+          node tests/support/l2-coverage.mjs collect "$RUNNER_TEMP/l2-v8"
         env:
           HYPERBOT_TEST_PYTHON: python
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: l2-part-${{ matrix.shard }}
+          path: |
+            selected.txt
+            cases.part
+            ranges/*.part
+            packages/*/dist/**/*.js
+            output.txt
+            package.part
+            minimal.part
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  base-report:
+    name: L2 · Headless base
+    needs: base
+    if: ${{ !cancelled() && needs.base.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: l2-part-*
+          path: parts
+      - name: Reconcile shard selections and merge JUnit results
+        shell: bash
+        run: node tests/support/run-node-tests.mjs --list base | python tests/support/l2_shards.py --merge parts
+      - name: Merge V8 coverage across shards
+        id: traces
+        run: |
+          # Use the same compiled sources for V8 offset-to-line mapping.
+          cp -R parts/l2-part-1/packages/. packages/
+          node --test --experimental-test-coverage --test-coverage-include="packages/**/dist/**/*.js" \
+            --test-reporter=lcov --test-reporter-destination=lcov.info \
+            --test-reporter=spec --test-reporter-destination=merged-coverage.txt tests/support/l2-coverage.mjs
+          grep -q '^SF:packages/' lcov.info
+          grep 'all files ' merged-coverage.txt
+          cat merged-coverage.txt >> unit-sdk-coverage.txt
+      - name: Require private shell execution evidence
+        if: ${{ !cancelled() }}
+        run: python tests/support/verify_private_shell.py
       - name: Verify headless release acceptance evidence
         if: ${{ !cancelled() }}
         run: python tests/support/report-release-acceptance.py headless --output test-results/acceptance-headless.json --summary "$GITHUB_STEP_SUMMARY"
@@ -133,9 +222,9 @@ jobs:
             unit-sdk-coverage.txt
             test-results/acceptance-headless.json
             test-results/gaia-capabilities-headless.json
-          if-no-files-found: ignore
+          if-no-files-found: error
       - name: Upload Node.js V8 coverage for Dashboard
-        if: always() && github.ref == 'refs/heads/main' && steps.base-tests.outcome == 'success'
+        if: always() && github.ref == 'refs/heads/main' && steps.traces.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: node-v8-coverage
@@ -206,8 +295,9 @@ jobs:
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: |
           gaia_system_test=$(node tests/support/run-node-tests.mjs --resolve gaia-capability-system.test.mjs)
-          node --test --test-name-pattern='^GAIA SDK (delivers sandbox|task (Bash|Python))' --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=sandbox-sdk-results.xml "$gaia_system_test"
+          repository_test=$(node tests/support/run-node-tests.mjs --resolve execution-benchmark.test.mjs)
+          node --test --test-name-pattern='^GAIA SDK (delivers sandbox|task (Bash|Python))|^repository approval matches an actual sandbox draft' --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=sandbox-sdk-results.xml "$gaia_system_test" "$repository_test"
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_TEST_REAL_SANDBOX: "1"
@@ -220,7 +310,18 @@ jobs:
         run: |
           python -m pip install ./packages/python-sdk
           # The runner discovers tests/support/*.test.py and skips the suites declared in its EXCLUDED_SUITES.
-          python tests/support/run-python-tests.py
+          python tests/support/run-python-tests.py --junit test-results/python.xml --ids test-results/python-ids.json
+          test -s test-results/python.xml
+          test -s test-results/python-ids.json
+      - name: Upload Python boundary evidence
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: python-boundary-results
+          path: |
+            test-results/python.xml
+            test-results/python-ids.json
+          if-no-files-found: error
       - name: Resume paused runs across Agent Core upgrades
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
@@ -285,7 +386,7 @@ jobs:
   required-checks:
     name: Hyperbot required checks
     runs-on: ubuntu-latest
-    needs: [static, redlines, base, desktops, reference-chat, sandbox]
+    needs: [static, redlines, base, base-report, desktops, reference-chat, sandbox]
     if: ${{ always() }}
     steps:
       - env:
@@ -294,6 +395,7 @@ jobs:
           STATIC: ${{ needs.static.result }}
           REDLINES: ${{ needs.redlines.result }}
           BASE: ${{ needs.base.result }}
+          REPORT: ${{ needs.base-report.result }}
           DESKTOPS: ${{ needs.desktops.result }}
           REFERENCE: ${{ needs.reference-chat.result }}
           SANDBOX: ${{ needs.sandbox.result }}
@@ -303,18 +405,21 @@ jobs:
           else
             MODE="fast PR (L0-L1; L2-L3 deferred to merge queue or full-ci label)"
           fi
-          printf 'Mode: `%s` (`%s`)\n\n| Check | Result |\n| --- | --- |\n| L0 Static | %s |\n| L1 Red lines | %s |\n| L2 Headless base | %s |\n| L3 Linux desktops | %s |\n| L3 Reference apps | %s |\n| L3 Python and isolated sandbox | %s |\n' \
-            "$MODE" "$EVENT_NAME" "$STATIC" "$REDLINES" "$BASE" "$DESKTOPS" "$REFERENCE" "$SANDBOX" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Mode: `%s` (`%s`)\n\n| Check | Result |\n| --- | --- |\n| L0 Static | %s |\n| L1 Red lines and fast units | %s |\n| L2 Headless shards | %s |\n| L2 Headless report | %s |\n| L3 Linux desktops | %s |\n| L3 Reference apps | %s |\n| L3 Python and isolated sandbox | %s |\n' \
+            "$MODE" "$EVENT_NAME" "$STATIC" "$REDLINES" "$BASE" "$REPORT" "$DESKTOPS" "$REFERENCE" "$SANDBOX" >> "$GITHUB_STEP_SUMMARY"
           test "$STATIC" = success
           test "$REDLINES" = success
           if [ "$FULL_CI" = true ]; then
             test "$BASE" = success
+            test "$REPORT" = success
             test "$DESKTOPS" = success
             test "$REFERENCE" = success
             test "$SANDBOX" = success
           else
             test "$BASE" != failure
             test "$BASE" != cancelled
+            test "$REPORT" != failure
+            test "$REPORT" != cancelled
             test "$DESKTOPS" != failure
             test "$DESKTOPS" != cancelled
             test "$REFERENCE" != failure
@@ -322,3 +427,27 @@ jobs:
             test "$SANDBOX" != failure
             test "$SANDBOX" != cancelled
           fi
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: needs.base-report.result == 'success'
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/support
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.base-report.result == 'success'
+        with:
+          name: base-test-results
+          path: evidence/base-test-results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.base-report.result == 'success'
+        with:
+          name: sandbox-system-test-results
+          path: evidence/sandbox-system-test-results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.base-report.result == 'success'
+        with:
+          name: gaia-sandbox-capability-evidence
+          path: evidence/gaia-sandbox-capability-evidence
+      - name: Require an L3 pass for each L2 skip
+        if: needs.base-report.result == 'success'
+        run: python3 tests/support/verify_l2_skips.py

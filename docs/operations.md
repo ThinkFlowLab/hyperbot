@@ -280,21 +280,23 @@ headless Node suite records `worker-readers.test.py` in JUnit.
 | Level | Trigger | Required checks |
 | --- | --- | --- |
 | L0 | PR, merge queue or main push | Frozen install, TypeScript builds, Python and JavaScript syntax, SDK reference, documentation and test catalog governance |
-| L1 | L0 passes | Run `python tests/support/redlines.py` after building. Each named access, memory, approval, replay and migration case must pass exactly once. |
+| L1 | L0 passes | After building, run `python tests/support/redlines.py` and `python tests/support/fast_units.py`. Each named access, memory, approval, replay and migration case must pass exactly once. |
 | L2 | L1 passes on merge queue, main push or `full-ci` PR | Headless Node unit and system tests, bundle and minimal install checks, and V8 coverage. |
 | L3 | L1 passes on merge queue, main push or `full-ci` PR | Docker sandbox, reference apps and Linux desktops run in parallel with L2. The merge queue requires every job in L0–L3. |
-| L4 | Daily at 02:00 China Standard Time (18:00 UTC) | Trusted integration on main (live DeepSeek, Composio, group briefing, advanced Chromium E2E and desktop basics). |
+| L4 | Daily at 02:00 China Standard Time (18:00 UTC) | Trusted integration on main (live DeepSeek, group briefing, advanced Chromium E2E and desktop basics. The standalone Composio read check runs manually). |
 | L5 | Daily / release on main | Official GAIA 2023 validation (137/165 floor), execution and repository benchmarks, and packaged release verification. |
 
-After the frozen pnpm install, each L2/L3 job runs
+After the frozen pnpm install, each L2 shard and L3 test job runs
 `python tests/support/prepare-ci.py`. TypeScript compilation and Worker
 installation run concurrently on the same runner. The desktop job passes
 `--office` to include the document fixtures. Both commands must finish
 successfully before the tests start. Check the preparation log for the
 elapsed time and exit status of each command.
 
-**Headless base** checks release installs and V8
-coverage. In parallel, **Python sandbox system tests** measures headless
+**Headless base** collects [three L2 shards](development/testing.md#l2-parallel-execution).
+Check the individual shard logs and `l2-part-*` artifacts for failures.
+The aggregate job verifies the complete selection and release installs
+and merges V8 coverage. In parallel, **Python sandbox system tests** measures headless
 latency before building the Docker image. Download the
 `headless-performance-baseline` artifact from that job. A missing report
 or failed benchmark fails CI.

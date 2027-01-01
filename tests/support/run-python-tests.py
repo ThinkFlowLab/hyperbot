@@ -134,19 +134,24 @@ def run_suite(root: Path, suite: Path) -> dict:
 def write_junit(path: Path, results: list[dict]) -> None:
     suites = ElementTree.Element("testsuites")
     for data in results:
-        top = [r for r in data["records"] if not r.get("subtest")]
+        # Successful subtests already have a parent result. A failed subtest
+        # can be the only failure record for its parent.
+        top = [r for r in data["records"] if not r.get("subtest") or r["status"] != "passed"]
+        if not top or (data["exitCode"] and not any(
+                r["status"] in ("failed", "error", "unexpected-success") for r in top)):
+            top.append({"id": "suite execution", "status": "error"})
         suite = ElementTree.SubElement(suites, "testsuite", name=data["suite"], tests=str(len(top)),
                                        failures=str(sum(r["status"] in ("failed", "unexpected-success") for r in top)),
                                        errors=str(sum(r["status"] == "error" for r in top)),
-                                       skipped=str(sum(r["status"] == "skipped" for r in top)))
+                                       skipped=str(sum(r["status"] in ("skipped", "expected-failure") for r in top)))
         for r in top:
             case = ElementTree.SubElement(suite, "testcase", classname=data["suite"], name=r["id"])
             if r["status"] in ("failed", "unexpected-success"):
                 ElementTree.SubElement(case, "failure", message=r["status"])
             elif r["status"] == "error":
                 ElementTree.SubElement(case, "error")
-            elif r["status"] == "skipped":
-                ElementTree.SubElement(case, "skipped")
+            elif r["status"] in ("skipped", "expected-failure"):
+                ElementTree.SubElement(case, "skipped", message=r["status"])
     path.parent.mkdir(parents=True, exist_ok=True)
     ElementTree.ElementTree(suites).write(path, encoding="utf-8", xml_declaration=True)
 
@@ -209,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.junit:
         write_junit(args.junit, results)
     if args.ids:
+        args.ids.parent.mkdir(parents=True, exist_ok=True)
         args.ids.write_text(json.dumps(results, indent=1), encoding="utf-8")
     return 1 if failed else 0
 

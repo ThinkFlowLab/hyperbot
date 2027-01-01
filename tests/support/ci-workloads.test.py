@@ -1,14 +1,21 @@
 """Check that balancing CI keeps the two independent suites mandatory and offline."""
 
+import os
 from pathlib import Path
 import runpy
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
 import yaml
+
+import l2_shards
+import verify_l2_skips
+import verify_private_shell
 
 
 class WorkflowTests(unittest.TestCase):
@@ -60,27 +67,183 @@ class WorkflowTests(unittest.TestCase):
                 if "github.event_name == 'pull_request'" in condition:
                     self.assertIn("github.event_name == 'merge_group'", condition, step["name"])
 
+    def test_fast_unit_and_python_evidence(self):
+        jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+        steps = jobs["redlines"]["steps"]
+        units, = [step for step in steps if step.get("run") == "python tests/support/fast_units.py"]
+        self.assertNotIn("if", units)
+        self.assertNotIn("continue-on-error", units)
+        boundary, = [step for step in jobs["sandbox"]["steps"]
+                     if "python tests/support/run-python-tests.py" in step.get("run", "")]
+        self.assertIn("--junit test-results/python.xml --ids test-results/python-ids.json", boundary["run"])
+        for job, artifact, paths in [
+            ("redlines", "fast-unit-results", ["test-results/fast-units.xml"]),
+            ("sandbox", "python-boundary-results", ["test-results/python.xml", "test-results/python-ids.json"]),
+        ]:
+            upload, = [s for s in jobs[job]["steps"] if s.get("with", {}).get("name") == artifact]
+            self.assertEqual(upload["with"]["path"].splitlines(), paths)
+            self.assertEqual(upload["with"]["if-no-files-found"], "error")
+            self.assertNotIn("continue-on-error", upload)
+
+    def test_private_shell_requires_ten_named_passes(self):
+        required = verify_private_shell.REQUIRED
+        self.assertEqual(len(required), 10)
+        with TemporaryDirectory() as tmp:
+            report = Path(tmp) / "results.xml"
+            suite = ET.Element("testsuite")
+            for name, source in required.items():
+                ET.SubElement(suite, "testcase", name=name, file="/work/" + source)
+            ET.ElementTree(suite).write(report)
+            verify_private_shell.verify(report)
+            for problem in ("missing", "duplicate", "wrong-file", "skipped", "failure", "error"):
+                cases = ET.parse(report).getroot()
+                if problem == "missing":
+                    cases.remove(cases[0])
+                elif problem == "duplicate":
+                    cases.append(cases[0])
+                elif problem == "wrong-file":
+                    cases[0].set("file", "other.test.mjs")
+                else:
+                    ET.SubElement(cases[0], problem)
+                broken = Path(tmp) / "broken.xml"
+                ET.ElementTree(cases).write(broken)
+                with self.assertRaisesRegex(ValueError, "Expected one pass"):
+                    verify_private_shell.verify(broken)
+
+    def test_l2_skips_require_one_matching_l3_pass(self):
+        with TemporaryDirectory() as tmp:
+            base, sandbox, sdk = (Path(tmp) / name for name in ("base", "sandbox", "sdk"))
+            case = '<testcase file="tests/st/a.test.mjs" name="approval">{}</testcase>'
+            passed = case.format("")
+            skipped = case.format("<skipped/>")
+            base.write_text(f"<testsuites>{skipped}</testsuites>")
+            sdk.write_text(f"<testsuites>{passed}</testsuites>")
+            sandbox.write_text("<testsuites/>")
+            verify_l2_skips.verify(base, [sandbox, sdk])
+            for invalid in ("", passed * 2, skipped, case.format("<failure/>"),
+                            passed.replace("a.test", "b.test"), passed.replace("approval", "delivery")):
+                sdk.write_text(f"<testsuites>{invalid}</testsuites>")
+                with self.assertRaisesRegex(ValueError, "unique L3 pass"):
+                    verify_l2_skips.verify(base, [sandbox, sdk])
+
+    def test_every_l2_file_is_selected_once_and_release_checks_run_once(self):
+        jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+        matrix = jobs["base"]["strategy"]
+        self.assertFalse(matrix["fail-fast"])
+        self.assertEqual(tuple(matrix["matrix"]["shard"]), l2_shards.SHARDS)
+        steps = jobs["base"]["steps"]
+        for suite in ("minimal-install.test.mjs", "package-bundle.test.mjs"):
+            step, = [s for s in steps if suite in s.get("run", "")]
+            self.assertEqual(step["if"], "matrix.shard == 1")
+        setup, = [s for s in steps if "pnpm setup:local-python" in s.get("run", "")]
+        deploy, = [s for s in steps if "--no-optional deploy" in s.get("run", "")]
+        # Running a pnpm script after the minimal deploy can prune the workspace.
+        self.assertLess(steps.index(setup), steps.index(deploy))
+        self.assertTrue(any("verify_private_shell.py" in s.get("run", "") for s in jobs["base-report"]["steps"]))
+        files = subprocess.check_output(["node", "tests/support/run-node-tests.mjs", "--list", "base"],
+                                        text=True).splitlines()
+        assigned = l2_shards.partition(files)
+        self.assertCountEqual([path for shard in assigned.values() for path in shard], files)
+        self.assertTrue(all(assigned.values()))
+        for invalid in ([], files[:2], files + files[:1]):
+            with self.assertRaises(ValueError):
+                l2_shards.partition(invalid)
+
+    def test_v8_merges_complementary_paths_before_assigning_lcov_branch_ids(self):
+        helper = Path("tests/support/l2-coverage.mjs").resolve()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = root / "packages/example/dist/choose.js"
+            module.parent.mkdir(parents=True)
+            module.write_text("exports.choose = (flag) => flag ? 1 : 0;")
+            flags = ["--test", "--experimental-test-coverage", "--test-coverage-include=packages/**/dist/**/*.js",
+                     "--test-reporter=lcov"]
+
+            def run(*args, **kwargs):
+                return subprocess.check_output(["node", *args], cwd=root, text=True, **kwargs)
+
+            files = []
+            for index, value in enumerate(("true", "false")):
+                script = root / f"case-{index}.cjs"
+                script.write_text(f"require('./packages/example/dist/choose.js').choose({value});")
+                files.append(script)
+                raw = root / f"raw-{index}"
+                run("--test", script, env={**os.environ, "NODE_V8_COVERAGE": str(raw)})
+                run(helper, "collect", raw)
+                part = root / "parts" / f"l2-part-{index + 1}"
+                part.mkdir(parents=True)
+                (root / "ranges").rename(part / "ranges")
+            merged = run(*flags, helper)
+            self.assertIn("SF:packages/example/dist/choose.js", merged)
+            self.assertEqual(merged, run(*flags, *files))
+
+    def test_shard_report_rejects_missing_duplicate_or_misplaced_evidence(self):
+        files = [f"tests/st/example-{i}.test.mjs" for i in range(7)]
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            parts = out / "parts"
+            for i, paths in l2_shards.partition(files).items():
+                directory = parts / f"l2-part-{i}"
+                directory.mkdir(parents=True)
+                (directory / "selected.txt").write_text("\n".join(paths))
+                (directory / "output.txt").write_text(f"part {i}\n")
+                suite = ET.Element("testsuites")
+                for path in paths:
+                    ET.SubElement(suite, "testcase", name="case", file=str(Path.cwd() / path))
+                ET.ElementTree(suite).write(directory / "cases.part")
+            for name in ("package", "minimal"):
+                (parts / "l2-part-1" / f"{name}.part").write_text("<testsuites/>")
+            l2_shards.combine(files, parts, out)
+            self.assertEqual(len(list(ET.parse(out / "base-results.xml").iter("testcase"))), len(files))
+            self.assertEqual((out / "unit-sdk-coverage.txt").read_text(), "part 1\npart 2\npart 3\n")
+            path = parts / "l2-part-1" / "cases.part"
+            original = path.read_bytes()
+            for problem in ("missing", "duplicate", "wrong"):
+                suite = ET.fromstring(original)
+                if problem == "missing":
+                    suite.remove(suite[0])
+                elif problem == "duplicate":
+                    suite.append(suite[0])
+                else:
+                    suite[0].set("file", str(Path.cwd() / files[1]))
+                ET.ElementTree(suite).write(path)
+                with self.assertRaises(ValueError):
+                    l2_shards.combine(files, parts, out)
+            path.write_bytes(original)
+            (parts / "l2-part-1/selected.txt").write_text("wrong")
+            with self.assertRaisesRegex(ValueError, "wrong files"):
+                l2_shards.combine(files, parts, out)
+            (parts / "l2-part-2").rename(out / "missing")
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                l2_shards.combine(files, parts, out)
+
     def test_only_success_unblocks_the_next_level(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
         gate = jobs.pop("required-checks")
         self.assertCountEqual(gate["needs"], jobs)
         self.assertIn("always()", gate["if"])
         self.assertEqual(jobs["static"]["name"], "L0 · Static checks")
-        self.assertEqual(jobs["redlines"]["name"], "L1 · Red-line cases")
-        self.assertEqual(jobs["base"]["name"], "L2 · Headless base")
+        self.assertEqual(jobs["redlines"]["name"], "L1 · Red-line cases and fast units")
+        self.assertEqual(jobs["base-report"]["name"], "L2 · Headless base")
+        self.assertEqual(jobs["base-report"]["needs"], "base")
+        self.assertEqual(jobs["base-report"]["if"], "${{ !cancelled() && needs.base.result != 'skipped' }}")
         self.assertEqual(jobs["redlines"]["needs"], "static")
         self.assertIn("python tests/support/redlines.py", [s.get("run") for s in jobs["redlines"]["steps"]])
         expected_full_if = "${{ success() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}"
         for name, job in jobs.items():
             if name in ("static", "redlines"):
                 self.assertNotIn("if", job)
-            else:
+            elif name != "base-report":
                 self.assertEqual(job["needs"], "redlines")
                 self.assertEqual(job["if"], expected_full_if, name)
             self.assertNotIn("secrets", job)
             self.assertFalse(job.get("continue-on-error"))
-        step, = gate["steps"]
-        result_keys = ("STATIC", "REDLINES", "BASE", "DESKTOPS", "REFERENCE", "SANDBOX")
+        step, *evidence = gate["steps"]
+        self.assertIn("verify_l2_skips.py", evidence[-1]["run"])
+        for check in evidence:
+            self.assertEqual(check["if"], "needs.base-report.result == 'success'")
+            self.assertFalse(check.get("continue-on-error"))
+        result_keys = ("STATIC", "REDLINES", "BASE", "REPORT", "DESKTOPS", "REFERENCE", "SANDBOX")
         # Full mode (merge_group, push, workflow_call, or PR with full-ci label): every L0-L3 job must succeed.
         for status in ("success", "failure", "skipped", "cancelled"):
             for key in result_keys:
@@ -92,7 +255,7 @@ class WorkflowTests(unittest.TestCase):
         for status in ("success", "failure", "skipped", "cancelled"):
             for key in result_keys:
                 env = {"EVENT_NAME": "pull_request", "FULL_CI": "false", "STATIC": "success", "REDLINES": "success",
-                       "BASE": "skipped", "DESKTOPS": "skipped", "REFERENCE": "skipped", "SANDBOX": "skipped",
+                       "BASE": "skipped", "REPORT": "skipped", "DESKTOPS": "skipped", "REFERENCE": "skipped", "SANDBOX": "skipped",
                        "GITHUB_STEP_SUMMARY": "/dev/null"}
                 env[key] = status
                 result = subprocess.run(["bash", "-ec", step["run"]], env=env)
@@ -170,7 +333,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse(jobs[key].get("continue-on-error"))
             return key, step
 
-        base, _ = owner("--experimental-test-coverage")
+        base, _ = owner("NODE_V8_COVERAGE=")
+        report, _ = owner("--experimental-test-coverage")
+        self.assertEqual(report, "base-report")
+        self.assertEqual(jobs[report]["needs"], base)
         checks, boundary = owner("tests/support/*.test.py")
         history, layout = owner("tests/live/history-prefix.test.mjs")
         self.assertNotEqual(base, checks)

@@ -12,6 +12,7 @@ SUITE_DIRS = ("tests/unit", "tests/st", "tests/e2e/server")
 
 CASES = {
     "access": [
+        "a Bot share isolates app-private conversations and shared recall, and revocation stops parked tasks",
         "workspace invitations bind one human credential to a registered app and offboarding revokes live access",
         "sharing a workspace artifact grants only that file to one subject in one application",
         "a credential revoked before an HTTP upload finishes cannot submit a command",
