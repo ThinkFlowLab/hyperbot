@@ -7,6 +7,10 @@ on:
         description: Include synthetic memory and LongMemEval without repeating desktop workflows
         type: boolean
         default: false
+      team_checks:
+        description: Check implicit first assignments and interleaved project revisions
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       nightly_memory:
@@ -70,6 +74,13 @@ jobs:
           HYPERBOT_TEST_PYTHON: python
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      - name: Check first assignments and project continuity
+        if: github.event_name == 'workflow_dispatch' && inputs.team_checks && !cancelled() && steps.build.outcome == 'success'
+        env:
+          HYPERBOT_TEST_PYTHON: python
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: node --test tests/live/project-revisions.mjs
       - name: Run the minimal installation against the configured API
         if: steps.availability.outputs.available == 'true'
         run: |
