@@ -145,6 +145,9 @@ test("LongMemEval distinguishes timeouts and run failures without exposing provi
   for (const reason of ["model_http_429", "model_http_5xx", "model_transport", "output_truncated", "model_context_overflow"]) {
     assert.equal(runFailure({ ...failed, lastModelFailure: reason }), reason);
   }
+  assert.equal(runFailure(failed), "execution_failed");
+  assert.equal(runFailure({ state: "cancelled" }), "cancelled");
+  assert.equal(runFailure({ state: "failed", error: "continuation_unavailable" }), "continuation_unavailable");
   assert.equal(runFailure({ ...failed, lastModelFailure: "model_http_429 private" }), "failed");
   assert.equal(runFailure({ state: "failed", error: "private token", lastModelFailure: "model_http_429" }), "failed");
   assert.equal(runFailure({ state: "interrupted", error: "worker_timeout" }), "worker_timeout");

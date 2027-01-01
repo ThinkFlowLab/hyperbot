@@ -55,6 +55,14 @@ export async function send(page, text) {
   await page.getByRole("button", { name: /^Send/ }).click();
 }
 
+// While a free-text clarification is pending, Enter answers it. Queue mode
+// exposes a separate Steer button that leaves the original question pending.
+export async function useExplicitSteering(page) {
+  await page.getByRole("button", { name: "Chat settings" }).click();
+  await page.getByRole("combobox", { name: "Queued messages", exact: true }).selectOption("queue");
+  await page.keyboard.press("Escape");
+}
+
 export async function steer(page, text) {
   await page.getByRole("textbox", { name: "Message" }).fill(text);
   await page.getByRole("button", { name: "Steer", exact: true }).click();

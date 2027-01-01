@@ -169,6 +169,8 @@ jobs:
           retention-days: 7
 
   base-report:
+    outputs:
+      report-id: ${{ steps.report.outputs.artifact-id }}
     name: L2 · Headless base
     needs: base
     if: ${{ !cancelled() && needs.base.result != 'skipped' }}
@@ -212,9 +214,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tests/support/report-gaia-capabilities.py headless --output test-results/gaia-capabilities-headless.json --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: report
         if: ${{ always() }}
         with:
           name: base-test-results
+          overwrite: true
           path: |
             base-results.xml
             package-results.xml
@@ -396,6 +400,7 @@ jobs:
           REDLINES: ${{ needs.redlines.result }}
           BASE: ${{ needs.base.result }}
           REPORT: ${{ needs.base-report.result }}
+          REPORT_ID: ${{ needs.base-report.outputs.report-id }}
           DESKTOPS: ${{ needs.desktops.result }}
           REFERENCE: ${{ needs.reference-chat.result }}
           SANDBOX: ${{ needs.sandbox.result }}
@@ -407,6 +412,10 @@ jobs:
           fi
           printf 'Mode: `%s` (`%s`)\n\n| Check | Result |\n| --- | --- |\n| L0 Static | %s |\n| L1 Red lines and fast units | %s |\n| L2 Headless shards | %s |\n| L2 Headless report | %s |\n| L3 Linux desktops | %s |\n| L3 Reference apps | %s |\n| L3 Python and isolated sandbox | %s |\n' \
             "$MODE" "$EVENT_NAME" "$STATIC" "$REDLINES" "$BASE" "$REPORT" "$DESKTOPS" "$REFERENCE" "$SANDBOX" >> "$GITHUB_STEP_SUMMARY"
+          # An empty artifact-ids input would download every artifact in the run.
+          if [ "$REPORT" = success ]; then
+            test -n "$REPORT_ID"
+          fi
           test "$STATIC" = success
           test "$REDLINES" = success
           if [ "$FULL_CI" = true ]; then
@@ -436,7 +445,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: needs.base-report.result == 'success'
         with:
-          name: base-test-results
+          artifact-ids: ${{ needs.base-report.outputs.report-id }}
+          merge-multiple: true
           path: evidence/base-test-results
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: needs.base-report.result == 'success'
