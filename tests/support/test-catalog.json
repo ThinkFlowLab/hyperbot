@@ -152,6 +152,7 @@
     {"path":"tests/live/deepseek.test.mjs","type":"E2E-server","lanes":["L4-deepseek"],"owner":"agent-core"},
     {"path":"tests/live/desktops.test.mjs","type":"E2E-client","lanes":["L3-desktops","L4-live-group"],"owner":"desktop"},
     {"path":"tests/live/execution-benchmark.mjs","type":"DFX","lanes":["L5-execution-nightly"],"owner":"gaia"},
+    {"path":"tests/live/official.mjs","type":"DFX","lanes":["L5-execution-nightly"],"owner":"gaia"},
     {"path":"tests/live/long-horizon-benchmark.mjs","type":"DFX","lanes":["L5-execution-nightly"],"owner":"gaia"},
     {"path":"tests/live/execution-controls.mjs","type":"ST","lanes":["L5-execution-nightly"],"owner":"gaia"},
     {"path":"tests/live/github-follow-up.test.mjs","type":"E2E-server","lanes":[],"owner":"integrations","unwiredReason":"Opt-in live GitHub delivery probe requiring live gh CLI access; deterministic verification and plugin fail-closed coverage live in tests/unit/github-follow-up.test.mjs"},

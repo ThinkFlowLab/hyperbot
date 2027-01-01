@@ -1,0 +1,26 @@
+# Public question banks
+
+[Execution Nightly](../../.github/workflows/execution-nightly.yml) runs a sample at 04:17 China time Monday through Saturday and replaces it with a full pass on Sunday. Manual runs on main default to a sample. Choose **full** for the weekly plan. A full pass covers every eligible ID in these pinned banks. The smaller environments intentionally exclude unsupported tools, domains and services. These are Hyperbot integration results on original questions, separate from leaderboard submissions and the adapted long-horizon regression fixtures.
+
+| Bank | Daily fixed + rotating | Full | Environment and score |
+| --- | ---: | ---: | --- |
+| [τ²-bench](https://github.com/sierra-research/tau2-bench) | 2 + 4 | 40 | Telecom test split, solo ticket, policy and simulator tools, upstream Gym reward of 1 |
+| [AppWorld](https://github.com/StonyBrookNLP/appworld) | 3 + 9 | 168 | test_normal, persistent offline Python, all AppWorld evaluator tests must pass |
+| [Terminal-Bench 2.0](https://github.com/laude-institute/terminal-bench-2) | 1 + 1 | 4 | Portable Python tasks from the allowlist, upstream pytest checks in Python 3.12 slim with offline dependencies in place of per-task images |
+| [MCP-Atlas](https://huggingface.co/datasets/ScaleAI/MCP-Atlas) | 1 + 2 | 7 | Local filesystem and code tasks, pinned MCP filesystem server, isolated Python standard library. DeepSeek Flash judges each published claim using binary coverage. All claims must pass. |
+| [LoCoMo](https://github.com/snap-research/locomo) | 8 + 24 | 1,986 | All five QA categories, named text turns and available image captions in private histories, upstream token F1 including abstention. Report mean F1 separately from perfect scores. |
+
+The schedule fixes the first IDs for regression checks and advances a circular window over the remainder. LoCoMo orders question IDs by SHA-256. The weekly plan partitions the entire bank into disjoint shards. Up to four jobs run concurrently. A missing shard fails publication checks while preserving partial counts. Retry the entire workflow to regenerate a complete report in the new attempt.
+
+## Reproduce a shard
+
+After the usual Worker setup and build, use Python 3.12, Node 24 and Docker on Linux. Export the gateway credential as LLMBOTS_API_KEY only after installing dependencies. Review upstream dataset terms first. AppWorld downloads its data using its own installer.
+
+```bash
+export OFFICIAL_ROOT="$(mktemp -d)" TRACK=locomo
+bash tests/support/official/setup.sh
+# Load LLMBOTS_API_KEY from the local secret store.
+COUNT=32 FIXED=8 OFFSET=0 DEEPSEEK_MODEL=deepseek-flash node tests/live/official.mjs
+```
+
+A fresh private Bot handles each question. Non-memory tasks use a scoped simulator bridge. The harness approves only that bridge, counts other requests for user input as blocked and cancels runs at the deadline. LoCoMo uses the application profile and the existing LongMemEval history importer. Only substantive progress events count. Calls and tokens describe the tested agent and exclude MCP grading. Raw questions, answers, simulator files and traces stay out of artifacts. The public-first-pass artifact keeps numeric case indices, outcomes and bounded telemetry. Clean up the private data directory after use.
