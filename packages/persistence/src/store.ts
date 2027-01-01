@@ -47,7 +47,7 @@ import { defaultBotInstructions, isTerminal, type ActionInboxEvent, type ActionR
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
   type ModelCallPurpose, type RunFailureStage, type RunOutputChange, type RunProgressKind, type RunProgressUpdate, type UsageDimension, type RunState, type RunSummary,
   type Schedule, type ScheduleOccurrence, type ToolDefinition, type Turn, type WebhookReceipt, type WorkerToolCall } from "@hyperbot/contracts";
-import { conversationScheduleTool, evaluateProgressUpdate, formatContinuationNotice, materializeContext, redactProgressText, type ProgressPolicy, type ToolCallFingerprint, type StoredProgressEntry, type ApplicationSubject, type MemoryStore, type ResultPublisher,
+import { conversationScheduleTool, evaluateProgressUpdate, materializeContext, redactProgressText, type ProgressPolicy, type ToolCallFingerprint, type ApplicationSubject, type MemoryStore, type ResultPublisher,
   type ToolContext, type ToolScope } from "@hyperbot/core";
 import { failureStage, prefixInvalidations, runTrace, type DiagnosticActivity, type DiagnosticObserver } from "./run-diagnostics.js";
 
@@ -64,8 +64,9 @@ function publicRunEvent({ id, type, runId, state, at, referenceId, payload }: Ru
     const delivery = JSON.parse(payload!) as Pick<ResultDelivery, "id" | "artifactId" | "status">;
     return { id, runId, at, type, delivery };
   }
-  const details = payload ? JSON.parse(payload) as { attempt?: number; error?: string; failureStage?: RunFailureStage } : undefined;
+  const details = payload ? JSON.parse(payload) as { attempt?: number; error?: string; failureStage?: RunFailureStage; continuationRound?: number } : undefined;
   return { id, runId, at, type, state, ...(details?.attempt ? { attempt: details.attempt } : {}),
+    ...(details?.continuationRound ? { continuationRound: details.continuationRound } : {}),
     ...(details?.error ? { error: details.error, failureStage: details.failureStage ?? failureStage(details.error) } : {}) };
 }
 
@@ -730,26 +731,56 @@ export class Store implements MemoryStore {
     return out;
   }
 
+  private continuationRoundFor(runId: string): number {
+    const row = this.db.get<{ round: number | null }>(
+      "SELECT MAX(CAST(reference_id AS INTEGER)) AS round FROM events WHERE run_id = ? AND kind = 'run.continuation_checkpoint'",
+      runId,
+    );
+    return row?.round && row.round > 0 ? row.round : 0;
+  }
+
+  private continuationRoundsBatch(runIds: readonly string[]): Map<string, number> {
+    const out = new Map<string, number>();
+    if (!runIds.length) return out;
+    const placeholders = runIds.map(() => "?").join(",");
+    const rows = this.db.all<{ runId: string; round: number | null }>(
+      `SELECT run_id AS runId, MAX(CAST(reference_id AS INTEGER)) AS round FROM events WHERE kind = 'run.continuation_checkpoint' AND run_id IN (${placeholders}) GROUP BY run_id`,
+      ...runIds,
+    );
+    for (const row of rows) if (row.round && row.round > 0) out.set(row.runId, row.round);
+    return out;
+  }
+
   getRun(id: string): Run | undefined {
     const run = this.db.get<Run>(`SELECT ${runColumns} FROM runs WHERE id = ?`, id);
     if (!run) return undefined;
     const progressUpdates = this.progressUpdatesFor(run.id);
-    return progressUpdates.length ? { ...run, progressUpdates } : run;
+    const continuationRound = this.continuationRoundFor(run.id);
+    if (!progressUpdates.length && !continuationRound) return run;
+    return {
+      ...run,
+      ...(progressUpdates.length ? { progressUpdates } : {}),
+      ...(continuationRound ? { continuationRound } : {}),
+    };
   }
 
   listRuns(conversationId: string, principal?: Principal): Run[] {
     const runs = this.db.all<Run>(`SELECT ${runColumns} FROM runs WHERE conversation_id = ? ORDER BY rowid`, conversationId);
     const failures = this.modelUsage.withFailuresBatch(runs, principal);
-    const progress = this.progressUpdatesBatch(runs.map((run) => run.id));
-    if (!failures.size && !progress.size) return runs;
+    const ids = runs.map((run) => run.id);
+    const progress = this.progressUpdatesBatch(ids);
+    const rounds = this.continuationRoundsBatch(ids);
+    if (!failures.size && !progress.size && !rounds.size) return runs;
     return runs.map((run) => {
       const failure = failures.get(run.id);
       const progressUpdates = progress.get(run.id);
-      if (!failure && !progressUpdates?.length) return run;
+      const continuationRound = rounds.get(run.id);
+      if (!failure && !progressUpdates?.length && !continuationRound) return run;
       return {
         ...run,
         ...(failure ? { lastModelFailure: failure } : {}),
         ...(progressUpdates?.length ? { progressUpdates } : {}),
+        ...(continuationRound ? { continuationRound } : {}),
       };
     });
   }
@@ -817,6 +848,17 @@ export class Store implements MemoryStore {
         if (team) run.teamProgress = team;
       }
     }
+    const privateRunIds = items.filter(({ run }) => !run.groupId).map(({ run }) => run.id);
+    if (privateRunIds.length) {
+      const progress = this.progressUpdatesBatch(privateRunIds);
+      const rounds = this.continuationRoundsBatch(privateRunIds);
+      for (const { run } of items) {
+        const updates = progress.get(run.id);
+        if (updates?.length) run.progressUpdates = updates;
+        const round = rounds.get(run.id);
+        if (round) run.continuationRound = round;
+      }
+    }
     return items;
   }
 
@@ -842,7 +884,15 @@ export class Store implements MemoryStore {
 
   visibleRun(id: string, principal: Principal): Run | undefined {
     const run = this.db.get<Run>(`SELECT ${runColumns} FROM runs WHERE id = ? AND ${visibleRunFilter}`, id, ...visibility(principal));
-    return run && this.presentedRun(this.modelUsage.withFailure(this.withTeamProgress(run), principal), principal);
+    if (!run) return undefined;
+    const progressUpdates = this.progressUpdatesFor(run.id);
+    const continuationRound = this.continuationRoundFor(run.id);
+    const enriched: Run = {
+      ...run,
+      ...(progressUpdates.length ? { progressUpdates } : {}),
+      ...(continuationRound ? { continuationRound } : {}),
+    };
+    return this.presentedRun(this.modelUsage.withFailure(this.withTeamProgress(enriched), principal), principal);
   }
 
   visibleRunSummary(id: string, principal: Principal): RunSummary | undefined {
@@ -4838,6 +4888,8 @@ export class Store implements MemoryStore {
   // Once a stream flattens a tool call, later chunks can contain its arguments.
   // Never publish the tail, even when it arrives without the opening marker.
   private readonly withheldPreviews = new WeakSet<ClaimedRun>();
+  // Opening acknowledgements stay visible across steering until the revised reply starts streaming.
+  private readonly openingPreviews = new Set<string>();
   // A steering update offered to the model supersedes whatever draft is currently previewed.
   // The next visible output of that lease replaces the preview instead of appending to it.
   private readonly supersededPreviews = new Map<string, string>();
@@ -4868,19 +4920,22 @@ export class Store implements MemoryStore {
       }
       const replace = replacing && !!run.outputPreview;
       if (superseded) this.supersededPreviews.delete(claim.id);
+      if (phase === "opening") this.openingPreviews.add(run.id);
+      else this.openingPreviews.delete(run.id);
       this.writeRunOutput(run.id, run, (run.outputRevision ?? 0) + 1, preview + delta, delta, replace);
     });
   }
 
   private offerSteering(run: Run, leaseId: string, ids: string[]): null {
     if (this.steering.offer(run, ids)) {
-      this.clearRunOutput(run.id);
+      if (!this.openingPreviews.has(run.id)) this.clearRunOutput(run.id);
       this.supersededPreviews.set(run.id, leaseId);
     }
     return null;
   }
 
   private clearRunOutput(runId: string): void {
+    this.openingPreviews.delete(runId);
     this.supersededPreviews.delete(runId);
     const existing = this.db.get<Pick<Run, "groupId" | "conversationId" | "attempt"> & { revision: number }>(`
       SELECT group_id AS groupId, conversation_id AS conversationId, execution_attempt AS attempt, output_revision AS revision
@@ -4948,12 +5003,13 @@ export class Store implements MemoryStore {
     };
   }
 
-  continueRun(run: ClaimedRun, checkpoint: ContinuationCheckpoint, policy?: ProgressPolicy): boolean {
+  continueRun(run: ClaimedRun, checkpoint: ContinuationCheckpoint, _policy?: ProgressPolicy): boolean {
     let continued = false;
     this.db.transaction(() => {
       const current = this.runRecord(run.id);
       if (!current || current.state !== "running" || !this.authorized(current)) return;
       if (!this.db.get("SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?", run.id, run.leaseId)) return;
+      if (!this.openingPreviews.has(run.id)) this.clearRunOutput(run.id);
       this.db.cached("UPDATE runs SET state = 'queued' WHERE id = ? AND state = 'running'").run(run.id);
       this.db.cached("DELETE FROM agent_requests WHERE run_id = ? AND attempt = ?").run(run.id, run.attempt ?? 0);
       this.db.cached("DELETE FROM agent_windows WHERE run_id = ? AND attempt = ?").run(run.id, run.attempt ?? 0);
@@ -4961,16 +5017,9 @@ export class Store implements MemoryStore {
       this.db.cached("DELETE FROM context_snapshots WHERE run_id = ? AND execution_id = ?").run(run.id, run.leaseId);
       this.db.cached("INSERT INTO events (run_id, state, at, kind, reference_id, payload) VALUES (?, '', ?, 'run.continuation_checkpoint', ?, ?)")
         .run(run.id, new Date().toISOString(), String(checkpoint.round), JSON.stringify(checkpoint));
-      this.addEvent(run.id, "queued", true);
+      this.addEvent(run.id, "queued", true, undefined, checkpoint.round);
       continued = true;
     });
-    if (continued) {
-      this.recordRunProgress(run.id, {
-        kind: "plan_change",
-        text: formatContinuationNotice(checkpoint),
-        dedupeKey: `continuation:round:${checkpoint.round}`,
-      }, policy);
-    }
     return continued;
   }
 
@@ -4985,20 +5034,27 @@ export class Store implements MemoryStore {
         runId,
       );
       if (!run) return { recorded: false as const, reason: "missing" };
-      const existing: StoredProgressEntry[] = this.db.all<{ payload: string; dedupeKey: string | null }>(
-        "SELECT payload, reference_id AS dedupeKey FROM events WHERE run_id = ? AND kind = 'run.progress_updated' ORDER BY id ASC",
+      const existingRows = this.db.all<{ id: number; payload: string; dedupeKey: string | null }>(
+        "SELECT id, payload, reference_id AS dedupeKey FROM events WHERE run_id = ? AND kind = 'run.progress_updated' ORDER BY id ASC",
         runId,
-      ).map(({ payload, dedupeKey }) => ({ ...(JSON.parse(payload) as RunProgressUpdate), dedupeKey: dedupeKey ?? "" }));
+      ).map(({ id, payload, dedupeKey }) => ({ id, ...(JSON.parse(payload) as RunProgressUpdate), dedupeKey: dedupeKey ?? "" }));
       const nowMs = input.nowMs ?? Date.now();
       const decision = evaluateProgressUpdate(
-        existing,
+        existingRows,
         { kind: input.kind, text: input.text, dedupeKey: input.dedupeKey, atMs: nowMs },
         run.state,
         policy,
       );
       if (!decision.accept) return { recorded: false as const, reason: decision.reason };
       const at = new Date(nowMs).toISOString();
-      const update: RunProgressUpdate = { sequence: existing.length + 1, kind: input.kind, text: decision.text, at };
+      const maxSeq = existingRows.reduce((max, row) => Math.max(max, row.sequence), 0);
+      const dropSeq = decision.replaceSequence ?? decision.evictSequence;
+      if (dropSeq !== undefined) {
+        const victim = existingRows.find((row) => row.sequence === dropSeq);
+        if (victim) this.db.cached("DELETE FROM events WHERE id = ?").run(victim.id);
+      }
+      const sequence = decision.replaceSequence ?? (maxSeq + 1);
+      const update: RunProgressUpdate = { sequence, kind: input.kind, text: decision.text, at };
       this.db.cached("INSERT INTO events (run_id, state, at, kind, reference_id, payload) VALUES (?, '', ?, 'run.progress_updated', ?, ?)")
         .run(runId, at, decision.dedupeKey, JSON.stringify(update));
       this.runEventChanged(runId, run.conversationId);
@@ -5008,6 +5064,7 @@ export class Store implements MemoryStore {
 
   activeProgressCandidates(): {
     id: string;
+    input: string;
     state: RunState;
     startedAt: string;
     lastVisibleAt: string | null;
@@ -5018,6 +5075,7 @@ export class Store implements MemoryStore {
   }[] {
     const rows = this.db.all<{
       id: string;
+      input: string;
       state: RunState;
       startedAt: string | null;
       lastVisibleAt: string | null;
@@ -5026,9 +5084,10 @@ export class Store implements MemoryStore {
     }>(`
       SELECT
         runs.id AS id,
+        runs.input AS input,
         ${projectedState} AS state,
         (SELECT MIN(e.at) FROM events e WHERE e.run_id = runs.id AND e.kind = 'run.state_changed' AND e.state = 'running') AS startedAt,
-        (SELECT MAX(e.at) FROM events e WHERE e.run_id = runs.id AND e.kind IN ('run.progress_updated', 'run.output_changed')) AS lastVisibleAt,
+        (SELECT MAX(e.at) FROM events e WHERE e.run_id = runs.id AND (e.kind = 'run.progress_updated' OR (e.kind = 'run.output_changed' AND json_extract(e.payload, '$.delta') IS NOT NULL))) AS lastVisibleAt,
         (SELECT tc.name FROM tool_calls tc WHERE tc.run_id = runs.id AND tc.status IN ('executing', 'ready', 'pending') ORDER BY tc.rowid DESC LIMIT 1) AS activeTool,
         (SELECT COUNT(*) FROM subagent_tasks st JOIN runs cr ON cr.id = st.child_id
           WHERE st.root_id = runs.id AND cr.state IN ('queued', 'running')) AS activeChildren
@@ -5060,7 +5119,7 @@ export class Store implements MemoryStore {
     if (groupId) this.groups.addEvent(groupId, { type: "group.run.output_changed", runId, attempt, change }, at);
   }
 
-  private addEvent(runId: string, state: RunState, keepQueueOrder = false, stage?: RunFailureStage): void {
+  private addEvent(runId: string, state: RunState, keepQueueOrder = false, stage?: RunFailureStage, continuationRound?: number): void {
     const at = new Date().toISOString();
     const route = this.db.get<Pick<Run, "groupId" | "conversationId" | "attempt" | "error"> & { messageId: string; invitationMessageId: string | null }>(`
       SELECT conversation_id AS conversationId, group_id AS groupId, origin_message_id AS messageId, ${invitationColumn},
@@ -5068,9 +5127,12 @@ export class Store implements MemoryStore {
     `, runId);
     const attempt = route?.attempt;
     const error = state === "failed" || state === "interrupted" ? route?.error : null;
-    const detail = error ? { error, failureStage: failureStage(error, stage) } : {};
+    const detail = {
+      ...(error ? { error, failureStage: failureStage(error, stage) } : {}),
+      ...(continuationRound ? { continuationRound } : {}),
+    };
     const entry = this.db.cached("INSERT INTO events (run_id, state, at, payload) VALUES (?, ?, ?, ?)")
-      .run(runId, state, at, attempt || error ? JSON.stringify({ attempt: attempt || undefined, ...detail }) : null);
+      .run(runId, state, at, attempt || error || continuationRound ? JSON.stringify({ attempt: attempt || undefined, ...detail }) : null);
     this.recordRunDiagnostic(runId, { event: "run.state_changed", state, at, eventId: Number(entry.lastInsertRowid), ...detail }, attempt);
     if (state === "queued" && !keepQueueOrder) {
       this.db.cached("UPDATE runs SET queue_order = ? WHERE id = ?").run(entry.lastInsertRowid, runId);

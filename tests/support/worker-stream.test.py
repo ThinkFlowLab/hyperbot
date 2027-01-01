@@ -237,6 +237,13 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             with patch("model_budget.MeteredModel") as factory:
                 await ReplyPacingRail(context, {"deep": True}).before_invoke(None)
                 factory.assert_not_called()
+        cont_req = SimpleNamespace(input="Research and compare the options.", inputArtifacts=[], quotedMessage=None,
+                                   bot=SimpleNamespace(instructions="Help."), triggerSource=None,
+                                   continuationCheckpoint=SimpleNamespace(round=1))
+        cont_ctx = SimpleNamespace(binding=None, extras={REPLY_PACING: (cont_req, Mock(), Mock(), Mock(), False)})
+        with patch("model_budget.MeteredModel") as factory:
+            await ReplyPacingRail(cont_ctx, {"deep": True}).before_invoke(None)
+            factory.assert_not_called()
 
     def test_group_equal_clock_preserves_host_sequence_only_for_the_verified_page(self):
         from types import SimpleNamespace

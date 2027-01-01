@@ -63,4 +63,11 @@ test("formatContinuationNotice and formatCycleBlockerText produce bounded user-f
   assert.match(notice, /Continuing task \(round 2\/4\)/);
   const blocker = formatCycleBlockerText("check_status", 5);
   assert.match(blocker, /Stopped repeated tool loop: check_status returned unchanged results 5 times/);
+  const zhNotice = formatContinuationNotice({
+    round: 1, maxRounds: 3, previousSummary: "完成第一步",
+    progressUpdates: [], completedTools: [], steering: [], artifactNames: [],
+  }, "请完成长程分析");
+  assert.match(zhNotice, /继续执行任务（第 2\/4 轮）/);
+  const zhBlocker = formatCycleBlockerText("check_status", 5, "请完成长程分析");
+  assert.match(zhBlocker, /任务已暂停：重复调用 check_status 连续 5 次/);
 });

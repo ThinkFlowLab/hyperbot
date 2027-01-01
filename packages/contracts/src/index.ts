@@ -593,6 +593,7 @@ export interface Run {
   outputRevision?: number;
   teamProgress?: GroupTeamProgress;
   progressUpdates?: RunProgressUpdate[];
+  continuationRound?: number;
   error: string | null;
   /** Owner-only diagnostic for the last primary model call in this attempt. */
   lastModelFailure?: "model_http_401" | "model_http_402" | "model_http_403" | "model_http_429"
@@ -646,7 +647,7 @@ export type RunEvent = {
   id: number;
   runId: string;
   at: string;
-} & ({ type: "run.state_changed"; state: RunState; attempt?: number; error?: string; failureStage?: RunFailureStage }
+} & ({ type: "run.state_changed"; state: RunState; attempt?: number; error?: string; failureStage?: RunFailureStage; continuationRound?: number }
   | { type: "run.output_changed"; change: RunOutputChange }
   | { type: "run.progress_updated"; update: RunProgressUpdate }
   | { type: "run.delivery_changed"; delivery: Pick<ResultDelivery, "id" | "artifactId" | "status"> }
@@ -959,6 +960,7 @@ export interface ExecutionRequest extends ContextModelInput {
   nativeToolIterations?: number;
   teamDrafts?: { author: string; output?: string; status: "available" | "unavailable" }[];
   continuationCheckpoint?: ContinuationCheckpoint;
+  continuationRemainingRounds?: number;
 }
 
 export interface WorkerToolCall {

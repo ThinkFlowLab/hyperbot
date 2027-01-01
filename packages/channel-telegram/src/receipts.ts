@@ -105,12 +105,15 @@ export class Link {
         }
       }
       if (!["succeeded", "failed", "cancelled", "interrupted"].includes(task.state)) {
+        const opening = task.outputPreview?.trim();
+        if (opening && opening.length <= 220 && !opening.includes("\n")) {
+          await this.once(key(String(id), "opening"), async () => ({ text: opening }));
+        }
         const pending = (task.progressUpdates ?? []).filter(
           (u) => !this.#db.prepare("SELECT 1 FROM sent WHERE id=?").get(key(String(id), "progress", String(u.sequence))),
         );
         if (pending.length) {
-          const labels: Record<string, string> = { result: "Result", decision: "Decision", blocker: "Blocker", plan_change: "Plan", checkin: "Check-in" };
-          const text = pending.map((u) => `• [${labels[u.kind] ?? u.kind}] ${u.text}`).join("\n").slice(0, 3800);
+          const text = pending.map((u) => `• ${u.text}`).join("\n").slice(0, 3800);
           if (!this.active()) throw new Error("Pairing revoked");
           await this.publish({ text }, this.#abort.signal);
           this.#abort.signal.throwIfAborted();

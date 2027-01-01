@@ -173,7 +173,7 @@ test("periodic check-ins fire during running and waiting_child, and stop on canc
     return (r?.progressUpdates?.length ?? 0) >= 3 ? r : null;
   });
   assert.equal(afterChildCheckin.progressUpdates[2].kind, "checkin");
-  assert.match(afterChildCheckin.progressUpdates[2].text, /Waiting on subagent/);
+  assert.match(afterChildCheckin.progressUpdates[2].text, /finishing a helper step/i);
 
   // Cancel run -> no further check-ins
   store.cancelRun(store.getRun(run.id));
@@ -188,4 +188,54 @@ test("periodic check-ins fire during running and waiting_child, and stop on canc
   const toolProvider = new RunProgressTools(store);
   assert.equal(toolProvider.definitions({ runId: run.id, botId: bot.id, userId: "local-owner", conversationId: conv.id, groupId: "g1" }).length, 0);
   assert.equal(toolProvider.definitions({ runId: run.id, botId: bot.id, userId: "local-owner", conversationId: conv.id, hostExecution: true }).length, 0);
+});
+
+test("clearing outputPreview does not reset quiet check-in timer and opening survives steering", async (t) => {
+  const dir = await testDirectory(t, "run-progress-opening-");
+  const store = new Store(join(dir, "state.sqlite"));
+  t.after(() => store.close());
+  const bot = store.createBot("Helper", "Help.");
+  const conv = store.createConversation(bot.id, "local-owner");
+  const { run } = store.enqueue(bot.id, conv.id, "请分析这份数据", "req-open-1");
+  const claim = store.claim();
+  assert.ok(claim);
+
+  // Opening acknowledgement persists across steering
+  store.appendRunOutput(claim, "我先检查一下数据格式。", "opening");
+  assert.equal(store.getRun(run.id)?.outputPreview, "我先检查一下数据格式。");
+  const submitted = store.submitSteering(run.id, localAdmin, 0, "steer-1", "顺便看下异常值", () => true);
+  assert.ok(submitted && typeof submitted !== "string");
+  store.agentStateOperation(claim, { operation: "steeringOffer", ids: [submitted.receipt.id] }, () => [], true);
+  assert.equal(store.getRun(run.id)?.outputPreview, "我先检查一下数据格式。");
+
+  // Coalescing rapid non-critical updates and preserving critical notices at cap
+  const t0 = Date.now();
+  const first = store.recordRunProgress(run.id, { kind: "result", text: "第一步完成", nowMs: t0 }, { minIntervalMs: 15_000, maxUpdates: 2 });
+  assert.equal(first.recorded, true);
+  const coalesced = store.recordRunProgress(run.id, { kind: "result", text: "第一步和第二步完成", nowMs: t0 + 2_000 }, { minIntervalMs: 15_000, maxUpdates: 2 });
+  assert.equal(coalesced.recorded, true);
+  assert.equal(coalesced.update.sequence, 1);
+  assert.equal(store.getRun(run.id)?.progressUpdates?.length, 1);
+
+  // Fill cap with a checkin, then ensure critical blocker evicts checkin instead of dropping
+  store.recordRunProgress(run.id, { kind: "checkin", text: "仍在处理中", nowMs: t0 + 20_000 }, { minIntervalMs: 15_000, maxUpdates: 2 });
+  const critical = store.recordRunProgress(run.id, { kind: "blocker", text: "遇到权限限制", nowMs: t0 + 21_000 }, { minIntervalMs: 15_000, maxUpdates: 2 });
+  assert.equal(critical.recorded, true);
+  assert.equal(store.getRun(run.id)?.progressUpdates?.length, 2);
+  assert.ok(store.getRun(run.id)?.progressUpdates?.some((u) => u.kind === "blocker" && u.text === "遇到权限限制"));
+
+  // Clearing outputPreview (delta: null) must not advance lastVisibleAt
+  const beforeClear = store.activeProgressCandidates().find((c) => c.id === run.id);
+  assert.ok(beforeClear);
+  assert.equal(beforeClear.input, "请分析这份数据");
+  await new Promise((r) => setTimeout(r, 25));
+  store.appendRunOutput(claim, "临时草稿", "replace");
+  const afterDraft = store.activeProgressCandidates().find((c) => c.id === run.id);
+  await new Promise((r) => setTimeout(r, 25));
+  const submitted2 = store.submitSteering(run.id, localAdmin, 0, "steer-2", "换个角度", () => true);
+  assert.ok(submitted2 && typeof submitted2 !== "string");
+  store.agentStateOperation(claim, { operation: "steeringOffer", ids: [submitted2.receipt.id] }, () => [], true);
+  assert.equal(store.getRun(run.id)?.outputPreview ?? null, null);
+  const afterClear = store.activeProgressCandidates().find((c) => c.id === run.id);
+  assert.equal(afterClear?.lastVisibleAt, afterDraft?.lastVisibleAt);
 });

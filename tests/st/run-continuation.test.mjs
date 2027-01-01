@@ -117,7 +117,7 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   // Verify public event stream hides internal continuation checkpoint events
   const publicEvents = store.conversationEventsAfter(conv.id, 0);
   assert.ok(publicEvents.every((e) => e.type !== "run.continuation_checkpoint"));
-  assert.ok(store.progressUpdatesFor(run.id).some((u) => u.kind === "plan_change" && u.text.includes("round 2/4")));
+  assert.equal(store.progressUpdatesFor(run.id).some((u) => /round|continuation|续跑|第.*轮/i.test(u.text)), false, "Automatic continuation must remain silent to users");
   store.close();
 
   // Reopen store and run Round 2 under the same runId
@@ -309,4 +309,51 @@ test("native Worker multi-round continuation automatically continues under the s
   assert.equal(result.state, "succeeded", `error=${result.error}\n${worker.diagnostics()}\n${host.diagnostics?.() ?? ""}`);
   assert.equal(result.output, "Finished in continuation round 2.", worker.diagnostics());
   assert.equal(sawCheckpoint, true, "Round 2 should receive continuation_checkpoint from host");
+  assert.equal(result.continuationRound, 1);
+});
+
+test("continuation exposes continuationRound, passes remaining rounds, and replaces prior preview cleanly", async (t) => {
+  const dir = await testDirectory(t, "run-cont-ux-");
+  const store = new Store(join(dir, "state.sqlite"));
+  const bot = store.createBot("ContUX", "Continue cleanly.");
+  const conv = store.createConversation(bot.id, "local-owner");
+
+  const remainingSeen = [];
+  const previewsDuringRounds = [];
+  let roundCalls = 0;
+  const runtime = {
+    async execute(request, target) {
+      roundCalls++;
+      remainingSeen.push(request.continuationRemainingRounds);
+      if (roundCalls === 1) {
+        target?.onOutput?.("Scratch from round 1.");
+        previewsDuringRounds.push(store.getRun(request.runId)?.outputPreview);
+        return { protocol: 1, runId: request.runId, output: "Round 1 checkpoint.", finalizedAtLimit: true };
+      }
+      assert.equal(store.getRun(request.runId)?.continuationRound, 1);
+      assert.equal(store.listRuns(conv.id)[0]?.continuationRound, 1);
+      assert.equal(store.getRun(request.runId)?.outputPreview ?? null, null);
+      target?.onOutput?.("Fresh round 2 reply.");
+      previewsDuringRounds.push(store.getRun(request.runId)?.outputPreview);
+      return { protocol: 1, runId: request.runId, output: "Fresh round 2 reply." };
+    },
+  };
+
+  const session = createExecutionSession({
+    store, runtime, compressor: new RecentTurns(), memories: store.memories, retriever: stubRetriever,
+    continuationPolicy: { maxRounds: 2 },
+  });
+  t.after(async () => { await session.close(); store.close(); });
+  await session.prepare();
+
+  const { run } = store.enqueue(bot.id, conv.id, "Multi-round preview check", "req-cont-ux-1");
+  session.queue.wake();
+  const done = await waitFor(() => {
+    const r = store.getRun(run.id);
+    return r?.state === "succeeded" ? r : null;
+  });
+  assert.equal(done.output, "Fresh round 2 reply.");
+  assert.equal(done.continuationRound, 1);
+  assert.deepEqual(remainingSeen, [2, 1]);
+  assert.deepEqual(previewsDuringRounds, ["Scratch from round 1.", "Fresh round 2 reply."]);
 });

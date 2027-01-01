@@ -397,6 +397,7 @@ class ExecutionRequest(RunRequest):
     nativeToolIterations: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | None = None
     teamDrafts: list[TeamDraft] | None = Field(default=None, max_length=4)
     continuationCheckpoint: ContinuationCheckpoint | None = None
+    continuationRemainingRounds: Annotated[int, Field(ge=0, le=32), BeforeValidator(normalize_json_integer)] | None = None
     nativeWindowTokens: Annotated[int, Field(ge=1, le=2**53 - 1), BeforeValidator(normalize_json_integer)] | Literal["auto"] | None = None
     hostHistory: (Annotated[list[Turn], Field(max_length=256)]
                   | Annotated[list[HostHistoryMessage], Field(max_length=512)] | None) = None

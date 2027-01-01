@@ -28,11 +28,14 @@ export type ProgressRejectReason =
   | "throttled";
 
 export type ProgressDecision =
-  | { accept: true; text: string; dedupeKey: string }
+  | { accept: true; text: string; dedupeKey: string; replaceSequence?: number; evictSequence?: number }
   | { accept: false; reason: ProgressRejectReason };
+
+export type ProgressLocale = "zh" | "en";
 
 const terminalStates = new Set<RunState>(["succeeded", "failed", "interrupted", "cancelled"]);
 const checkinStates = new Set<RunState>(["running", "waiting_child", "waiting_computer"]);
+const criticalKinds = new Set<RunProgressKind>(["blocker", "plan_change"]);
 
 const secretPatterns: readonly [RegExp, string][] = [
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}\b/giu, "$1[REDACTED]"],
@@ -40,6 +43,46 @@ const secretPatterns: readonly [RegExp, string][] = [
   [/\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|cookie)\s*[:=]\s*)(?:"[^"]+"|'[^']+'|[^\s,;]{6,})/giu, "$1[REDACTED]"],
   [/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/giu, "$1[REDACTED]@"],
 ];
+
+export function detectProgressLocale(text?: string | null): ProgressLocale {
+  return text && /[\u4e00-\u9fff]/u.test(text) ? "zh" : "en";
+}
+
+export function friendlyToolActivity(tool: string, locale: ProgressLocale = "en"): string {
+  const clean = tool.replace(/^mcp_/, "").replace(/_+/g, " ").trim() || "tool";
+  const zh: Record<string, string> = {
+    web_search: "搜索网页",
+    fetch_webpage: "读取网页内容",
+    save_text_artifact: "保存文件",
+    local_bash: "运行命令",
+    sandbox_bash: "运行命令",
+    computer_shell: "运行命令",
+    local_apply_patch: "编辑工作区文件",
+    export_local_file: "导出文件",
+    read_artifact: "读取附件",
+    read_hyperbot_artifact: "读取附件",
+    ask_user: "等待确认",
+    read_tool_result: "读取更多结果",
+    delegate: "协调子任务",
+  };
+  const en: Record<string, string> = {
+    web_search: "searching the web",
+    fetch_webpage: "reading a webpage",
+    save_text_artifact: "saving a file",
+    local_bash: "running a command",
+    sandbox_bash: "running a command",
+    computer_shell: "running a command",
+    local_apply_patch: "editing workspace files",
+    export_local_file: "exporting a file",
+    read_artifact: "reading attached files",
+    read_hyperbot_artifact: "reading attached files",
+    ask_user: "asking for clarification",
+    read_tool_result: "reading more results",
+    delegate: "coordinating a teammate",
+  };
+  if (locale === "zh") return zh[tool] ?? `处理 ${clean}`;
+  return en[tool] ?? `working with ${clean}`;
+}
 
 export function redactProgressText(input: string): string {
   let text = input.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
@@ -67,22 +110,33 @@ export function evaluateProgressUpdate(
   if (runState === "waiting_user") return { accept: false, reason: "waiting_user" };
   const text = redactProgressText(candidate.text);
   if (!text) return { accept: false, reason: "empty" };
-  const maxUpdates = policy.maxUpdates ?? defaultMaxProgressUpdates;
-  if (existing.length >= maxUpdates) return { accept: false, reason: "cap_reached" };
   const dedupeKey = normalizeProgressDedupeKey(candidate.kind, text, candidate.dedupeKey);
   if (existing.some((entry) => entry.dedupeKey === dedupeKey)) {
     return { accept: false, reason: "duplicate" };
   }
-  if (candidate.kind !== "blocker" && candidate.kind !== "checkin") {
+  const isCritical = criticalKinds.has(candidate.kind);
+  const maxUpdates = policy.maxUpdates ?? defaultMaxProgressUpdates;
+
+  if (!isCritical && candidate.kind !== "checkin") {
     const minIntervalMs = policy.minIntervalMs ?? defaultProgressThrottleMs;
-    const lastMilestone = [...existing].reverse().find((entry) => entry.kind !== "checkin");
-    if (lastMilestone && minIntervalMs > 0) {
-      const lastMs = Date.parse(lastMilestone.at);
+    const lastNonCritical = [...existing].reverse().find((entry) => !criticalKinds.has(entry.kind) && entry.kind !== "checkin");
+    if (lastNonCritical && minIntervalMs > 0) {
+      const lastMs = Date.parse(lastNonCritical.at);
       if (Number.isFinite(lastMs) && candidate.atMs - lastMs < minIntervalMs) {
-        return { accept: false, reason: "throttled" };
+        return { accept: true, text, dedupeKey, replaceSequence: lastNonCritical.sequence };
       }
     }
   }
+
+  if (existing.length >= maxUpdates) {
+    if (!isCritical) return { accept: false, reason: "cap_reached" };
+    const victim = existing.find((entry) => entry.kind === "checkin")
+      ?? existing.find((entry) => !criticalKinds.has(entry.kind))
+      ?? existing[0];
+    if (!victim) return { accept: false, reason: "cap_reached" };
+    return { accept: true, text, dedupeKey, evictSequence: victim.sequence };
+  }
+
   return { accept: true, text, dedupeKey };
 }
 
@@ -103,29 +157,34 @@ export function isCheckinDue(input: {
   return Number.isFinite(anchor) && input.nowMs - anchor >= intervalMs;
 }
 
-function formatElapsed(elapsedMs: number): string {
-  const totalMinutes = Math.max(0, Math.floor(elapsedMs / 60_000));
-  if (totalMinutes < 1) return "<1m";
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return hours > 0 ? (minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`) : `${totalMinutes}m`;
-}
-
 export function formatCheckinText(input: {
   elapsedMs: number;
   state: RunState;
   activeTool?: string | null;
   activeChildren?: number;
   lastMilestone?: string | null;
+  userPrompt?: string | null;
 }): string {
-  const stage = input.state === "waiting_child"
-    ? `Waiting on ${input.activeChildren && input.activeChildren > 1 ? `${input.activeChildren} subagents` : "subagent"}`
-    : input.state === "waiting_computer"
-      ? "Waiting for computer"
-      : input.activeTool
-        ? `Running ${input.activeTool}`
-        : "Working";
-  const base = `Still working (${formatElapsed(input.elapsedMs)} elapsed) — ${stage}.`;
+  const locale = detectProgressLocale(input.userPrompt ?? input.lastMilestone);
   const milestone = input.lastMilestone ? redactProgressText(input.lastMilestone).slice(0, 120) : "";
-  return redactProgressText(milestone ? `${base} Last update: ${milestone}` : base);
+  if (locale === "zh") {
+    const stage = input.state === "waiting_child"
+      ? "正在汇总子任务结果"
+      : input.state === "waiting_computer"
+        ? "正在等待环境响应"
+        : input.activeTool
+          ? `正在${friendlyToolActivity(input.activeTool, "zh")}`
+          : "";
+    const base = stage ? `还在处理中，${stage}，完成后马上发你。` : "还在处理中，完成后马上发你。";
+    return redactProgressText(milestone ? `${base}已完成：${milestone}` : base);
+  }
+  const stage = input.state === "waiting_child"
+    ? "finishing a helper step"
+    : input.state === "waiting_computer"
+      ? "waiting for the environment"
+      : input.activeTool
+        ? friendlyToolActivity(input.activeTool, "en")
+        : "";
+  const base = stage ? `Still working on this (${stage}), will share once ready.` : "Still working on this, will share once ready.";
+  return redactProgressText(milestone ? `${base} Latest: ${milestone}` : base);
 }

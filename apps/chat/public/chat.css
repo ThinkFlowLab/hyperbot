@@ -1792,3 +1792,15 @@ button.step-toggle:is(:hover, :focus-visible), .step-panel button:is(:hover, :fo
 #message-matches .message-match { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; text-align: left; }
 .message-match span, .message-match strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .message-match span { color: var(--muted); font-size: .84rem; }
+
+/* Run progress timeline */
+.run-progress { margin: 6px 0 2px; font-size: .82rem; line-height: 1.45; }
+.run-progress summary { cursor: pointer; font-size: .78rem; list-style: none; }
+.run-progress summary::-webkit-details-marker { display: none; }
+.run-progress-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.run-progress-item { display: flex; align-items: baseline; gap: 8px; padding: 2px 0 2px 8px; border-left: 2px solid var(--border); }
+.run-progress-item[data-progress-kind="blocker"] { border-left-color: var(--danger, #c43e3e); }
+.run-progress-item[data-progress-kind="plan_change"] { border-left-color: var(--accent, #2f6fed); }
+.run-progress-time { flex: none; font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.run-progress-text { color: var(--text); }
+.run-progress-earlier { margin-bottom: 4px; }
