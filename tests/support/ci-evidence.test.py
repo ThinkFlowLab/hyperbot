@@ -28,6 +28,25 @@ class EvidenceTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
+    def test_release_cache_measurement_matches_attempt_and_both_orders(self):
+        rows = [dict(pair=pair, enabled=enabled, input=count, cached=cached)
+                for pair, enabled, count, cached in [(0, 0, 100, 0), (0, 1, 100, 90),
+                                                      (1, 1, 900, 810), (1, 0, 900, 200)]]
+        report = dict(sha="abc", repo="org/repo", run="10", attempt="2", calls=12, samples=rows, text="private")
+
+        def measure(**changes):
+            with patch.object(release, "download", return_value=[{**report, **changes}]):
+                text = release.cache_measurement("org/repo", "abc", 10, 2)
+                self.assertNotIn("private", text)
+                return text
+
+        self.assertIn("default 90.00%, inline 20.00%", measure())
+        for change in (dict(sha="old"), dict(repo="fork"), dict(run="11"), dict(attempt="1"),
+                       dict(calls=11), dict(samples=rows[1:]), dict(samples=rows[::-1]),
+                       dict(samples=[*rows[:3], {**rows[3], "cached": 901}]),
+                       dict(samples=[*rows[:3], {**rows[3], "input": False}])):
+            self.assertIn("unavailable", measure(**change))
+
     def test_release_uses_matching_public_evidence(self):
         run = dict(id=14, event="schedule", head_branch="main", head_sha="abc", head_repository={"full_name": "org/repo"},
                    path=".github/workflows/gaia-nightly.yml", status="completed", run_attempt=1)
@@ -38,7 +57,7 @@ class EvidenceTests(unittest.TestCase):
                       results=[dict(id="model", status="pass"), dict(id="connector", status="not_run"),
                                dict(id="desktops", status="private")])
         with patch.object(release, "gh", return_value=json.dumps({"workflow_runs": [run]})), patch.object(
-                release, "download", side_effect=[[score, source], [report]]):
+                release, "download", side_effect=[[score, source], [{}], [report]]):
             text = release.notes("org/repo", "abc", 10, 2)
             self.assertIn("120/165", text)
             self.assertIn("DeepSeek (live) — passed", text)
