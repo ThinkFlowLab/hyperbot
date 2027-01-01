@@ -284,13 +284,12 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
                                 "not verify a calculation. Use the verified result in the requested format.",
                         metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
         if (len(recent) == 2 and all(r["tool"] in HISTORY_READS for r in recent)
-                and latest["status"] == "returned_content" and not stalled):
+                and latest["status"] == "returned_content"):
             return UserMessage(
-                content="Check each requested fact against the right speaker and event. A message timestamp "
-                        "anchors relative dates, but may differ from the event date. For unresolved references "
-                        "or missing parts, inspect the relevant session around a hit or follow its next page. "
-                        "Combine distinct supported facts, keeping corrections separate from earlier claims. "
-                        "Follow the requested format. If only a value is requested, give just that value.",
+                content="Check each fact against its speaker and date. For unresolved references, inspect "
+                        "nearby turns in the same conversation. Distinguish when something happened from "
+                        "when it was mentioned. Use the requested format and level of detail. If only a "
+                        "value was requested, omit supporting explanations.",
                 metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
         if web_reads >= 12:
             return UserMessage(
