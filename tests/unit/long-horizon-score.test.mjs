@@ -146,3 +146,18 @@ test("rejected benchmark mutations leave both state and write counts intact", as
     assert.deepEqual(loadTaskState(file), task.initialState);
   }
 });
+
+test("nightly preserves fixed cases and rotates every other task without replacement", async () => {
+  const { rotate } = await import("../support/rotation.mjs");
+  const pool = createTrackTasks("all");
+  for (const tasks of Object.values(Object.groupBy(pool, t => t.track))) {
+    const seen = new Set();
+    for (let day = 0; day < tasks.length; day++) {
+      const sample = rotate(tasks, 2, 1, day);
+      assert.equal(sample[0], tasks[0]);
+      assert.equal(new Set(sample).size, 2);
+      sample.forEach(task => seen.add(task));
+    }
+    assert.equal(seen.size, tasks.length);
+  }
+});

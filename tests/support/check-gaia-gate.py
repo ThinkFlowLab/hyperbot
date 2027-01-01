@@ -10,18 +10,19 @@ import sys
 def check(summary, floor):
     if summary.get("attempt", 1) != 1:
         raise ValueError("The GAIA gate requires the first pass")
-    if summary["total"] != 165 or summary["finished"] != 165:
-        raise ValueError("GAIA did not finish all 165 questions")
-    if summary["with_model_calls"] != 165:
-        raise ValueError("GAIA did not record model admissions for all 165 questions")
+    expected = 33 if os.getenv("BENCH_MODE") == "sample" else 165
+    if summary["total"] != expected or summary["finished"] != expected:
+        raise ValueError(f"GAIA did not finish all {expected} questions")
+    if summary["with_model_calls"] != expected:
+        raise ValueError(f"GAIA did not record model admissions for all {expected} questions")
     if summary["states"].get("harness_error", 0):
         raise ValueError("The GAIA browser harness recorded errors")
     if summary.get("browser_verified") != summary["states"].get("succeeded", 0):
         raise ValueError("Successful runs require matching final replies in Chromium")
-    if not 0 <= floor <= 165:
-        raise ValueError("Set HYPERBOT_GAIA_MIN_CORRECT to an integer from 0 to 165")
+    if not 0 <= floor <= expected:
+        raise ValueError(f"Set HYPERBOT_GAIA_MIN_CORRECT to an integer from 0 to {expected}")
     if summary["correct"] < floor:
-        raise ValueError(f'GAIA scored {summary["correct"]}/165 with a configured minimum of {floor}')
+        raise ValueError(f'GAIA scored {summary["correct"]}/{expected} with a configured minimum of {floor}')
 
 
 def candidate_report(source, result):
@@ -74,8 +75,11 @@ if __name__ == "__main__":
     path = Path(sys.argv[2]) if len(sys.argv) > 2 else default
     failed = False
     try:
-        baseline = json.loads(path.read_text())
-        if baseline is None:
+        sample = os.getenv("BENCH_MODE") == "sample"
+        baseline = None if sample else json.loads(path.read_text())
+        if sample:
+            label += "Rotating sample. Compare cost to the pinned full baseline only on weekly passes.\n"
+        elif baseline is None:
             label += "Quality and cost comparison not run. No measured baseline is pinned.\n"
             label += candidate_report(Path(sys.argv[1]), result)
         else:

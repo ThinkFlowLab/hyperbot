@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFile, writeFile } from "node:fs/promises";
 import test from "node:test";
+import { mode, sampleGroups } from "../support/rotation.mjs";
 import { deepSeekSettings } from "../support/live-dependencies.mjs";
 import { createTrackTasks } from "../support/long-horizon/tracks.mjs";
 import { aggregateBenchmarkReport, formatMarkdownSummary } from "../support/long-horizon/score.mjs";
@@ -21,7 +22,8 @@ const arms = armsRaw.split(",").map((s) => s.trim()).filter(Boolean).map((a) =>
 
 test("multi-domain long-horizon benchmark (tau2, appworld, terminal)", { timeout: 1_800_000 }, async (t) => {
   const { model, key, url, endpointType } = deepSeekSettings();
-  const tasks = createTrackTasks(trackFilter, { taskId: taskFilter || undefined, limit });
+  const bank = createTrackTasks(trackFilter, { taskId: taskFilter || undefined, limit });
+  const tasks = sampleGroups(bank, task => task.track, bucket => Math.max(2, Math.ceil(bucket.length / 3)));
   const rows = [];
 
   for (const arm of arms) {
@@ -40,6 +42,8 @@ test("multi-domain long-horizon benchmark (tau2, appworld, terminal)", { timeout
   }
 
   const report = aggregateBenchmarkReport(rows, { model, endpointType, trackFilter, taskFilter: taskFilter || null, limit: limit ?? null, arms });
+  report.mode = mode;
+  report.pool = bank.length;
   const reportPath = process.env.LONG_HORIZON_REPORT ?? "long-horizon-results.json";
   await writeFile(reportPath, JSON.stringify(report, null, 2), "utf8");
   if (process.env.GITHUB_STEP_SUMMARY) {

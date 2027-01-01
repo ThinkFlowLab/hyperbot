@@ -2,7 +2,8 @@ name: Hyperbot GAIA nightly
 
 on:
   schedule:
-    - cron: '0 18 * * *'
+    - cron: '0 18 * * 0-5'
+    - cron: '0 18 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -18,6 +19,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     env:
+      BENCH_MODE: ${{ github.event.schedule == '0 18 * * 0-5' && 'sample' || 'weekly' }}
       HYPERBOT_GAIA_MODEL_MODE: live
       HYPERBOT_GAIA_MODEL: deepseek-flash
       HYPERBOT_GAIA_MODEL_URL: https://api-4-agent-ci-infra.llmbots.co/v1
@@ -73,7 +75,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/gaia-asr"
           "$RUNNER_TEMP/gaia-asr/bin/pip" install -r tests/support/gaia-audio-requirements.txt
-      - name: Run all 165 questions through the browser with the real model
+      - name: Run selected questions through the browser with the real model
         id: browser
         env:
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
@@ -84,13 +86,13 @@ jobs:
             "$RUNNER_TEMP/gaia-asr/bin/python" tests/support/gaia-with-audio.py node --test apps/chat/test/gaia-official.browser.mjs; then
             shopt -s nullglob
             receipts=("$HYPERBOT_GAIA_OFFICIAL_DIR"/outcomes/*.json)
-            echo "::error::GAIA browser execution failed after writing ${#receipts[@]}/165 case receipts."
+            echo "::error::GAIA browser execution failed after writing ${#receipts[@]}/${{ env.BENCH_MODE == 'sample' && 33 || 165 }} case receipts."
             exit 1
           fi
       - name: Publish aggregate metrics and enforce the score gate
         id: score
         env:
-          HYPERBOT_GAIA_MIN_CORRECT: "137"
+          HYPERBOT_GAIA_MIN_CORRECT: ${{ env.BENCH_MODE == 'sample' && '28' || '137' }}
         run: |
           python tests/support/gaia-official.py score "$HYPERBOT_GAIA_OFFICIAL_DIR"
           python tests/support/check-gaia-gate.py "$HYPERBOT_GAIA_OFFICIAL_DIR/summary.json"

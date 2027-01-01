@@ -11,8 +11,9 @@ export async function memoryStep(group, first, count, operation, progress, env =
     const interruption = { group, first, count, reason };
     const { stats, failures, emptyBatches, recallMisses } = progress;
     const evaluated = Object.values(stats).reduce((n, row) => n + row.total, 0);
-    const report = { complete: false, evaluated, expected: 200, stats, failures, emptyBatches, recallMisses, interruption };
-    const summary = `Synthetic memory incomplete at ${group} case ${first} (${reason}). Evaluated ${evaluated} of 200. No score.`;
+    const expected = env.BENCH_MODE === "sample" ? 72 : 200;
+    const report = { complete: false, evaluated, expected, stats, failures, emptyBatches, recallMisses, interruption };
+    const summary = `Synthetic memory incomplete at ${group} case ${first} (${reason}). Evaluated ${evaluated} of ${expected}. No score.`;
     if (env.MEMORY_REPORT) await writeFile(env.MEMORY_REPORT, JSON.stringify(report, null, 2));
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, "\n## " + summary + "\n");
     throw new Error(summary);

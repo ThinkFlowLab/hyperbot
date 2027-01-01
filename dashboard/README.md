@@ -13,7 +13,19 @@ The E2E tab also shows the last seven UTC days of reported HX and HB scenarios f
 Coverage lists linked test suites separately from V8 measurements. The build checks the local checkout for colocated suites, direct workspace imports and known Python and dynamic plugin entry points. Expand a file count to inspect the evidence. This scan cannot prove that code ran or find every indirect dependency. A missing link or measurement is unknown. Measured 0% means the report included executable lines with no hits.
 Coverage uses the LCOV report from successful unit and SDK system tests on `main`, scoped to the JavaScript files under `packages/**/dist/` included by V8.
 
-Nightly Bench reads the latest 12 official GAIA validation runs (`gaia-nightly.yml`) and the latest 12 scheduled LongMemEval_S / Synthetic Memory runs (`integration.yml`) on the default branch, surfacing public aggregate accuracy trends, L1–L3 / attachment / memory-category breakdowns, latency, token cache rates, and web/sandbox/judge diagnostics. Questions, answers, logs and recordings stay in the evaluation runner. The trusted integration job also publishes the advanced SDK and Chat E2E results on the **E2E** tab.
+Nightly Bench separates daily samples from weekly full runs in the latest 12 scheduled workflow runs. The dashboard workflow applies the base patch first, then `benchmark-rotation.patch` against the same pinned upstream tree. After reruns only the latest attempt qualifies. Missing artifacts have no score.
+
+| Family | Daily selection | Sunday in China |
+| --- | --- | --- |
+| Long tasks and tools | τ² 6, AppWorld 12, MCP-Atlas 3 | 40, 168, 7 |
+| Memory and context | LongMemEval_S 84 across seven categories, LoCoMo 32 | 500, 1,986 |
+| Research and reasoning | GAIA 2023 validation 33 | 165 |
+| Engineering and delivery | Terminal-Bench 2, four repository issues, category samples from the execution bank | 4, 8, 58 |
+| Product regression checks | Two adapted long-horizon fixtures per domain on each arm, 24 GAIA-inspired browser checks, 72 synthetic memory checks | 15 per arm, 100, 200 |
+
+Public task performance and product regression checks serve different decisions. Keep the 42 published execution tasks separate from the 16 local delivery, coding and approval checks. The adapted long-horizon suite compares continuation on and off, duplicate writes, steering, recovery and progress. GAIA-inspired browser tests cover product interactions. Ten simple reasoning prompts run only in the full browser bank. Synthetic memory keeps all 50 capture inputs as prerequisites for recall. The 85 deterministic state cases still run in unit CI and weekly full checks.
+
+Use the [bank guide](../docs/benchmarks/public-banks.md) for eligible splits and scoring differences. No combined score across suites is calculated.
 
 **Task execution**, **Repository repairs**, and **Long-horizon tasks** (τ²-bench, AppWorld, and Terminal-Bench 2.0) show separate scores from the latest 12 scheduled `execution-nightly.yml` runs on the default branch. Each refresh reads existing `execution-first-pass`, `repository-first-pass`, and `long-horizon-first-pass` artifacts, including runs before the dashboard integration (missing reports render as pending/dashes). Long-horizon tasks surface overall pass rate, per-track breakdown, `continuation-on` vs `continuation-off` comparison, average continuation rounds, duplicate writes, and progress quality. History shows local time and links to each run and commit. After a rerun, only reports from the latest attempt qualify. Missing or expired reports appear as dashes. The [suite guide](../docs/benchmarks/execution.md) explains the overlapping subsets.
 

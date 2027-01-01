@@ -6,6 +6,7 @@ import test from "node:test";
 import { createContext, Script } from "node:vm";
 import { chromium } from "playwright";
 import { recordedContext } from "../../../tests/support/browser-recording.mjs";
+import { sampleGroups } from "../../../tests/support/rotation.mjs";
 import { casePrompt, gaiaCases } from "./gaia-100-cases.mjs";
 import { acceptanceModel, makeAttachment, startAcceptance } from "./gaia-100-fixture.mjs";
 
@@ -205,7 +206,7 @@ test("GAIA-inspired Hyperbot browser workflows", { timeout: 2_000_000 }, async (
   const matching = candidates.filter(entry => !filter || filter.test(entry.id));
   const selected = process.env.HYPERBOT_GAIA_QUICK === "1"
     ? matching.filter((entry, index) => matching.findIndex(other => other.kind === entry.kind) === index)
-    : matching;
+    : sampleGroups(matching, entry => entry.category, () => 2);
   assert(selected.length);
   await mkdir(recordingRoot, { recursive: true });
   await writeFile(join(recordingRoot, "case-plan.json"), JSON.stringify(selected.map(entry =>

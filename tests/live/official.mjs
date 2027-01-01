@@ -59,6 +59,7 @@ const extension = join(dir, "extension.mjs");
 const moduleUrl = pathToFileURL(resolve("tests/support/official/adapter.mjs"));
 writeFileSync(extension, `import {adapter} from "${moduleUrl}";export default adapter("http://127.0.0.1:${server.address().port}", "${token}")`);
 const profile = join(dir, "profile.json");
+// Personal bundles report_progress with the built-in tools. Keep that capability on.
 writeFileSync(profile, JSON.stringify({ base: "personal", extensions: [extension] }));
 
 function environment() {
@@ -111,7 +112,8 @@ async function lane(client) {
         start = Date.now();
         run = await client.sendMessage(chat.id, input, randomUUID());
         let progress = false;
-        while (Date.now() - start < 600000) {
+        const timeout = track === "locomo" ? 120000 : 600000;
+        while (Date.now() - start < timeout) {
           const r = await client.getRun(run.id);
           entry.rounds = r.continuationRound || 0;
           entry.progress = progress ||= r.progressUpdates?.some(u => u.kind !== "checkin") ?? false;
@@ -152,11 +154,23 @@ async function lane(client) {
           if (typeof grade.passed === "boolean") entry.status = grade.passed ? "passed" : "miss";
           if (Number.isInteger(grade.category)) entry.category = grade.category;
           if (Number.isFinite(grade.score)) entry.score = grade.score;
-        } else if (done.lastModelFailure) entry.status = "provider";
+        } else {
+          if (done.lastModelFailure) entry.status = "provider";
+          // A terminated run never sent grade. Discard its active simulator.
+          world.close();
+          world = undefined;
+        }
       } catch (e) {
         if (failed) entry.status = "environment";
         console.log(track, index, "exception", e.name, e.status ?? "");
-        if (run && !done) await client.cancelRun(run.id).catch(() => {});
+        if (run && !done) {
+          await client.cancelRun(run.id).catch(() => {});
+          const usage = await client.runUsage(run.id).catch(() => null);
+          if (usage) {
+            entry.calls = usage.totals.calls;
+            entry.tokens = (usage.totals.inputTokens ?? 0) + (usage.totals.outputTokens ?? 0);
+          }
+        }
         world?.close(); world = undefined;
       } finally {
         if (bot) active.delete(bot.id);

@@ -14,6 +14,15 @@ from uuid import UUID
 
 
 class OfficialGaiaScoringTest(unittest.TestCase):
+    def test_daily_rotation_preserves_levels_and_controls(self):
+        module = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))
+        pool = [dict(id=str(n), level=level) for level, size in module["LEVEL_COUNTS"].items()
+                for n in range(size)]
+        panels = [{(q["level"], q["id"]) for q in module["daily_questions"](pool, d)} for d in range(10)]
+        self.assertTrue(all(len(p) == 33 for p in panels))
+        self.assertEqual(len(set.intersection(*panels)), 10)
+        self.assertEqual(len(set.union(*panels)), 165)
+
     def test_recovery_fields_reject_private_or_inconsistent_labels(self):
         module = runpy.run_path(str(Path(__file__).with_name("gaia-official.py")))
         fields = module["recovery_fields"]

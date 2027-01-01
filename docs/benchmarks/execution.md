@@ -4,7 +4,7 @@ See also the [five public question banks](public-banks.md) and their weekly cove
 
 This first-pass check measures whether a private Hyperbot conversation delivers a working file and respects a denied write. Each run uses the public SDK, API, Worker and an isolated Docker runner. It has its own [workflow](../../.github/workflows/execution-nightly.yml) and score, independent of [GAIA](gaia-2023/README.md).
 
-Two jobs run every night. The **repository** job measures eight two-turn repairs. The **execution** job runs 58 shorter tasks, including four other one-turn Django repairs. Compare each job with its own history on the [Task execution](https://thinkflowlab.github.io/hyperbot/?suite=execution#bench) and [Repository repairs](https://thinkflowlab.github.io/hyperbot/?suite=repository#bench) dashboards. There is no combined score.
+The weekly repository job measures eight two-turn repairs. The execution job covers 58 tasks, including four other one-turn Django repairs. Daily samples keep two repository issues per difficulty band and sample execution by category. All three denial checks remain mandatory every night. Compare each job with its own history on the [Task execution](https://thinkflowlab.github.io/hyperbot/?suite=execution#bench) and [Repository repairs](https://thinkflowlab.github.io/hyperbot/?suite=repository#bench) dashboards. There is no combined score.
 
 ## Repository repairs
 
@@ -40,7 +40,7 @@ Read these fields together when investigating a failure.
 
 ## Execution score
 
-Each of the 58 tasks earns one point. The original 50 and the advanced 8 are scored separately. The 30 challenge tasks and 38 coding tasks overlap by 20. Both totals include failures. A corrected workbook earns its point only if both deliveries pass in the same conversation.
+Each of the 58 tasks earns one point. The scorecard separates 42 published tasks from 16 local regressions. Use the published subset for comparisons of external task performance. The original 50 and the advanced 8 are scored separately. The 30 challenge tasks and 38 coding tasks overlap by 20. Both totals include failures. A corrected workbook earns its point only if both deliveries pass in the same conversation.
 
 | Source | Tasks | How the downloaded artifact is checked |
 | --- | ---: | --- |
@@ -111,5 +111,5 @@ test -n "$LLMBOTS_API_KEY" && DEEPSEEK_MODEL=deepseek-flash node --test tests/li
 
 - Runs on main at 20:17 UTC or by manual dispatch. The execution job starts four concurrent conversations with a fresh database and at most 59 turns. Each turn allows ten model admissions, including helper calls. The Bot instructions request no preamble to save one call on deep replies. Agent Core limits the loop to nine iterations to leave space for a helper call. The advanced set starts first. Allow 15 minutes for each 2800+ contest task and ten minutes for each other task, including grading. No retries of failed tasks.
 - The model receives only the current task and its files. The harness resolves one matching tool, filename, Bot and run per turn. Both code execution and grading use disposable containers with networking disabled. Contest submissions have five seconds per input and 90 seconds per problem. All remaining Python graders use the standard 14-second limit.
-- Require 40/50 on the base set, 20/30 challenges, all denials, no premature or unauthorized writes, no harness errors, budget cutoffs or task timeouts. Track the advanced score separately to establish a baseline. Review the failing task IDs even on green nights. A nonzero sandbox exit can be a recovered self-test.
+- Require 80% on the base set, two thirds of challenges, all denials, no premature or unauthorized writes, no harness errors, budget cutoffs or task timeouts. Track the advanced score separately to establish a baseline. Review the failing task IDs even on green nights. A nonzero sandbox exit can be a recovered self-test.
 - Only counts, fixed identifiers, statuses and timings go into the JSON artifact, retained for 14 days. Usage gaps mean some provider token receipts are missing. Admission counts still include those calls. Avoid estimating cost from incomplete receipts.

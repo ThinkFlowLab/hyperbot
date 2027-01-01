@@ -13,6 +13,7 @@ from gsb.project import (
     collect_gaia_bench,
     collect_longmemeval_bench,
     parse_gaia_aggregate_zip,
+    parse_public_zip,
     parse_long_horizon_zip,
     parse_longmemeval_zip,
     parse_memory_results_zip,
@@ -368,6 +369,26 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertEqual(lane_of({"name": "Hyperbot GAIA nightly", "event": "schedule"}, rules), "daily")
         self.assertEqual(lane_of({"name": "Hyperbot release candidate", "event": "workflow_dispatch"}, rules), "release")
 
+
+    def test_public_banks_separate_incomplete_runs_from_graded_failures(self):
+        report = dict(version=1, track="locomo", mode="sample", selected=5, pool=1986, fixed=1,
+                      cases=[dict(index=0, status="passed", score=1, progress=True, rounds=1),
+                             dict(index=2, status="miss", score=0.5, answer="private"),
+                             dict(index=4, status="blocked"), dict(index=8, status="provider")])
+        def parse():
+            return parse_public_zip(zip_json("locomo-results.json", report))
+        result = parse()["locomo"]
+        self.assertEqual(result["score"], {"correct": 1, "total": 5})
+        self.assertEqual([result[k] for k in ("graded", "recorded", "progress", "continued")], [2, 4, 1, 1])
+        self.assertEqual(result["mean"], 0.75)
+        self.assertNotIn("private", json.dumps(result))
+        report["mode"] = "weekly"
+        self.assertIsNone(parse())
+        report["selected"] = 1986
+        self.assertEqual(parse()["locomo"]["mode"], "weekly")
+        report["cases"].append(report["cases"][0])
+        self.assertIsNone(parse())
+        self.assertIsNone(parse_public_zip(b"invalid"))
 
     def test_long_horizon_parser_extracts_tracks_arms_and_quality(self):
         report = {
