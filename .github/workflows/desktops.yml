@@ -41,19 +41,31 @@ jobs:
             tests/support/nightly-office-requirements.txt
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
-      - name: Build TypeScript and install Worker dependencies
-        run: python tests/support/prepare-ci.py --office
+      - name: Build TypeScript, install Worker dependencies and build the desktop image
+        run: python tests/support/prepare-ci.py --office --desktop-image
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libreoffice-calc-nogui libreoffice-impress-nogui
       - uses: ./.github/actions/chromium
-      - run: docker build -t hyperbot-desktop:test apps/computer-image
       - run: pnpm build:chat
         id: build_chat
-      - name: Run Linux desktop system tests
+      - name: Run Linux desktop system and advanced product tests in parallel
+        shell: bash
         run: |
+          (
+            export HYPERBOT_BROWSER_RECORDINGS=test-results/advanced-desktop-e2e
+            started=$(date +%s%3N)
+            trap 'printf "{\"duration_ms\":%d}\n" "$(( $(date +%s%3N) - started ))" > advanced-desktop-e2e-timing.json' EXIT
+            node --test --test-reporter=spec --test-reporter-destination=stdout \
+              --test-reporter=junit --test-reporter-destination=advanced-desktop-e2e-results.xml \
+              tests/live/advanced-desktops.test.mjs
+          ) &
+          advanced=$!
+          status=0
           node --test --test-skip-pattern='^HX-55 ' --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=desktop-results.xml tests/live/desktops.test.mjs
+            --test-reporter=junit --test-reporter-destination=desktop-results.xml tests/live/desktops.test.mjs || status=$?
+          wait "$advanced" || status=$?
+          exit "$status"
         env:
           HYPERBOT_TEST_PYTHON: python
           HYPERBOT_BROWSER_RECORDINGS: test-results/desktops
@@ -85,18 +97,9 @@ jobs:
             desktop-e2e-results.xml
             desktop-e2e-timing.json
           if-no-files-found: warn
-      - name: Verify the advanced product cases on Linux desktops
+      - name: Check advanced desktop results
         if: ${{ !cancelled() && steps.build_chat.outcome == 'success' }}
-        run: |
-          started=$(date +%s%3N)
-          trap 'printf "{\"duration_ms\":%d}\n" "$(( $(date +%s%3N) - started ))" > advanced-desktop-e2e-timing.json' EXIT
-          node --test --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=advanced-desktop-e2e-results.xml \
-            tests/live/advanced-desktops.test.mjs
-          python tests/support/verify-advanced-e2e.py desktop advanced-desktop-e2e-results.xml
-        env:
-          HYPERBOT_TEST_PYTHON: python
-          HYPERBOT_BROWSER_RECORDINGS: test-results/advanced-desktop-e2e
+        run: python tests/support/verify-advanced-e2e.py desktop advanced-desktop-e2e-results.xml
       - name: Verify GAIA Computer Use ST evidence
         if: ${{ !cancelled() }}
         run: python tests/support/report-gaia-capabilities.py desktop --output test-results/gaia-capabilities-desktop.json --summary "$GITHUB_STEP_SUMMARY"
