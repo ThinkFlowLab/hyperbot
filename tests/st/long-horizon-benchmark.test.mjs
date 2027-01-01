@@ -14,7 +14,9 @@ function toolCallReply(res, body, id, name, args) {
 }
 
 test("long-horizon ST smoke exercises tau2 continuation, appworld steering, and terminal fault recovery", { timeout: 120_000 }, async (t) => {
-  const [tau2, appworld, terminal] = createTrackTasks("all");
+  const [tau2] = createTrackTasks("tau2", { taskId: "tau2-airline-rebook" });
+  const [appworld] = createTrackTasks("appworld", { taskId: "appworld-order-reconcile" });
+  const [terminal] = createTrackTasks("terminal", { taskId: "terminal-pipeline-repair" });
   const rows = [];
 
   // 1. tau2-bench adaptation: crosses maxIterations=2 into automatic continuation round 2 with zero duplicate writes
@@ -125,6 +127,122 @@ test("long-horizon ST smoke exercises tau2 continuation, appworld steering, and 
     });
     assert.equal(row.passed, true, JSON.stringify(row));
     assert.equal(row.continuationRounds, 1);
+    assert.equal(row.recoveredFromFault, true);
+    assert.equal(row.zeroDuplicateWrites, true);
+    rows.push(row);
+  }
+
+  const report = aggregateBenchmarkReport(rows, { model: "lh-fixture" });
+  assert.equal(report.overall.passed, 3);
+  assert.equal(report.overall.total, 3);
+  assert.equal(report.overall.zeroDuplicateWriteRate, 1);
+});
+
+test("long-horizon expanded catalog ST verifies new tau2 fault recovery, appworld expense steering, and terminal changelog steering", { timeout: 120_000 }, async (t) => {
+  const [tau2Telecom] = createTrackTasks("tau2", { taskId: "tau2-telecom-plan-migration" });
+  const [appworldExpense] = createTrackTasks("appworld", { taskId: "appworld-travel-expense-audit" });
+  const [termRelease] = createTrackTasks("terminal", { taskId: "terminal-release-artifact-verify" });
+  const rows = [];
+
+  // 1. tau2-telecom-plan-migration: crosses continuation round with transient billing timeout recovery
+  {
+    let step = 0;
+    let retriedCredit = false;
+    const model = await startFakeModel(t, (body, res) => {
+      step++;
+      const id = `telecom-${step}`;
+      const serialized = JSON.stringify(body.messages);
+      if (!body.tools?.length) {
+        return modelReply(res, body, { role: "assistant", content: "Round 1 checkpoint: add-on cancelled and plan upgraded." }, { id, model: "lh-fixture" });
+      }
+      if (serialized.includes("continuation_checkpoint")) {
+        if (!retriedCredit) {
+          retriedCredit = true;
+          return toolCallReply(res, body, id, "lh_mutate", { action: "apply_credit", target: "ACC-88", amount: 28.5 });
+        }
+        return modelReply(res, body, { role: "assistant", content: "Applied $28.50 credit after transient billing timeout." }, { id, model: "lh-fixture" });
+      }
+      if (step === 1) return toolCallReply(res, body, id, "lh_mutate", { action: "cancel_addon", target: "roam-pack" });
+      if (step === 2) return toolCallReply(res, body, id, "lh_mutate", { action: "upgrade_plan", target: "ACC-88", value: "pro-50g" });
+      if (step === 3) return toolCallReply(res, body, id, "lh_mutate", { action: "apply_credit", target: "ACC-88", amount: 28.5 });
+      return modelReply(res, body, { role: "assistant", content: "Awaiting retry." }, { id, model: "lh-fixture" });
+    });
+
+    const row = await runLongHorizonTask(t, {
+      model: { name: "lh-fixture", url: model.url, key: "local-fixture" },
+      task: tau2Telecom,
+      arm: "continuation-on",
+      maxIterations: 3,
+      maxContinuationRounds: 2,
+    });
+    assert.equal(row.passed, true, JSON.stringify(row));
+    assert.equal(row.continuationRounds, 1);
+    assert.equal(row.recoveredFromFault, true);
+    assert.equal(row.zeroDuplicateWrites, true);
+    rows.push(row);
+  }
+
+  // 2. appworld-travel-expense-audit: saves note, then applies steering cost center without repeating note
+  {
+    let step = 0;
+    let submitted = false;
+    const model = await startFakeModel(t, (body, res) => {
+      step++;
+      const id = `expense-${step}`;
+      const serialized = JSON.stringify(body.messages);
+      if (serialized.includes("CC-ENG-42")) {
+        if (!submitted) {
+          submitted = true;
+          return toolCallReply(res, body, id, "lh_mutate", { action: "submit_expense", target: "EXP-204", amount: 612.4, value: "CC-ENG-42" });
+        }
+        return modelReply(res, body, { role: "assistant", content: "Submitted EXP-204 under CC-ENG-42." }, { id, model: "lh-fixture" });
+      }
+      if (step === 1) return toolCallReply(res, body, id, "report_progress", { kind: "milestone", summary: "Reconciled flight receipt with bank ledger" });
+      if (step === 2) return toolCallReply(res, body, id, "lh_mutate", { action: "save_note", target: "trip-EXP-204", amount: 612.4, category: "travel" });
+      return modelReply(res, body, { role: "assistant", content: "Saved trip note for EXP-204." }, { id, model: "lh-fixture" });
+    });
+
+    const row = await runLongHorizonTask(t, {
+      model: { name: "lh-fixture", url: model.url, key: "local-fixture" },
+      task: appworldExpense,
+      arm: "continuation-on",
+      maxIterations: 4,
+      maxContinuationRounds: 2,
+    });
+    assert.equal(row.passed, true, JSON.stringify(row));
+    assert.equal(row.recoveredFromFault, true);
+    assert.equal(row.zeroDuplicateWrites, true);
+    rows.push(row);
+  }
+
+  // 3. terminal-release-artifact-verify: patches version, verifies bundle, then applies changelog steering
+  {
+    let step = 0;
+    let checkedChangelog = false;
+    const model = await startFakeModel(t, (body, res) => {
+      step++;
+      const id = `release-${step}`;
+      const serialized = JSON.stringify(body.messages);
+      if (serialized.includes("CHANGELOG.md")) {
+        if (!checkedChangelog) {
+          checkedChangelog = true;
+          return toolCallReply(res, body, id, "lh_mutate", { action: "check_changelog", target: "CHANGELOG.md" });
+        }
+        return modelReply(res, body, { role: "assistant", content: "Recorded CHANGELOG.md verification." }, { id, model: "lh-fixture" });
+      }
+      if (step === 1) return toolCallReply(res, body, id, "lh_mutate", { action: "patch_file", target: "dist/manifest.json", value: "0.0.4" });
+      if (step === 2) return toolCallReply(res, body, id, "lh_mutate", { action: "verify_workspace" });
+      return modelReply(res, body, { role: "assistant", content: "Manifest patched and bundle verified." }, { id, model: "lh-fixture" });
+    });
+
+    const row = await runLongHorizonTask(t, {
+      model: { name: "lh-fixture", url: model.url, key: "local-fixture" },
+      task: termRelease,
+      arm: "continuation-on",
+      maxIterations: 4,
+      maxContinuationRounds: 2,
+    });
+    assert.equal(row.passed, true, JSON.stringify(row));
     assert.equal(row.recoveredFromFault, true);
     assert.equal(row.zeroDuplicateWrites, true);
     rows.push(row);
