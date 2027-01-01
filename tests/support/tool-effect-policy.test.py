@@ -35,6 +35,14 @@ class BatchReadTests(unittest.TestCase):
         notice = read_evidence.read_progress_notice
         self.assertIn("report_progress", notice(calls, "run", prompt_milestone=True).content)
         self.assertIsNone(notice(calls, "run"))
+        for source in (read_evidence.TURN_BUDGET_SOURCE, read_evidence.TURN_BUDGET_FINAL_SOURCE,
+                       read_evidence.DELIVERY_CHECK_SOURCE):
+            reminder = read_evidence.UserMessage(content="check", metadata={
+                read_evidence.OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: source})
+            span = [*calls[:2], reminder, calls[-1]]
+            self.assertIn("report_progress", notice(span, "run", prompt_milestone=True).content)
+        boundary = [*calls[:2], read_evidence.UserMessage(content="check"), calls[-1]]
+        self.assertIsNone(notice(boundary, "run", prompt_milestone=True))
         mixed = calls[:2] + [read_evidence.action_message("run", "3", "private")]
         milestone = notice(mixed, "run", prompt_milestone=True)
         self.assertNotIn("private", milestone.content)
@@ -91,6 +99,9 @@ class BatchReadTests(unittest.TestCase):
         pages = [lookup(i, [{"id": "private"}]) for i in range(3)]
         self.assertIn("no evidence", notice(pages, "run", prompt_milestone=True).content)
         hit = lookup(4, [{"id": "new"}], "read_session_turn")
+        budget = read_evidence.UserMessage(content="check", metadata={
+            read_evidence.OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: read_evidence.TURN_BUDGET_SOURCE})
+        self.assertIn("speaker", notice([pages[0], budget, hit], "run").content)
         check = notice([pages[0], hit], "run")
         self.assertIn("speaker", check.content)
         self.assertNotIn("private", check.content)

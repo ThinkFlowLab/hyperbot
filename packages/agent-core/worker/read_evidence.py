@@ -9,6 +9,11 @@ from openjiuwen.core.foundation.llm import OPENJIUWEN_MESSAGE_SOURCE_KIND_METADA
 
 RECEIPT_KEY = "hyperbot_read_receipt"
 PROGRESS_SOURCE = "hyperbot_read_progress"
+DELIVERY_CHECK_SOURCE = "hyperbot_delivery_check"
+TURN_BUDGET_SOURCE = "hyperbot_turn_budget_notice"
+TURN_BUDGET_FINAL_SOURCE = "hyperbot_turn_budget_final_notice"
+# These worker reminders share the user role but do not begin a new turn.
+INTERNAL_NOTICES = (PROGRESS_SOURCE, DELIVERY_CHECK_SOURCE, TURN_BUDGET_SOURCE, TURN_BUDGET_FINAL_SOURCE)
 HISTORY_READS = ("search_sessions", "read_session_turn")
 RESEARCH_CHECK = "hyperbot_research_check"
 RESULT_NAVIGATION = frozenset({"read_tool_result", "search_tool_result", "batch_search_tool_result"})
@@ -200,7 +205,7 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     # without resolving the question. Count across such breaks in this turn.
     checkpoint = False
     for message in reversed(messages[-192:]):
-        if message.role == "user" and message.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA) != PROGRESS_SOURCE:
+        if message.role == "user" and message.metadata.get(OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA) not in INTERNAL_NOTICES:
             break
         if message.role == "user" and message.metadata.get(RESEARCH_CHECK) == run_id:
             checkpoint = True
@@ -279,12 +284,13 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
                                 "not verify a calculation. Use the verified result in the requested format.",
                         metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
         if (len(recent) == 2 and all(r["tool"] in HISTORY_READS for r in recent)
-                and latest["status"] == "returned_content"):
+                and latest["status"] == "returned_content" and not stalled):
             return UserMessage(
-                content="Check each fact against its speaker and date. For unresolved references, inspect "
-                        "nearby turns in the same conversation. Distinguish when something happened from "
-                        "when it was mentioned. Use the requested format and level of detail. If only a "
-                        "value was requested, omit supporting explanations.",
+                content="Check each requested fact against the right speaker and event. A message timestamp "
+                        "anchors relative dates, but may differ from the event date. For unresolved references "
+                        "or missing parts, inspect the relevant session around a hit or follow its next page. "
+                        "Combine distinct supported facts, keeping corrections separate from earlier claims. "
+                        "Follow the requested format. If only a value is requested, give just that value.",
                 metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
         if web_reads >= 12:
             return UserMessage(

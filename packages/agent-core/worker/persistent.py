@@ -43,7 +43,10 @@ from history_prefix import history_messages, observe_layout, prefix_shape, priva
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import automatic_coordinator, coordinator_actions, with_team_deliveries
 from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, round_evidence, JOINT_TURN, OPEN_TURN, ROOM_VOICE, SCHEDULED_TURN, INVITED_TURN
-from read_evidence import action_message, read_progress_notice, read_receipt_message, read_tool_names
+from read_evidence import (
+    DELIVERY_CHECK_SOURCE, TURN_BUDGET_FINAL_SOURCE, TURN_BUDGET_SOURCE,
+    action_message, read_progress_notice, read_receipt_message, read_tool_names,
+)
 from reply_pacing import (ASSIGNED_ROOM_TURN, REPLY_PACING, SKIP_ROOM_OPENING, ReplyPacingRail,
                           fast_model_config, needs_deep_reply, supports_thinking_switch)
 from run_hooks import RUN_HOOK, build_run_hooks
@@ -59,9 +62,6 @@ HOST_GATE = "hyperbot_host_tools"
 RESUME_WINDOW = "hyperbot_resume_window"
 EVIDENCE_FINALIZATION = "hyperbot_evidence_finalization"
 TURN_BUDGET = "hyperbot_turn_budget"
-DELIVERY_CHECK_SOURCE = "hyperbot_delivery_check"
-TURN_BUDGET_SOURCE = "hyperbot_turn_budget_notice"
-TURN_BUDGET_FINAL_SOURCE = "hyperbot_turn_budget_final_notice"
 IMAGE_REFERENCE = re.compile(r"hyperbot-tool-image:([a-zA-Z0-9_-]+):([0-9a-f]{64})")
 
 
@@ -239,19 +239,22 @@ class EvidenceFinalizationRail(DeepAgentRail):
             # if the host declines continuation. Keep it useful in either case.
             await ctx.context.add_messages(UserMessage(
                 content="Keep the answer under 1,800 characters. Lead with verified outcomes and remaining work. "
-                        "Preserve exact non-sensitive references, completed changes, checks and their results. "
-                        "Distinguish failed or uncertain actions from confirmed ones. If unfinished, give the "
-                        "next safe step and any blocker. Omit internal notes, credentials and tool transcripts.",
+                        "Account for each requested outcome, including any unfinished items. Preserve exact "
+                        "non-sensitive references, completed changes, checks and their results. Distinguish "
+                        "failed or uncertain actions from confirmed ones. For unfinished work, state the next "
+                        "safe step, any blocker and the known inputs or reusable state needed to proceed. "
+                        "Omit internal notes, credentials and tool transcripts.",
                 metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: "hyperbot_continuation_summary"}))
 
 
 class TurnBudgetRail(DeepAgentRail):
     """Reserve room for verification and delivery inside the native iteration limit."""
 
-    def __init__(self, max_iterations, can_continue=False):
+    def __init__(self, max_iterations, can_continue=False, *, last_round=False):
         super().__init__()
         self.max_iterations = max_iterations
         self.can_continue = bool(can_continue)
+        self.last_round = last_round
 
     async def before_model_call(self, ctx):
         if ctx.extra.get("_finalizing_max_iterations") or not ctx.inputs.messages:
@@ -299,7 +302,19 @@ class TurnBudgetRail(DeepAgentRail):
             for m in ctx.inputs.messages
             if isinstance(m, UserMessage)
         }
-        if remaining == 1:
+        if self.last_round and tools:
+            # Core will still make a separate tool-free call after the last action.
+            source = TURN_BUDGET_FINAL_SOURCE if remaining == 1 else TURN_BUDGET_SOURCE
+            if source in seen:
+                return
+            window = ("One tool iteration remains." if remaining == 1
+                      else f"{remaining} tool iterations remain including this one.")
+            notice = (
+                f"Last round. {window} Focus on missing verification or requested delivery. "
+                "Respect approvals and denials. Never repeat a side effect. Answer now if complete. "
+                "After the limit only a tool-free answer is possible."
+            )
+        elif remaining == 1:
             if TURN_BUDGET_FINAL_SOURCE in seen:
                 return
             source = TURN_BUDGET_FINAL_SOURCE
@@ -561,7 +576,9 @@ def build_host_gate(params, context):
 
 register_rail_provider(HOST_GATE, build_host_gate)
 register_rail_provider(EVIDENCE_FINALIZATION, lambda _params, context: EvidenceFinalizationRail(context.extras.get(EVIDENCE_FINALIZATION)))
-register_rail_provider(TURN_BUDGET, lambda params, context: TurnBudgetRail(params["max_iterations"], context.extras.get(TURN_BUDGET, False)))
+register_rail_provider(TURN_BUDGET, lambda params, context: TurnBudgetRail(
+    params["max_iterations"], context.extras.get(TURN_BUDGET, False),
+    last_round=context.extras.get(EVIDENCE_FINALIZATION, {}).get("last_round", False)))
 register_rail_provider(DISCOVERY_RAIL, lambda params, context: HostToolDiscoveryRail(
     **params, **context.extras[DISCOVERY_RAIL], host=context.ports.commit))
 register_rail_provider(HOST_HISTORY, lambda _params, context: HostHistoryRail(context))
@@ -1005,7 +1022,11 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             history = {key: data.pop(key) for key in ("history_summaries", "prior_turns") if key in data}
             prefix = history_messages(history.get("history_summaries"), history.get("prior_turns", []))
             query = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-        finalization_state = {"can_continue": (request.continuationRemainingRounds or 0) > 0}
+        finalization_state = {
+            "can_continue": (request.continuationRemainingRounds or 0) > 0,
+            "last_round": (request.continuationCheckpoint is not None and request.continuationRemainingRounds == 0
+                           and request.nativeFinalization == "final_answer"),
+        }
         context = PersistentBuildContext(
             execution=execution,
             session=create_agent_session(session_id=execution.session_id, card=spec.card, checkpointer=NoopCheckpointer()),

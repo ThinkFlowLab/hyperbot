@@ -54,7 +54,8 @@ function queryUnits(input: string): string[][] {
   return units;
 }
 
-function rank<T extends HistoryTurn>(turns: T[], queries: readonly string[], asOfMs: number | null): T[] {
+function rank<T extends HistoryTurn>(turns: T[], queries: readonly string[], asOfMs: number | null,
+  corroborated: Set<T>): T[] {
   if (!queries.length) {
     if (asOfMs === null) return turns;
     return turns.map((turn, index) => ({ turn, index, bonus: recencyBonus(turnAt(turn), asOfMs) }))
@@ -62,6 +63,7 @@ function rank<T extends HistoryTurn>(turns: T[], queries: readonly string[], asO
   }
   const bodies = turns.map(t => turnBody(t).normalize("NFKC").toLowerCase());
   const rrf = new Map<number, number>();
+  const fullMatches = new Set<number>();
   for (const q of queries) {
     const phrase = q.normalize("NFKC").toLowerCase();
     const terms = memoryIndexTerms(q);
@@ -77,6 +79,11 @@ function rank<T extends HistoryTurn>(turns: T[], queries: readonly string[], asO
       if (!exact && !hits) return null;
       const covered = units.filter(u => u.some(sub => body.includes(sub))).length;
       const bucket = units.length ? Math.floor((covered / units.length) * 4) : 0;
+      // A common fragment in two query variants is still only a partial hit.
+      if (exact || bucket === 4) {
+        if (fullMatches.has(index)) corroborated.add(turns[index]);
+        fullMatches.add(index);
+      }
       return { index, exact, bucket, hits, len: body.length };
     }).filter((x): x is NonNullable<typeof x> => x !== null)
       .sort((a, b) => b.exact - a.exact || b.bucket - a.bucket || b.hits - a.hits || a.len - b.len || a.index - b.index);
@@ -103,19 +110,28 @@ export function historyPage<T extends HistoryTurn>(matches: T[], query: string |
     queries.push(trimmed);
   }
   const hits = matches.slice(0, historyCandidateLimit);
-  const ordered = queries.length || asOfMs !== null ? rank(hits, queries, asOfMs) : hits;
-  const seen = new Set<string>();
-  const first: T[] = [], rest: T[] = [];
-  for (const turn of ordered) {
-    const id = ("session" in turn && turn.session) || turn.id;
-    (scoped || !seen.has(id) ? first : rest).push(turn);
-    seen.add(id);
-  }
+  const corroborated = new Set<T>();
+  const ordered = queries.length || asOfMs !== null ? rank(hits, queries, asOfMs, corroborated) : hits;
+  // Diversify within each tier. A second strong hit from the same conversation
+  // should remain ahead of another session that only matches a broad term.
+  const diversify = (rows: T[]) => {
+    const seen = new Set<string>();
+    const first: T[] = [], rest: T[] = [];
+    for (const turn of rows) {
+      const id = ("session" in turn && turn.session) || turn.id;
+      (seen.has(id) ? rest : first).push(turn);
+      seen.add(id);
+    }
+    return first.concat(rest);
+  };
+  const results = scoped ? ordered : corroborated.size
+    ? diversify(ordered.filter(t => corroborated.has(t))).concat(diversify(ordered.filter(t => !corroborated.has(t))))
+    : diversify(ordered);
   // Leave room for the envelope under the default inline tool budget.
   // Never page the JSON object itself when the caller can page by turn.
   const turns: T[] = [];
   let budget = defaultToolInlineLimit - 300;
-  for (const turn of [...first, ...rest].slice(offset, offset + limit)) {
+  for (const turn of results.slice(offset, offset + limit)) {
     budget -= JSON.stringify(turn).length + 1;
     if (budget < 0 && turns.length) break;
     turns.push(turn);
