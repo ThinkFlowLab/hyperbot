@@ -253,6 +253,7 @@ class HtmlParsers:
         self.available = asyncio.Event()
         self.idle_seconds = idle_seconds
         self.homes = {}
+        self.starting = {}
         self.retiring = set()
 
     async def acquire(self):
@@ -276,7 +277,7 @@ class HtmlParsers:
         home = TemporaryDirectory(prefix="hyperbot-reader-")
         try:
             child = await asyncio.create_subprocess_exec(
-                sys.executable, "-I", str(Path(__file__).resolve()),
+                sys.executable, "-I", str(Path(__file__).resolve()), "--ready",
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL, limit=2 * 1024 * 1024,
                 env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "TMPDIR": home.name},
@@ -285,6 +286,9 @@ class HtmlParsers:
             home.cleanup()
             raise
         self.homes[child] = home
+        # A cold import can outlive a single read. Bound its lifetime independently
+        # of page deadlines so repeated cancellations cannot keep a stuck child.
+        self.starting[child] = asyncio.get_running_loop().time() + 60
         return child
 
     async def parse(self, body, content_type, url, status, extended=False):
@@ -303,23 +307,38 @@ class HtmlParsers:
                 child = None
             if child is None:
                 child = await self.start()
+            if child in self.starting:
+                async with asyncio.timeout_at(self.starting[child]):
+                    if await child.stdout.readline() != b"ready\n":
+                        raise ValueError("HTML parser failed to start")
+                del self.starting[child]
             header = json.dumps([len(body), content_type, url, status, extended]).encode() + b"\n"
             child.stdin.writelines([header, body])
             await child.stdin.drain()
             reply = json.loads(await child.stdout.readline())
-        except BaseException:
+        except BaseException as exc:
             if child is not None:
-                await self.stop(child)
+                # Only an untouched process can survive cancellation. Once a frame
+                # starts, always terminate it to discard work and any pending reply.
+                if (isinstance(exc, asyncio.CancelledError) and child in self.starting
+                        and not self.closed and child.returncode is None):
+                    self.release(child)
+                else:
+                    await self.stop(child)
             raise
         if self.closed:
             await self.stop(child)
         else:
-            # Reuse the newest idle child without extending the life of its siblings.
-            self.idle[child] = asyncio.get_running_loop().call_later(self.idle_seconds, self.expire_idle, child)
-            self.available.set()
+            self.release(child)
         if reply is None:
             raise ValueError("Unusable HTML source")
         return reply
+
+    def release(self, child):
+        loop = asyncio.get_running_loop()
+        expiry = loop.time() + self.idle_seconds
+        self.idle[child] = loop.call_at(min(expiry, self.starting.get(child, expiry)), self.expire_idle, child)
+        self.available.set()
 
     def expire_idle(self, child):
         expiry = self.idle.pop(child, None)
@@ -331,6 +350,7 @@ class HtmlParsers:
         task.add_done_callback(self.retiring.discard)
 
     async def stop(self, child):
+        self.starting.pop(child, None)
         home = self.homes.pop(child, None)
         try:
             if child.returncode is None:
@@ -355,7 +375,19 @@ class HtmlParsers:
 html_parsers = HtmlParsers()
 
 
+def initialize_parser():
+    # Match the Worker before the first Agent Core import. The install tree can be read-only.
+    from openjiuwen.core.common.logging.log_config import configure_log_config
+    configure_log_config({"level": 51, "output": [], "interface_output": [], "performance_output": []})
+    from openjiuwen.harness.tools.web import fetch_webpage  # Load the native reader before accepting a page.
+
+
 def serve_parser():
+    ready = sys.argv[1:] == ["--ready"]
+    if ready:
+        with redirect_stdout(sys.stderr):
+            initialize_parser()
+        print("ready", flush=True)
     for index, line in enumerate(sys.stdin.buffer):
         size, content_type, url, status, extended = json.loads(line)
         if not 0 <= size <= _LIMIT:
@@ -365,10 +397,8 @@ def serve_parser():
             return
         try:
             with redirect_stdout(sys.stderr):
-                if index == 0:
-                    # Match the Worker before the first Agent Core import. The install tree can be read-only.
-                    from openjiuwen.core.common.logging.log_config import configure_log_config
-                    configure_log_config({"level": 51, "output": [], "interface_output": [], "performance_output": []})
+                if index == 0 and not ready:
+                    initialize_parser()
                 reply = bounded_text(body, content_type, url, status, extended)
         except (ValueError, RecursionError):
             reply = None

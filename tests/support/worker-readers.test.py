@@ -540,6 +540,83 @@ class ReaderBoundaries(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(clipped)
         self.assertTrue(full.endswith("Amendment"))
 
+    async def test_html_parser_reuses_only_cancelled_startup(self):
+        from unittest.mock import Mock
+
+        pool = HtmlParsers(size=1)
+        self.addAsyncCleanup(pool.close)
+        child = Mock(returncode=None, wait=AsyncMock())
+        child.stdin.drain = AsyncMock()
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def cold():
+            entered.set()
+            await release.wait()
+
+        child.stdout.readline = cold
+        with patch("webpage_reader.asyncio.create_subprocess_exec", return_value=child) as spawn:
+            interrupted = asyncio.create_task(pool.parse(b"first", "text/html", "https://example.org/a", 200))
+            await asyncio.wait_for(entered.wait(), 2)
+            interrupted.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await interrupted
+            child.stdin.writelines.assert_not_called()
+            child.kill.assert_not_called()
+            self.assertIn(child, pool.starting)
+            child.stdout.readline = AsyncMock(side_effect=[b"ready\n", b'["Title","second",false]\n'])
+            result = await pool.parse(b"second", "text/html", "https://example.org/b", 200)
+            self.assertEqual(result, ["Title", "second", False])
+            self.assertEqual(spawn.await_count, 1)
+            child.stdin.writelines.assert_called_once()
+            header, payload = child.stdin.writelines.call_args.args[0]
+            self.assertEqual(json.loads(header)[2], "https://example.org/b")
+            self.assertEqual(payload, b"second")
+            self.assertFalse(pool.starting)
+
+            # A cancellation after sending data must kill the process and discard its reply.
+            entered.clear()
+            child.stdout.readline = cold
+            interrupted = asyncio.create_task(pool.parse(b"third", "text/html", "https://example.org/c", 200))
+            await asyncio.wait_for(entered.wait(), 2)
+            interrupted.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await interrupted
+            child.kill.assert_called_once()
+            self.assertFalse(pool.homes)
+            self.assertFalse(pool.idle)
+
+    async def test_html_parser_abandoned_startup_expires_and_releases_home(self):
+        from unittest.mock import Mock
+
+        pool = HtmlParsers(size=1)
+        self.addAsyncCleanup(pool.close)
+        child = Mock(returncode=None, wait=AsyncMock())
+        child.stdout.readline = AsyncMock(side_effect=asyncio.CancelledError)
+        with patch("webpage_reader.asyncio.create_subprocess_exec", return_value=child):
+            with self.assertRaises(asyncio.CancelledError):
+                await pool.parse(b"unused", "text/html", "https://example.org/", 200)
+        self.assertEqual(pool.idle[child].when(), pool.starting[child])
+        await pool.close()
+        child.kill.assert_called_once()
+        self.assertFalse(pool.starting)
+        self.assertFalse(pool.homes)
+        self.assertFalse(pool.idle)
+
+    async def test_html_parser_rejects_invalid_ready_frame(self):
+        from unittest.mock import Mock
+
+        pool = HtmlParsers(size=1)
+        self.addAsyncCleanup(pool.close)
+        child = Mock(returncode=None, wait=AsyncMock())
+        child.stdout.readline = AsyncMock(return_value=b"")
+        with patch("webpage_reader.asyncio.create_subprocess_exec", return_value=child):
+            with self.assertRaisesRegex(ValueError, "failed to start"):
+                await pool.parse(b"unused", "text/html", "https://example.org/", 200)
+        child.kill.assert_called_once()
+        child.stdin.writelines.assert_not_called()
+        self.assertFalse(pool.starting)
+        self.assertFalse(pool.homes)
+
     async def test_html_parsers_start_only_for_overlapping_reads(self):
         pool = HtmlParsers(size=2)
         self.addAsyncCleanup(pool.close)
