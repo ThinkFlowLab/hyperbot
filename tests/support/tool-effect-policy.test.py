@@ -34,6 +34,11 @@ class BatchReadTests(unittest.TestCase):
         notice = read_evidence.read_progress_notice
         self.assertIn("report_progress", notice(calls, "run", prompt_milestone=True).content)
         self.assertIsNone(notice(calls, "run"))
+        mixed = calls[:2] + [read_evidence.action_message("run", "3", "private")]
+        milestone = notice(mixed, "run", prompt_milestone=True)
+        self.assertNotIn("private", milestone.content)
+        self.assertIsNone(notice(mixed, "other", prompt_milestone=True))
+        self.assertIsNone(notice([*mixed, milestone, mixed[-1]], "run", prompt_milestone=True))
         for seq in [calls[:2], calls[:2] + [read(1)], calls + [read(3)], [read(5, "report_progress"), *calls]]:
             self.assertIsNone(notice(seq, "run", prompt_milestone=True))
 

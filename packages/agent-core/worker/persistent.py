@@ -43,7 +43,7 @@ from history_prefix import history_messages, observe_layout, prefix_shape, priva
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import automatic_coordinator, coordinator_actions, with_team_deliveries
 from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, round_evidence, JOINT_TURN, OPEN_TURN, ROOM_VOICE, SCHEDULED_TURN, INVITED_TURN
-from read_evidence import read_progress_notice, read_receipt_message, read_tool_names
+from read_evidence import action_message, read_progress_notice, read_receipt_message, read_tool_names
 from reply_pacing import (ASSIGNED_ROOM_TURN, REPLY_PACING, SKIP_ROOM_OPENING, ReplyPacingRail,
                           fast_model_config, needs_deep_reply, supports_thinking_switch)
 from run_hooks import RUN_HOOK, build_run_hooks
@@ -183,6 +183,8 @@ class HostToolGate(BaseInterruptRail):
                           for key in ("received_amendments", "amendment_outcomes"))):
                 metadata[AMENDED_DELIVERY] = True
             message = ToolMessage(content=content, tool_call_id=tool_call.id, metadata=metadata)
+        elif result.ok and self.first_round and "report_progress" in self.read_names and not result.imageRef:
+            message = action_message(self.window.run_id, tool_call.id, content)
         else:
             message = ToolMessage(content=content, tool_call_id=tool_call.id)
         return RejectResult(tool_result=output, tool_message=message)
