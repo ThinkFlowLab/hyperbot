@@ -828,6 +828,10 @@ class JiuwenRuntime:
                 "and check uncertain state before acting. Respect denials. Never repeat a completed side "
                 "effect or perform an unrequested write."
             )
+            if "read_tool_result" in offered and any(item.resultId for item in checkpoint.completedTools):
+                hints.append("If a summary omits a needed detail, use read_tool_result with its resultId as "
+                             "result_id and offset 0, optionally with find. Reuse that evidence before repeating "
+                             "work. Check live state separately when it may have changed.")
             if "report_progress" in offered and not native_group and not request.triggerSource:
                 if checkpoint.progressUpdates:
                     hints.append("Report only new findings or blockers beyond progressUpdates. Keep working.")
@@ -909,7 +913,7 @@ class JiuwenRuntime:
             if request.quotedMessage:
                 context["quoted_message"] = request.quotedMessage.model_dump()
             if request.continuationCheckpoint:
-                context["continuation_checkpoint"] = request.continuationCheckpoint.model_dump()
+                context["continuation_checkpoint"] = request.continuationCheckpoint.model_dump(exclude_none=True)
             query = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
         return system, query
 

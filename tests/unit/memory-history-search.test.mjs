@@ -139,7 +139,7 @@ test("private search returns each matching request or reply once across the spar
   assert.deepEqual(find("absent"), []);
 });
 
-test("alternate searches stop only after a distinct overflow hit and still rank by every query", async t => {
+test("alternate searches reserve room for late hits even after a broad query overflows", async t => {
   const { search } = await import("../../packages/session-search/dist/rank.js");
   const rows = Array.from({ length: 1000 }, (_, i) => ({
     id: String(i), session: String(i), input: i === 1 ? "blue amber" : "blue", output: "",
@@ -147,14 +147,54 @@ test("alternate searches stop only after a distinct overflow hit and still rank 
   const calls = [];
   const page = await search((_, { query }) => {
     calls.push(query);
-    if (query === "blue") return rows;
+    if (query === "blue") return [...rows, { ...rows[0], id: "overflow" }];
     if (query === "duplicate") return [rows[0]];
-    return [{ ...rows[0], id: "extra" }];
+    return [{ ...rows[0], id: query, session: query, input: query }];
   }, undefined, "run", { query: "blue", alternates: ["duplicate", "extra", "amber"] }, t.signal);
-  assert.deepEqual(calls, ["blue", "duplicate", "extra"]);
+  assert.deepEqual(calls, ["blue", "duplicate", "extra", "amber"]);
+  assert.ok(page.turns.some(t => t.id === "amber"));
   assert.match(page.guidance, /Narrow/);
   assert.equal(page.turns[0].id, "1");
   assert.equal(page.next_offset, 12);
+});
+
+test("partial search shares the rank window, reapplies filters and pages fresh evidence", async t => {
+  const { search } = await import("../../packages/session-search/dist/rank.js");
+  const filter = { session: "chat", query: "blue lantern", since: "2026-01-01", until: "2026-04-01" };
+  const rows = Array.from({ length: 140 }, (_, i) => ({
+    id: String(i), session: filter.session, input: "blue", output: String(i),
+  }));
+  let ranked, revoked = false;
+  const find = (run, options) => {
+    assert.equal(run, "run");
+    assert.deepEqual(options, { ...filter, query: options.query, candidates: true });
+    if (options.query === filter.query || revoked) return [];
+    if (options.query === "lantern") return [{ ...rows[0], id: "lamp", input: "lantern", output: ranked ? "new" : "old" }];
+    return ranked ? rows.slice(1) : rows;
+  };
+  const runtime = { async rankMemory(query, docs) {
+    assert.equal(query, filter.query);
+    assert.equal(docs.length, 100);
+    assert.ok(docs[1].startsWith("lantern"));
+    ranked = true;
+    return [0, 0, -1, 500, 1, 1, 2, 3, 4, 5, 6, 7, 8];
+  } };
+  const page = offset => {
+    ranked = false;
+    return search(find, runtime, "run", filter, t.signal, offset, 3);
+  };
+  const first = await page(0);
+  assert.equal(first.match, "related");
+  assert.equal(first.turns[0].output, "new");
+  assert.deepEqual(first.turns.map(t => t.id), ["lamp", "1", "2"]);
+  assert.equal(first.next_offset, 3);
+  const second = await page(first.next_offset);
+  assert.deepEqual(second.turns.map(t => t.id), ["3", "4", "5"]);
+  const last = await page(second.next_offset);
+  assert.deepEqual(last.turns.map(t => t.id), ["6", "7"]);
+  assert.equal(last.next_offset, undefined);
+  revoked = true;
+  assert.deepEqual((await page(3)).turns, []);
 });
 
 test("history pagination preserves literal matches within the inline and candidate budgets", async () => {

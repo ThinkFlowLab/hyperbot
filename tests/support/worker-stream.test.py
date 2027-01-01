@@ -92,6 +92,24 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Report only new findings", query)
         self.assertNotIn("No finding has been shared", query)
 
+    def test_checkpoint_reread_guidance_needs_a_handle_and_a_permitted_reader(self):
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Continue.",
+            memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name="read_tool_result", version="1", effect="read", description="Read", parameters={})],
+            continuationCheckpoint=dict(round=1, maxRounds=3, previousSummary="Earlier",
+                                        completedTools=[dict(name="lookup", ok=True, summary="Excerpt")]))
+        system, query = runtime.agent_inputs(request)
+        self.assertNotIn("resultId", query)
+        request.continuationCheckpoint.completedTools[0].resultId = "73d0acaf-68fc-4094-94ae-0639316bc2df"
+        updated_system, query = runtime.agent_inputs(request)
+        self.assertEqual(system, updated_system)
+        self.assertIn("resultId as result_id", query)
+        self.assertNotIn("resultId as result_id", runtime.agent_inputs(request.model_copy(update={"tools": []}))[1])
+        denied = worker.ExecutionRequest.model_validate({**request.model_dump(), "runHooks": {
+            "deniedTools": ["read_tool_result"], "guidance": [], "revision": "1" * 64}})
+        self.assertNotIn("resultId as result_id", runtime.agent_inputs(denied)[1])
+
     async def test_delivery_checkpoint_reserves_budget_without_forcing_writes_or_ending_a_round(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock

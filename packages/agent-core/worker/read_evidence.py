@@ -9,6 +9,7 @@ from openjiuwen.core.foundation.llm import OPENJIUWEN_MESSAGE_SOURCE_KIND_METADA
 
 RECEIPT_KEY = "hyperbot_read_receipt"
 PROGRESS_SOURCE = "hyperbot_read_progress"
+HISTORY_READS = ("search_sessions", "read_session_turn")
 RESEARCH_CHECK = "hyperbot_research_check"
 RESULT_NAVIGATION = frozenset({"read_tool_result", "search_tool_result", "batch_search_tool_result"})
 EMPTY_MESSAGE = "[Hyperbot read receipt: empty result. This lookup returned no evidence.]"
@@ -83,6 +84,11 @@ def classify_receipt(ok, text, tool=None):
     if isinstance(data, dict):
         error = data.get("error")
         status = data.get("status")
+        if tool in HISTORY_READS and isinstance(data.get("turns"), list):
+            # Paging hints and match labels are not new historical evidence.
+            if not data["turns"]:
+                return "empty", None
+            data = {"results": data["turns"]}
         if tool == "read_artifact" and status == "not_found":
             return "empty", None
         if tool in ("sandbox_python", "sandbox_bash"):
@@ -155,7 +161,7 @@ def read_receipt_message(run_id, tool, call_id, ok, text):
     )
 
 
-def action_message(run_id, call_id, text):
+def action_message(run_id, call_id, text, *, tool=None, arguments=None):
     # Transport success does not imply that the command succeeded. Preserve
     # the diagnostic for recovery without treating it as a verified finding.
     if re.match(r"^Exit -?[1-9]\d*(?:\n|$)", text):
@@ -171,8 +177,13 @@ def action_message(run_id, call_id, text):
                                       or ("exitCode" in data and data["exitCode"] != 0)):
             return ToolMessage(content=text, tool_call_id=call_id)
     # Keep successful action results separate from read evidence and stall detection.
-    return ToolMessage(content=text, tool_call_id=call_id,
-                       metadata={"hyperbot_action_run": run_id})
+    # A new dispatch ID alone does not make the same operation and result
+    # a new milestone. Do not retain arguments in progress metadata.
+    metadata = {"hyperbot_action_run": run_id}
+    if tool and arguments is not None:
+        key = json.dumps([tool, arguments, text], sort_keys=True, ensure_ascii=True)
+        metadata["hyperbot_action_fingerprint"] = sha256(key.encode()).hexdigest()
+    return ToolMessage(content=text, tool_call_id=call_id, metadata=metadata)
 
 
 def read_progress_notice(messages, run_id, *, prompt_milestone=False):
@@ -204,7 +215,7 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
             since_update = True
         if isinstance(message, ToolMessage):
             if prompt_milestone and not since_update and message.metadata.get("hyperbot_action_run") == run_id:
-                milestones.add(("action", message.tool_call_id))
+                milestones.add(("action", message.metadata.get("hyperbot_action_fingerprint", message.tool_call_id)))
             receipt = message.metadata.get(RECEIPT_KEY)
             if receipt and receipt["run"] == run_id:
                 if receipt["tool"] == "report_progress":
@@ -267,6 +278,14 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
                                 "the requested rows, sheets or members. A file listing or setup check alone does "
                                 "not verify a calculation. Use the verified result in the requested format.",
                         metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
+        if (len(recent) == 2 and all(r["tool"] in HISTORY_READS for r in recent)
+                and latest["status"] == "returned_content"):
+            return UserMessage(
+                content="Check each fact against its speaker and date. For unresolved references, inspect "
+                        "nearby turns in the same conversation. Distinguish when something happened from "
+                        "when it was mentioned. Use the requested format and level of detail. If only a "
+                        "value was requested, omit supporting explanations.",
+                metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
         if web_reads >= 12:
             return UserMessage(
                 content="Research checkpoint. Silently match each requested field to a verified fact or calculation. "
@@ -294,6 +313,14 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
             "before trying more query variants."
         )
         return UserMessage(content=notice, metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
+
+    if latest["tool"] in HISTORY_READS:
+        return UserMessage(
+            content="Recent history lookups added no evidence. Check who said what and when. "
+                    "For a missing link, inspect the relevant conversation around a hit or try a "
+                    "different distinctive term. If supported, answer in the requested format. "
+                    "Do not infer a fact from a related topic or another speaker.",
+            metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
 
     if latest["status"] == "sandbox_error":
         notice = (

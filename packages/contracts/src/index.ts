@@ -921,6 +921,8 @@ export interface RunHooks {
 }
 
 export interface ContinuationToolReceipt {
+  /** Same-attempt handle for revisiting a truncated result through read_tool_result. */
+  resultId?: string;
   name: string;
   effect?: ToolDefinition["effect"];
   ok: boolean;

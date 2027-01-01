@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { RecentTurns, WorkerUnavailable } from "../../packages/core/dist/index.js";
+import { ToolResultPages } from "../../packages/execution/dist/tool-results.js";
 import { Store } from "../../packages/persistence/dist/store.js";
 import { createExecutionSession } from "../../packages/execution/dist/session.js";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
@@ -66,7 +67,8 @@ function createFixtureTools(state) {
 test("multi-round continuation survives restart, keeps same runId, carries steering, and never repeats writes", async (t) => {
   const dir = await testDirectory(t, "run-continuation-restart-");
   const dbPath = join(dir, "state.sqlite");
-  const toolState = { writes: [], polls: 0, pollReply: () => "ok" };
+  const longResult = "a".repeat(3500) + "final detail";
+  const toolState = { writes: [], polls: 0, pollReply: i => i === 25 ? longResult : "ok" };
   const toolProvider = createFixtureTools(toolState);
 
   // Round 1: execute write_note, then hit iteration limit
@@ -134,6 +136,16 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
 
   // Reopen store and run Round 2 under the same runId
   store = new Store(dbPath);
+  const receipt = store.latestContinuationCheckpoint(run.id).completedTools.at(-1);
+  assert.equal(receipt.name, "poll_job");
+  assert.equal(receipt.summary.includes("final detail"), false);
+  assert.ok(receipt.resultId);
+  assert.equal(checkpointed.completedTools.filter(t => t.resultId).length, 1);
+  const read = async runId => JSON.parse((await new ToolResultPages(store).execute(undefined,
+    { result_id: receipt.resultId, offset: 0, find: "final detail" }, { runId, signal: t.signal })).content);
+  assert.ok((await read(run.id)).text.endsWith("final detail"));
+  assert.equal((await read(randomUUID())).error, "tool_result_unavailable");
+  assert.equal(toolState.polls, 25);
   let receivedCheckpoint;
   const runtime2 = {
     async execute(request) {

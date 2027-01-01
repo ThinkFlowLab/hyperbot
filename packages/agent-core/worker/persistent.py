@@ -185,7 +185,8 @@ class HostToolGate(BaseInterruptRail):
                 metadata[AMENDED_DELIVERY] = True
             message = ToolMessage(content=content, tool_call_id=tool_call.id, metadata=metadata)
         elif result.ok and self.allow_milestones and "report_progress" in self.read_names and not result.imageRef:
-            message = action_message(self.window.run_id, tool_call.id, content)
+            message = action_message(self.window.run_id, tool_call.id, content,
+                                     tool=tool_call.name, arguments=tool_call.arguments)
         else:
             message = ToolMessage(content=content, tool_call_id=tool_call.id)
         return RejectResult(tool_result=output, tool_message=message)

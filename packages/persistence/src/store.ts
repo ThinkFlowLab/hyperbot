@@ -47,7 +47,7 @@ import { defaultBotInstructions, isTerminal, type ActionInboxEvent, type ActionR
   type ResultDelivery, type Run, type RunContext, type RunEvent, type RunEventFilter, type RunPage, type RunQuery,
   type ModelCallPurpose, type RunFailureStage, type RunOutputChange, type RunProgressKind, type RunProgressUpdate, type UsageDimension, type RunState, type RunSummary,
   type Schedule, type ScheduleOccurrence, type ToolDefinition, type Turn, type WebhookReceipt, type WorkerToolCall } from "@hyperbot/contracts";
-import { runProgressBinding, conversationScheduleTool, evaluateProgressUpdate, formatCancelConfirmation, formatInstantStatusReply, materializeContext, redactProgressText, type ActiveFollowUpIntent, type ProgressPolicy, type ToolCallFingerprint, type ApplicationSubject, type MemoryStore, type ResultPublisher,
+import { runProgressBinding, conversationScheduleTool, evaluateProgressUpdate, formatCancelConfirmation, formatInstantStatusReply, materializeContext, maxProgressTextLength, redactProgressText, type ActiveFollowUpIntent, type ProgressPolicy, type ToolCallFingerprint, type ApplicationSubject, type MemoryStore, type ResultPublisher,
   type ToolContext, type ToolScope } from "@hyperbot/core";
 import { failureStage, prefixInvalidations, runTrace, type DiagnosticActivity, type DiagnosticObserver } from "./run-diagnostics.js";
 
@@ -5055,8 +5055,8 @@ export class Store implements MemoryStore {
   buildContinuationCheckpoint(run: ClaimedRun, nextRound: number, maxRounds: number, previousSummary: string): ContinuationCheckpoint {
     const attempt = run.attempt ?? 0;
     const progressUpdates = this.progressUpdatesFor(run.id).filter(u => u.kind !== "checkin").slice(-8).map((u) => u.text);
-    const toolRows = this.db.all<{ name: string; effect: string | null; status: string; content: string | null }>(`
-      SELECT name, effect, status, content FROM tool_calls WHERE rowid IN (
+    const toolRows = this.db.all<{ id: string; name: string; effect: string | null; status: string; content: string | null }>(`
+      SELECT id, name, effect, status, content FROM tool_calls WHERE rowid IN (
         SELECT position FROM (
           SELECT rowid AS position, effect, status,
             row_number() OVER (ORDER BY rowid DESC) AS recency
@@ -5070,6 +5070,8 @@ export class Store implements MemoryStore {
       ...(row.effect ? { effect: row.effect as ContinuationToolReceipt["effect"] } : {}),
       ok: row.status === "complete",
       summary: redactProgressText((row.content ?? "").slice(0, 320)),
+      ...(row.status === "complete" && row.name !== "read_tool_result"
+        && (row.content?.length ?? 0) > maxProgressTextLength && { resultId: row.id }),
     }));
     const steering = this.steering.list(run, attempt).slice(-8).map((item) => item.text.slice(0, 1000));
     const artifactNames = this.db.all<{ name: string }>(
