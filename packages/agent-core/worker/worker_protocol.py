@@ -349,6 +349,7 @@ class RunHooks(ProtocolModel):
 
 
 class ContinuationToolReceipt(ProtocolModel):
+    resultId: str | None = Field(default=None, min_length=36, max_length=36)
     name: ToolName
     effect: Literal["read", "write", "user_input", "desktop", "handoff"] | None = None
     ok: bool
