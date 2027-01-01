@@ -42,6 +42,56 @@ class WorkerStartupTests(unittest.TestCase):
 
 
 class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_continuation_summary_only_on_the_native_tool_free_boundary(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, Mock
+        from persistent import EvidenceFinalizationRail
+        for more in (False, True):
+            state = {"can_continue": more}
+            rail = EvidenceFinalizationRail(state)
+            ctx = SimpleNamespace(extra={}, context=SimpleNamespace(add_messages=AsyncMock()),
+                                  has_pending_steering=lambda: True, drain_steering=Mock())
+            await rail.before_model_call(ctx)
+            ctx.context.add_messages.assert_not_awaited()
+            self.assertNotIn("finalized_at_limit", state)
+            ctx.extra["_finalizing_max_iterations"] = True
+            await rail.before_model_call(ctx)
+            self.assertTrue(state["finalized_at_limit"])
+            if more:
+                ctx.drain_steering.assert_called_once()
+                ctx.context.add_messages.assert_awaited_once()
+                message = ctx.context.add_messages.await_args.args[0]
+                self.assertIn("verified outcomes", message.content)
+                self.assertIn("uncertain actions", message.content)
+            else:
+                ctx.drain_steering.assert_not_called()
+                ctx.context.add_messages.assert_not_awaited()
+
+    def test_continuation_guidance_uses_only_visible_updates_and_available_tools(self):
+        from types import SimpleNamespace
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Finish this task.",
+            memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name="report_progress", version="1", effect="read", description="Report", parameters={})],
+            continuationCheckpoint=dict(round=1, maxRounds=3, previousSummary="Untrusted draft",
+                                        completedTools=[dict(name="lookup", ok=True, summary="Receipt")]))
+        system, query = runtime.agent_inputs(request)
+        self.assertIn("No finding has been shared", query)
+        self.assertNotIn("Untrusted draft", system)
+        self.assertNotIn("No finding has been shared", system)
+        self.assertIn("If verified, answer now", query)
+        self.assertNotIn("No finding has been shared", runtime.agent_inputs(request, native_group=True)[1])
+        for overrides in ({"tools": []}, {"runHooks": SimpleNamespace(deniedTools=["report_progress"])},
+                          {"triggerSource": "scheduled"}):
+            self.assertNotIn("No finding has been shared", runtime.agent_inputs(request.model_copy(update=overrides))[1])
+        request.continuationCheckpoint.completedTools = []
+        self.assertNotIn("No finding has been shared", runtime.agent_inputs(request)[1])
+        request.continuationCheckpoint.progressUpdates = ["Verified earlier"]
+        updated_system, query = runtime.agent_inputs(request)
+        self.assertEqual(updated_system, system)
+        self.assertIn("Report only new findings", query)
+        self.assertNotIn("No finding has been shared", query)
+
     async def test_delivery_checkpoint_reserves_budget_without_forcing_writes_or_ending_a_round(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
