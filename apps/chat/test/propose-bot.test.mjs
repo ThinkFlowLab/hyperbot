@@ -115,9 +115,20 @@ test("Chat UI renders editable propose_bot card, preserves edits across re-rende
   assert.equal(await instructionsInput.inputValue(), "Expert on vLLM-Omni serving, multimodal pipelines, and CUDA kernels.");
   assert.equal(await card.locator('input[name="enabledTools"][value="get_utc_time"]').isChecked(), true);
 
-  // Confirm creation
-  await card.getByRole("button", { name: "Create Bot" }).click();
-  await card.waitFor({ state: "detached" });
+  // Distinguish an unsubmitted form, a rejected decision and a stale card.
+  async function submitProposal(button, decision) {
+    const id = await card.getAttribute("data-action-id");
+    assert.ok(id);
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST"
+        && new URL(r.url()).pathname === `/api/actions/${encodeURIComponent(id)}`),
+      card.getByRole("button", { name: button, exact: true }).click(),
+    ]);
+    assert.equal(response.request().postDataJSON().decision, decision);
+    assert.ok(response.ok(), `${button} returned HTTP ${response.status()}`);
+    await card.waitFor({ state: "detached" });
+  }
+  await submitProposal("Create Bot", "create_bot");
 
   // Verify new Bot appears immediately in the sidebar
   await page.locator("#nav-items").getByText("vLLM-Omni Pro", { exact: true }).waitFor();
@@ -132,7 +143,6 @@ test("Chat UI renders editable propose_bot card, preserves edits across re-rende
   await page.locator("#message-text").fill("Please create another bot");
   await page.getByRole("button", { name: "Send" }).click();
   await card.waitFor();
-  await card.getByRole("button", { name: "Decline" }).click();
-  await card.waitFor({ state: "detached" });
+  await submitProposal("Decline", "deny");
   assert.equal((await client.listBots()).length, 2);
 });

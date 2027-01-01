@@ -642,3 +642,14 @@ replies under their original run anchors in one frame. Assert order and counts
 outside the wait so an incorrect layout fails immediately. Run the
 [Chat regression](../../apps/chat/test/chat.test.mjs) with
 `node --test --test-name-pattern="Chat keeps the submission" apps/chat/test/chat.test.mjs`.
+
+## Trace Bot proposal decisions before checking the card
+
+In [queue run 53019591256](https://github.com/ThinkFlowLab/hyperbot/actions/runs/53019591256)
+and [queue run 53026428797](https://github.com/ThinkFlowLab/hyperbot/actions/runs/53026428797)
+the proposal card stayed visible after Create Bot. The timeout alone could
+not distinguish a missed submission from a rejected request or a stale view.
+The [Chat test](../../apps/chat/test/propose-bot.test.mjs) now checks the
+decision and HTTP response for the matching action before requiring the card
+to disappear. Run `node --test apps/chat/test/propose-bot.test.mjs` after
+building Chat and installing Chromium. Keep the final Bot and tool assertions.
