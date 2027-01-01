@@ -86,10 +86,12 @@ disconnects, context fit errors and iteration limits keep their SDK codes.
 Unknown errors stay
 under `failed`. No provider messages enter the report.
 
+The four workers share one grading queue per evaluation. Each grade starts
+its 90-second deadline at dispatch and holds the queue through backoff.
 An HTTP 429 from the judge can trigger up to two retries of the identical
 grading request within the original 90 seconds. Numeric `retry-after-ms`
 or `Retry-After` hints up to 20 seconds take precedence over the default
-one- and two-second waits. An invalid or longer hint or `x-should-retry: false`
+five- and fifteen-second waits. An invalid or longer hint or `x-should-retry: false`
 stops retries. The runner records extra calls in `judgeRetries`. It never
 reruns the Bot or requests another verdict after receiving one.
 The `judgeFailures` counts distinguish HTTP status, transport,

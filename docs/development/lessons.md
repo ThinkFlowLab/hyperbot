@@ -665,3 +665,11 @@ The [Chat test](../../apps/chat/test/propose-bot.test.mjs) now checks the
 decision and HTTP response for the matching action before requiring the card
 to disappear. Run `node --test apps/chat/test/propose-bot.test.mjs` after
 building Chat and installing Chromium. Keep the final Bot and tool assertions.
+
+## Keep concurrent answers out of a throttled grading window
+
+The judge returned HTTP 429 on [December 28](https://github.com/ThinkFlowLab/hyperbot/actions/runs/52354668264)
+and exhausted two retries on each of two grades on [December 31](https://github.com/ThinkFlowLab/hyperbot/actions/runs/53014152027).
+Run `node --test tests/st/memory-cases.test.mjs` to check that a second
+answer waits for the [first grade and its retry](../../tests/st/memory-cases.test.mjs)
+and that a failed grade releases the queue. Preserve the zero-error gate.

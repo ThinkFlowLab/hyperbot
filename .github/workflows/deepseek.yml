@@ -3,6 +3,10 @@ name: DeepSeek API acceptance
 on:
   workflow_dispatch:
     inputs:
+      delivery_checks:
+        description: Verify full-local downloads and unsupported transactions with the live model
+        type: boolean
+        default: false
       nightly_memory:
         description: Include synthetic memory and LongMemEval without repeating desktop workflows
         type: boolean
@@ -61,6 +65,14 @@ jobs:
       - run: pnpm build
         id: build
         if: steps.availability.outputs.available == 'true'
+      - name: Check approved downloads and unsupported booking refusal
+        if: github.event_name == 'workflow_dispatch' && inputs.delivery_checks
+        env:
+          HYPERBOT_TEST_PYTHON: python
+          HYPERBOT_LIVE_DELIVERY: "1"
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: node --test --test-name-pattern="^full-local delivery and refusal" tests/st/export-local-file.test.mjs
       - name: Verify the configured DeepSeek scenarios
         run: |
           node --test --test-reporter=spec --test-reporter-destination=stdout \

@@ -43,6 +43,7 @@ export function createChatApp(options: LocalAppOptions & {
     "/onboarding.js": [new URL("./ui/onboarding.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/katex.js": [new URL(import.meta.resolve("katex")), "text/javascript; charset=utf-8"],
     "/markdown.js": [new URL("./ui/markdown.js", import.meta.url), "text/javascript; charset=utf-8"],
+    "/image-viewer.js": [new URL("./ui/image-viewer.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/copy.js": [new URL("./ui/copy.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/steering.js": [new URL("./ui/steering.js", import.meta.url), "text/javascript; charset=utf-8"],
     "/gmail.js": [new URL("./ui/gmail.js", import.meta.url), "text/javascript; charset=utf-8"],
