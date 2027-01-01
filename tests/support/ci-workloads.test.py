@@ -301,24 +301,28 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(prepare(office, desktop_image), failing is None)
                 self.assertCountEqual(finished, expected)
 
-    def test_desktop_step_joins_both_suites_and_propagates_failures(self):
-        job = yaml.safe_load(Path(".github/workflows/desktops.yml").read_text())["jobs"]["desktops"]
-        step, = [s for s in job["steps"] if "advanced-desktops.test.mjs" in s.get("run", "")]
-        fixture = """
-node() {
-  echo "${!#}" >> suites
-  if [[ "${!#}" == *advanced-desktops* ]]; then return "$ADVANCED"; fi
-  return "$SYSTEM"
-}
-"""
-        for system, advanced in ((0, 0), (0, 1), (1, 0), (1, 1)):
-            with TemporaryDirectory() as tmp:
-                result = subprocess.run(["bash", "-eo", "pipefail", "-c", fixture + step["run"]],
-                                        cwd=tmp, env={"SYSTEM": str(system), "ADVANCED": str(advanced)})
-                self.assertEqual(result.returncode, system or advanced)
-                self.assertCountEqual((Path(tmp) / "suites").read_text().splitlines(),
-                                      ["tests/live/desktops.test.mjs", "tests/live/advanced-desktops.test.mjs"])
-                self.assertTrue((Path(tmp) / "advanced-desktop-e2e-timing.json").is_file())
+    def test_desktop_suites_run_on_independent_docker_hosts(self):
+        jobs = yaml.safe_load(Path(".github/workflows/desktops.yml").read_text())["jobs"]
+        job = jobs["desktops"]
+        self.assertEqual(job["strategy"]["matrix"]["suite"], ["system", "advanced"])
+        self.assertFalse(job["strategy"]["fail-fast"])
+        for file, suite, count in [("tests/live/desktops.test.mjs", "system", 2),
+                                   ("tests/live/advanced-desktops.test.mjs", "advanced", 1)]:
+            matches = [step for step in job["steps"] if file in step.get("run", "")]
+            self.assertEqual(len(matches), count)
+            for step in matches:
+                self.assertIn(f"matrix.suite == '{suite}'", step["if"])
+                self.assertFalse(step.get("continue-on-error"))
+        availability, = [s for s in job["steps"] if s.get("id") == "availability"]
+        self.assertIn("matrix.suite == 'system'", availability["if"])
+        self.assertIn("inputs.run_gaia100", availability["if"])
+        report = jobs["report"]
+        self.assertEqual(report["needs"], "desktops")
+        self.assertEqual({s["with"]["name"] for s in report["steps"]
+                          if s.get("uses", "").startswith("actions/download-artifact@")},
+                         {"desktop-st-results", "desktop-e2e-results", "advanced-desktop-e2e-results",
+                          "desktop-run-files"})
+        self.assertIn("needs.desktops.result", report["steps"][-1]["env"]["SUITES"])
 
     def test_chat_files_and_task_evidence_survive_sharding(self):
         jobs = yaml.safe_load(Path(".github/workflows/reference-e2e.yml").read_text())["jobs"]
