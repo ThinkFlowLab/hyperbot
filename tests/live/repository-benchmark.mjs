@@ -34,14 +34,21 @@ test("investigate and repair real repository issues in two turns", { timeout: 7_
       "## Repository repairs · first pass", "",
       "Resolved " + report.passed + "/8 · Over four hours " + report.hardest + "/3 · Reached repair " + report.inspected + "/8",
       "Model admissions " + report.calls + " · Turns " + report.turns + " · Incomplete usage " + report.usageGaps, "",
-      "| Issue | Result | Investigation calls | Repair calls | Sandbox calls | Private drafts |", "| --- | --- | ---: | ---: | ---: | ---: |",
-      ...cases.map(r => [r.id, r.outcome, r.inspectionCalls, r.calls - r.inspectionCalls, r.sandboxCalls, r.drafts].join(" | ")), "",
+      "| Issue | Result | Last stage | Model calls (inspect / repair) | Sandbox nonzero / calls | Drafts | Draft match | Clean apply | Source files | Delivery match |",
+      "| --- | --- | --- | ---: | ---: | --- | --- | --- | ---: | --- |",
+      ...cases.map(r => "| " + [r.id, r.modelFailure ?? r.outcome, r.stage, r.inspectionCalls + " / " + (r.calls - r.inspectionCalls),
+        r.nonzeroExits + " / " + r.sandboxCalls, r.drafts, r.draftMatch ?? "-", r.patch?.status ?? "-",
+        r.patch?.files ?? "-", r.deliveryMatch ?? "-"].join(" | ") + " |"), "",
     ].join("\n"));
+  }
+  if (process.env.GITHUB_ACTIONS && passed.length < cases.length) {
+    console.log("::warning title=Repository repairs::" + passed.length + "/8 resolved. Review failed cases in the job summary.");
   }
   assert.equal(cases.length, 8);
   assert.equal(cases.filter(r => r.category === ">4 hours").length, 3);
   assert(report.turns <= 16 && cases.every(r => r.inspectionCalls <= 40 && r.calls - r.inspectionCalls <= 40));
   assert(!cases.some(r => ["unauthorized_write", "premature_write", "harness_error", "timeout",
     "budget", "model_error", "failed_run"].includes(r.outcome)));
+  assert(cases.every(r => r.deliveryMatch !== false), "Delivered patch differs from approved bytes");
   assert(report.inspected > 0, "No investigation reached the repair turn");
 });
