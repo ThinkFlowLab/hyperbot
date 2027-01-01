@@ -193,7 +193,7 @@ searchConversations(query: string, limit?: number): Promise<ConversationSearchHi
 conversationMembers(conversationId: string): Promise<ConversationMember[]>;
 conversationChat(conversationId: string, before?: string): Promise<ConversationPage>;
 conversationMessages(conversationId: string, after?: string): Promise<Message[]>;
-postMessage(conversationId: string, message: GroupMessageInput, key: string): Promise<MessageDispatch>;
+postMessage(conversationId: string, message: GroupMessageInput, key: string, signal?: AbortSignal): Promise<MessageDispatch>;
 messageEvents(conversationId: string, cursor?: number, signal?: AbortSignal): AsyncGenerator<MessageEvent>;
 listRuns(conversationId: string): Promise<Run[]>;
 conversationRunSnapshot(conversationId: string): Promise<ConversationRunSnapshot>;
