@@ -112,6 +112,15 @@ jobs:
             --test-reporter=junit --test-reporter-destination=minimal-results.xml tests/release/minimal-install.test.mjs
         env:
           HYPERBOT_TEST_PYTHON: python
+      - name: Prepare the private shell and its isolated Python runtime
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
+          python -m pip install uv==0.13.9
+          pnpm setup:local-python
       - name: Run unit and SDK system tests with V8 coverage
         id: base-tests
         run: |
@@ -124,6 +133,9 @@ jobs:
             | tee unit-sdk-coverage.txt
         env:
           HYPERBOT_TEST_PYTHON: python
+      - name: Require private shell execution evidence
+        if: ${{ !cancelled() }}
+        run: python tests/support/verify_private_shell.py
       - name: Verify headless release acceptance evidence
         if: ${{ !cancelled() }}
         run: python tests/support/report-release-acceptance.py headless --output test-results/acceptance-headless.json --summary "$GITHUB_STEP_SUMMARY"

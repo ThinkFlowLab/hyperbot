@@ -6,6 +6,10 @@ import subprocess
 import sys
 from threading import Barrier
 import unittest
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
+
+import verify_private_shell
 from unittest.mock import patch
 
 import yaml
@@ -77,6 +81,31 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(upload["with"]["path"].splitlines(), paths)
             self.assertEqual(upload["with"]["if-no-files-found"], "error")
             self.assertNotIn("continue-on-error", upload)
+
+    def test_private_shell_requires_ten_named_passes(self):
+        required = verify_private_shell.REQUIRED
+        self.assertEqual(len(required), 10)
+        with TemporaryDirectory() as tmp:
+            report = Path(tmp) / "results.xml"
+            suite = ET.Element("testsuite")
+            for name, source in required.items():
+                ET.SubElement(suite, "testcase", name=name, file="/work/" + source)
+            ET.ElementTree(suite).write(report)
+            verify_private_shell.verify(report)
+            for problem in ("missing", "duplicate", "wrong-file", "skipped", "failure", "error"):
+                cases = ET.parse(report).getroot()
+                if problem == "missing":
+                    cases.remove(cases[0])
+                elif problem == "duplicate":
+                    cases.append(cases[0])
+                elif problem == "wrong-file":
+                    cases[0].set("file", "other.test.mjs")
+                else:
+                    ET.SubElement(cases[0], problem)
+                broken = Path(tmp) / "broken.xml"
+                ET.ElementTree(cases).write(broken)
+                with self.assertRaisesRegex(ValueError, "Expected one pass"):
+                    verify_private_shell.verify(broken)
 
     def test_only_success_unblocks_the_next_level(self):
         jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]

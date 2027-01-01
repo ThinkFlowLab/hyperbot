@@ -66,6 +66,14 @@ The JSON retains individual subtests. JUnit represents successful subtests
 through their parent and records failing subtests explicitly. Use the suite
 file and test ID together when comparing executions.
 
+## Private shell coverage
+
+L2 installs bubblewrap and uses `pnpm setup:local-python` to prepare a dedicated
+Python 3.12 runtime with NumPy. The Worker environment stays separate. After
+the Node run, `python tests/support/verify_private_shell.py` requires one
+passing result per named private shell test in `base-results.xml`. A developer
+machine can still skip an unavailable backend. A CI skip fails the check.
+
 ## Test catalog rules
 
 [`tests/support/test-catalog.json`](../../tests/support/test-catalog.json) is the authoritative registry of every test file:
