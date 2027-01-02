@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { roomChoicePrompt } from "../../packages/agent-core/dist/index.js";
+import { roomChoice, roomChoicePrompt } from "../../packages/agent-core/dist/index.js";
 import { modelReply, startFakeModel } from "../support/openai.mjs";
 import { harnessHost } from "../support/local-harness.mjs";
 
@@ -80,6 +80,19 @@ test("the selector keeps 500 Unicode code points and excludes former Bot IDs", (
   assert.equal(history[1].text, prefix);
 });
 
+test("local routing counts messages since the last visible Bot within the public window", () => {
+  const audience = { room: "Art", members: ["Robin", "Pat"], botIds: ["a", "b"], collaborate: false,
+    provisional: "Robin", new_message: { from: "Lee", text: "What about the second option?" } };
+  const bot = { authorKind: "bot", authorName: "Robin", botId: "a", text: "Ready" };
+  const human = { authorKind: "user", authorName: "Robin", text: "Update" };
+  for (const gap of [0, 1, 7, 8]) {
+    const prompt = roomChoicePrompt(audience, [bot, ...Array(gap).fill(human)]);
+    const state = JSON.parse(prompt.split("\n").at(-1));
+    assert.equal(state.messages_since_bot, gap < 8 ? gap : null);
+    assert.deepEqual(state.new_message, audience.new_message);
+  }
+});
+
 test("local group speakers follow the collective schedule and use isolated public routing", async t => {
   const { ask, turns } = await room(t);
   assert.deepEqual(await ask("你们都回我一下", all, replies, [], "collaborate"), ["One", "Two", "Three"]);
@@ -140,15 +153,15 @@ test("local scheduling cannot expand a directed request or duplicate an explicit
   assert.equal((await turns()).filter(t => t.turn.new_message).length, 2);
 });
 
-test("a stalled local judgment falls back to one speaker and preserves the next exchange", async t => {
+test("a stalled local judgment leaves the room quiet and preserves the next exchange", async t => {
   const { ask, turns, bots } = await room(t);
-  assert.deepEqual(await ask("Hi", "stall", replies), ["One"]);
+  assert.deepEqual(await ask("Hi", "stall", replies), []);
   assert.deepEqual(await ask("Someone else?", { ...all, audience: "SELECT", botIds: [bots[1].id] }, replies), ["Two"]);
   const routes = (await turns()).filter(t => t.turn.new_message);
   assert.deepEqual(routes[1].turn.last_exchange, {
-    spoke_ids_in_order: [bots[0].id], did_not_speak_ids: [bots[1].id, bots[2].id],
+    spoke_ids_in_order: [], did_not_speak_ids: bots.map(bot => bot.id),
   });
-  assert.deepEqual(routes[1].turn.history.at(-1), { from: "Codex", kind: "bot", botId: bots[0].id, text: "One" });
+  assert.equal(routes[1].turn.history.at(-1).text, "Hi");
   assert.equal(Object.hasOwn(routes[1].turn.history[0], "botId"), false);
 });
 
@@ -179,12 +192,54 @@ test("local group role labels follow eligible IDs and the active speaker", async
   assert.equal((await turns()).at(-1).turn.room.responsibility, null);
 });
 
-test("only explicit high-confidence silence may end an automatic local turn", async t => {
+const resume = { ...all, decision: "respond", audience: "RESUME", participation: "individual", historyIndex: 1 };
+
+test("a follow-up returns to earlier work across another Bot's reply", async t => {
+  const { ask, bots } = await room(t);
+  assert.deepEqual(await ask("Draft the agenda", null, replies, [bots[0].id]), ["One"]);
+  assert.deepEqual(await ask("Check the budget", null, replies, [bots[1].id]), ["Two"]);
+  assert.deepEqual(await ask("Add lunch to the agenda", resume, replies), ["One"]);
+});
+
+test("resume only accepts a visible reply by a currently eligible Bot", () => {
+  const audience = { botIds: ["a", "b"], collaborate: false };
+  const bot = { authorKind: "bot", botId: "a", authorName: "Robin", text: "Draft" };
+  const user = { ...bot, authorKind: "user" };
+  const history = [user, user, bot, { ...bot, botId: "former" }, ...Array(5).fill(user)];
+  const route = changes => roomChoice(JSON.stringify({ ...resume, ...changes }), audience, history);
+  assert.deepEqual(route({}), ["a"]);
+  for (const historyIndex of [0, 2, 8, -1, 1.5, "1", null, true]) assert.equal(route({ historyIndex }), undefined);
+  for (const invalid of [{ decision: "intervene" }, { participation: "collective" }, { botIds: ["b"] },
+    { confidence: "low" }]) assert.equal(route(invalid), undefined);
+  assert.equal(roomChoice(JSON.stringify(resume), audience), undefined);
+});
+
+test("participation decisions cannot contradict the selected audience", () => {
+  const route = (decision, fields, collaborate = false) => roomChoice(
+    JSON.stringify({ ...all, decision, ...fields }), { botIds: ["a", "b"], collaborate });
+  const select = { audience: "SELECT", participation: "individual", botIds: ["b"] };
+  const quiet = { audience: "NONE", participation: "silent" };
+  assert.deepEqual(route("respond", select), ["b"]);
+  assert.deepEqual(route("intervene", select), ["b"]);
+  assert.equal(route("ignore", quiet), "NONE");
+  assert.equal(route("ignore", { ...quiet, confidence: "low" }), "NONE");
+  assert.equal(route("ignore", { ...quiet, confidence: "low" }, true), undefined);
+  assert.equal(route("respond", { ...quiet, confidence: "low" }), undefined);
+  assert.equal(route("respond", quiet), undefined);
+  assert.equal(route("ignore", select), undefined);
+  assert.equal(route("intervene", select, true), undefined);
+  assert.equal(route([], quiet), undefined);
+});
+
+test("local rooms honor valid silent decisions at either confidence level", async t => {
   const { ask, turns, bots } = await room(t);
   const quiet = { ...all, audience: "NONE", participation: "silent", intent: "log" };
   assert.deepEqual(await ask("For the archive only. Leave this unanswered.", quiet, replies), []);
   assert.equal((await turns()).length, 1);
-  assert.deepEqual(await ask("Question?", { ...quiet, confidence: "low" }, replies), ["One"]);
+  assert.deepEqual(await ask("Sam and I have already booked the table.", {
+    ...quiet, decision: "ignore", intent: "peer update",
+  }, replies), []);
+  assert.deepEqual(await ask("Question?", { ...quiet, confidence: "low" }, replies), []);
   assert.deepEqual(await ask("Continue", { ...quiet, botIds: [bots[0].id] }, replies), ["One"]);
   assert.deepEqual(await ask("Discuss this.", quiet, replies, [], "collaborate"), ["One"]);
   assert.deepEqual(await ask("Record it.", quiet, replies, [bots[1].id], "selected"), ["Two"]);

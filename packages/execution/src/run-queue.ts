@@ -431,7 +431,10 @@ export class Queue {
           const advice = await this.localHarnesses.chooseRoom(scope, harnessId, roomChoicePrompt(floor, recent ?? []),
             timeout, verifyRoute).catch(() => undefined);
           verifyRoute();
-          const choice = !timeout.aborted && advice && roomChoice(advice, floor);
+          // A failed selector did not volunteer the provisional speaker.
+          const choice = timeout.aborted || !advice
+            ? (floor.collaborate ? undefined : "NONE")
+            : roomChoice(advice, floor, recent);
           if (choice && group.apply(choice) && choice !== "ALL") return;
         }
         const files = await readHarnessFiles(this.registry, scope, inputArtifacts ?? [], signal);

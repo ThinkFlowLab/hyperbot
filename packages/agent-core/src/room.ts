@@ -27,11 +27,15 @@ export interface RoomAudience {
   new_message: { from: string; text: string };
 }
 
-export function roomChoicePrompt(audience: RoomAudience, messages: (GroupHistoryMessage & { botId?: string })[]) {
+type RoomHistory = readonly (GroupHistoryMessage & { botId?: string })[];
+const routingWindow = (messages: RoomHistory) => messages.slice(-8);
+
+export function roomChoicePrompt(audience: RoomAudience, messages: RoomHistory) {
   // Only current candidates can be identified in the routing prompt. A
   // historical name may now be shared by two Bots or belong to someone else.
   const { room, members, botIds, roles, collaborate, new_message } = audience;
-  const recent = messages.slice(-8);
+  const recent = routingWindow(messages);
+  const lastBot = recent.findLastIndex(item => item.authorKind === "bot");
   const spoke: string[] = [];
   for (const item of recent.toReversed()) {
     if (item.authorKind !== "bot") break;
@@ -39,7 +43,7 @@ export function roomChoicePrompt(audience: RoomAudience, messages: (GroupHistory
   }
   // The host's fallback is not a recommendation to the selector.
   return policy.ROOM_CHOICE + " Do not use tools.\n" + JSON.stringify({
-    room, members, collaborate, new_message,
+    room, members, collaborate,
     roster: members.map((name, i) => {
       const id = botIds[i];
       return { id, name, ...(roles?.[id] && { label: roles[id] }) };
@@ -49,16 +53,34 @@ export function roomChoicePrompt(audience: RoomAudience, messages: (GroupHistory
       ...(m.authorKind === "bot" && m.botId && botIds.includes(m.botId) && { botId: m.botId }),
       // Match Python's 500 Unicode code points. A code point can take two UTF-16 units.
       text: Array.from(m.text.slice(0, 1000)).slice(0, 500).join("").toWellFormed() })),
+    messages_since_bot: lastBot < 0 ? null : recent.length - 1 - lastBot,
+    new_message,
   });
 }
 
-export function roomChoice(answer: string, audience: RoomAudience): "ALL" | "NONE" | string[] | undefined {
+export function roomChoice(answer: string, audience: RoomAudience, messages: RoomHistory = []): "ALL" | "NONE" | string[] | undefined {
   let choice;
   try { choice = JSON.parse(answer); } catch { return; }
-  if (choice?.confidence !== "high" || typeof choice.intent !== "string" || !choice.intent.trim()) return;
+  if (typeof choice?.intent !== "string" || !choice.intent.trim()) return;
+  // Older selectors only return an audience. A decision cannot override it.
+  if (Object.hasOwn(choice, "decision")) {
+    const allowed = choice.audience === "NONE" ? ["ignore"]
+      : audience.collaborate ? ["respond"] : ["respond", "intervene"];
+    if (!allowed.includes(choice.decision)) return;
+  }
   const ids = choice.botIds;
   if (!Array.isArray(ids)) return;
-  if (choice.audience === "NONE" && choice.participation === "silent" && !ids.length && !audience.collaborate) return "NONE";
+  if (choice.audience === "NONE" && choice.participation === "silent" && !ids.length && !audience.collaborate
+      && (choice.confidence === "high" || choice.confidence === "low")) return "NONE";
+  if (choice.confidence !== "high") return;
+  if (choice.audience === "RESUME") {
+    const index = choice.historyIndex;
+    if (choice.decision !== "respond" || choice.participation !== "individual" || ids.length
+        || !Number.isInteger(index) || index < 0) return;
+    const entry = routingWindow(messages)[index];
+    if (entry?.authorKind !== "bot" || !entry.botId || !audience.botIds.includes(entry.botId)) return;
+    return [entry.botId];
+  }
   if (choice.audience === "ALL" && !ids.length && audience.collaborate && choice.participation === "collective") return "ALL";
   if (choice.audience !== "SELECT" || !ids.length
       || (choice.participation !== "collective" && (choice.participation !== "individual" || ids.length > 1))

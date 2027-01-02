@@ -1446,6 +1446,37 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["evidence_refs"], ("m",))
         self.assertNotIn("model_call_id", payload)
 
+    async def test_resume_uses_the_rendered_window_and_current_roster(self):
+        import json
+        from types import SimpleNamespace
+        from persistent_group import room_choice
+
+        user = dict(authorKind="user", authorId="a", authorName="Robin", text="Update")
+        bot = dict(user, authorKind="bot", text="Draft")
+        snapshot = dict(name="Studio", openFloor=dict(members=["Robin", "Robin"], botIds=["a", "b"],
+                                                       collaborate=False, text="Revise the draft"),
+                        source=dict(authorName="M"), messages=[user, user, bot, dict(bot, authorId="former"),
+                                                               dict(bot, authorId="b"), *([user] * 4)])
+        model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
+        with patch("model_budget.MeteredModel") as factory:
+            from unittest.mock import AsyncMock
+            invoke = factory.return_value.invoke = AsyncMock()
+
+            async def route(**changes):
+                choice = dict(intent="revise", decision="respond", confidence="high", audience="RESUME",
+                              participation="individual", historyIndex=1, botIds=[])
+                invoke.return_value = SimpleNamespace(content=json.dumps({**choice, **changes}))
+                return await room_choice(snapshot, model, object(), "b")
+
+            self.assertEqual(await route(), ["a"])
+            rendered = json.loads(invoke.call_args.args[0][1]["content"])
+            self.assertEqual(rendered["history"][1]["botId"], "a")
+            for index in (0, 2, 3, 8, -1, 1.5, "1", None, True):
+                self.assertIsNone(await route(historyIndex=index))
+            for invalid in (dict(decision="intervene"), dict(participation="collective"),
+                            dict(botIds=["b"]), dict(confidence="low")):
+                self.assertIsNone(await route(**invalid))
+
     async def test_open_room_choice_limits_and_failure_fallback(self):
         import json
         from types import SimpleNamespace
@@ -1473,6 +1504,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["members"], ["One", "Two"])
             self.assertEqual(data["new_message"], {"from": "M", "text": "New request"})
             self.assertEqual(len(data["history"]), 8)
+            self.assertIsNone(data["messages_since_bot"])
             self.assertEqual(data["history"][0], {"from": "One", "kind": "user", "text": "2" * 500})
             for _ in range(7):
                 self.assertFalse(await room_choice(snapshot, model, host, "a"))
@@ -1492,6 +1524,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await room_choice(snapshot, model, host, "a"), ["c", "b"])
             data = json.loads(invoke.call_args.args[0][1]["content"])
             self.assertEqual(data["last_exchange"], {"spoke_ids_in_order": ["a"], "did_not_speak_ids": ["b", "c"]})
+            self.assertEqual(data["messages_since_bot"], 0)
             self.assertNotIn("botId", data["history"][-2])
             self.assertEqual(data["history"][-1]["botId"], "a")
             for _ in range(6):
@@ -1501,19 +1534,58 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             for _ in range(3):
                 self.assertIsNone(await room_choice(snapshot, model, host, "a"))
             self.assertEqual(await room_choice(snapshot, model, host, "a"), ["c"])
-            def silent(**changes):
+            def advice(**changes):
                 decision = dict(intent="log", confidence="high", audience="NONE", participation="silent", botIds=[])
                 return SimpleNamespace(content=json.dumps({**decision, **changes}))
-            invoke.side_effect = [silent(), silent(confidence="low"), silent(botIds=["b"]),
-                                  silent(participation="individual"), silent()]
-            self.assertEqual(await room_choice(snapshot, model, host, "a"), "NONE")
-            for _ in range(3):
-                self.assertIsNone(await room_choice(snapshot, model, host, "a"))
+
+            select = dict(audience="SELECT", participation="individual", botIds=["b"])
+            cases = [
+                (advice(decision="intervene", **select), ["b"]),
+                (advice(decision="respond", **select), ["b"]),
+                (advice(), "NONE"),
+                (advice(decision="ignore"), "NONE"),
+                (advice(confidence="low"), "NONE"),
+                (advice(decision="ignore", confidence="low"), "NONE"),
+                (advice(decision="respond", confidence="low"), None),
+                (advice(confidence="unknown"), None),
+                (advice(botIds=["b"]), None),
+                (advice(participation="individual"), None),
+                (advice(decision="respond"), None),
+                (advice(decision=[]), None),
+                (advice(decision="ignore", **select), None),
+            ]
+            invoke.side_effect = None
+            for response, expected in cases:
+                with self.subTest(response=response.content):
+                    invoke.return_value = response
+                    self.assertEqual(await room_choice(snapshot, model, host, "a"), expected)
             snapshot["openFloor"]["collaborate"] = True
+            for response in (advice(), advice(decision="intervene", **select)):
+                invoke.return_value = response
+                self.assertIsNone(await room_choice(snapshot, model, host, "a"))
+            snapshot["openFloor"]["collaborate"] = False
+            from model_budget import HelperBudgetDenied
+            invoke.side_effect = HelperBudgetDenied()
             self.assertIsNone(await room_choice(snapshot, model, host, "a"))
+            invoke.side_effect = asyncio.CancelledError()
+            with self.assertRaises(asyncio.CancelledError):
+                await room_choice(snapshot, model, host, "a")
+            for error in (TimeoutError(), RuntimeError("unavailable")):
+                invoke.side_effect = error
+                self.assertEqual(await room_choice(snapshot, model, host, "a"), "NONE")
+            invoke.side_effect = None
+            # No cooldown gate. An immediate follow-up still gets a routing call.
+            invoke.return_value = advice(decision="respond", **select)
+            for gap in (1, 7, 8):
+                snapshot["messages"] = [dict(authorKind="bot", authorId="a", authorName="One", text="Done")] + [
+                    dict(authorKind="user", authorName="Pat", text="Update") for _ in range(gap)]
+                self.assertEqual(await room_choice(snapshot, model, host, "a"), ["b"])
+                data = json.loads(invoke.call_args.args[0][1]["content"])
+                self.assertEqual(data["messages_since_bot"], gap if gap < 8 else None)
+            count = invoke.await_count
             snapshot["openFloor"]["text"] = "x" * 8001
             self.assertFalse(await room_choice(snapshot, model, host, "a"))
-            self.assertEqual(invoke.await_count, 24)
+            self.assertEqual(invoke.await_count, count)
 
     def test_verified_deliveries_only_include_scoped_visible_teammates(self):
         import json
