@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { roomChoicePrompt } from "../../packages/agent-core/dist/index.js";
+import { roomChoice, roomChoicePrompt } from "../../packages/agent-core/dist/index.js";
 import { modelReply, startFakeModel } from "../support/openai.mjs";
 import { harnessHost } from "../support/local-harness.mjs";
 
@@ -179,12 +179,28 @@ test("local group role labels follow eligible IDs and the active speaker", async
   assert.equal((await turns()).at(-1).turn.room.responsibility, null);
 });
 
+test("participation decisions cannot contradict the selected audience", () => {
+  const route = (decision, fields, collaborate = false) => roomChoice(
+    JSON.stringify({ ...all, decision, ...fields }), { botIds: ["a", "b"], collaborate });
+  const select = { audience: "SELECT", participation: "individual", botIds: ["b"] };
+  const quiet = { audience: "NONE", participation: "silent" };
+  assert.deepEqual(route("respond", select), ["b"]);
+  assert.deepEqual(route("intervene", select), ["b"]);
+  assert.equal(route("ignore", quiet), "NONE");
+  assert.equal(route("respond", quiet), undefined);
+  assert.equal(route("ignore", select), undefined);
+  assert.equal(route("intervene", select, true), undefined);
+  assert.equal(route([], quiet), undefined);
+});
+
 test("local rooms can skip peer chat only with a valid high-confidence silent decision", async t => {
   const { ask, turns, bots } = await room(t);
   const quiet = { ...all, audience: "NONE", participation: "silent", intent: "log" };
   assert.deepEqual(await ask("For the archive only. Leave this unanswered.", quiet, replies), []);
   assert.equal((await turns()).length, 1);
-  assert.deepEqual(await ask("Sam and I have already booked the table.", { ...quiet, intent: "peer update" }, replies), []);
+  assert.deepEqual(await ask("Sam and I have already booked the table.", {
+    ...quiet, decision: "ignore", intent: "peer update",
+  }, replies), []);
   assert.deepEqual(await ask("Question?", { ...quiet, confidence: "low" }, replies), ["One"]);
   assert.deepEqual(await ask("Continue", { ...quiet, botIds: [bots[0].id] }, replies), ["One"]);
   assert.deepEqual(await ask("Discuss this.", quiet, replies, [], "collaborate"), ["One"]);

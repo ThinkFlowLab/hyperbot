@@ -1473,19 +1473,36 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             for _ in range(3):
                 self.assertIsNone(await room_choice(snapshot, model, host, "a"))
             self.assertEqual(await room_choice(snapshot, model, host, "a"), ["c"])
-            def silent(**changes):
+            def advice(**changes):
                 decision = dict(intent="log", confidence="high", audience="NONE", participation="silent", botIds=[])
                 return SimpleNamespace(content=json.dumps({**decision, **changes}))
-            invoke.side_effect = [silent(), silent(confidence="low"), silent(botIds=["b"]),
-                                  silent(participation="individual"), silent()]
-            self.assertEqual(await room_choice(snapshot, model, host, "a"), "NONE")
-            for _ in range(3):
-                self.assertIsNone(await room_choice(snapshot, model, host, "a"))
+
+            select = dict(audience="SELECT", participation="individual", botIds=["b"])
+            cases = [
+                (advice(decision="intervene", **select), ["b"]),
+                (advice(decision="respond", **select), ["b"]),
+                (advice(), "NONE"),
+                (advice(decision="ignore"), "NONE"),
+                (advice(confidence="low"), None),
+                (advice(botIds=["b"]), None),
+                (advice(participation="individual"), None),
+                (advice(decision="respond"), None),
+                (advice(decision=[]), None),
+                (advice(decision="ignore", **select), None),
+            ]
+            invoke.side_effect = None
+            for response, expected in cases:
+                with self.subTest(response=response.content):
+                    invoke.return_value = response
+                    self.assertEqual(await room_choice(snapshot, model, host, "a"), expected)
             snapshot["openFloor"]["collaborate"] = True
-            self.assertIsNone(await room_choice(snapshot, model, host, "a"))
+            for response in (advice(), advice(decision="intervene", **select)):
+                invoke.return_value = response
+                self.assertIsNone(await room_choice(snapshot, model, host, "a"))
+            count = invoke.await_count
             snapshot["openFloor"]["text"] = "x" * 8001
             self.assertFalse(await room_choice(snapshot, model, host, "a"))
-            self.assertEqual(invoke.await_count, 24)
+            self.assertEqual(invoke.await_count, count)
 
     def test_verified_deliveries_only_include_scoped_visible_teammates(self):
         import json

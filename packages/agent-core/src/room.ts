@@ -56,6 +56,12 @@ export function roomChoice(answer: string, audience: RoomAudience): "ALL" | "NON
   let choice;
   try { choice = JSON.parse(answer); } catch { return; }
   if (choice?.confidence !== "high" || typeof choice.intent !== "string" || !choice.intent.trim()) return;
+  // Older selectors only return an audience. A decision cannot override it.
+  if (Object.hasOwn(choice, "decision")) {
+    const allowed = choice.audience === "NONE" ? ["ignore"]
+      : audience.collaborate ? ["respond"] : ["respond", "intervene"];
+    if (!allowed.includes(choice.decision)) return;
+  }
   const ids = choice.botIds;
   if (!Array.isArray(ids)) return;
   if (choice.audience === "NONE" && choice.participation === "silent" && !ids.length && !audience.collaborate) return "NONE";

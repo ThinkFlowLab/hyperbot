@@ -369,7 +369,7 @@ test("an automatic room can stay quiet through peer chat and answer the next ope
       decisions.push(state);
       const quiet = decisions.length === 1;
       return answer(JSON.stringify({
-        intent: quiet ? "peer update" : "calculate", confidence: "high",
+        decision: quiet ? "ignore" : "respond", intent: quiet ? "peer update" : "calculate", confidence: "high",
         participation: quiet ? "silent" : "individual", audience: quiet ? "NONE" : "DEFAULT", botIds: [],
       }));
     }

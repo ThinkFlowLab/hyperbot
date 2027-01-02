@@ -274,6 +274,13 @@ async def room_choice(snapshot, model, host, current_bot_id):
             or choice.get("confidence") != "high" or not isinstance(choice.get("intent"), str)
             or not choice["intent"].strip()):
         return None
+    # Older selectors only return an audience. A decision cannot override it.
+    if "decision" in choice:
+        allowed = {"respond"} if message.get("collaborate") else {"respond", "intervene"}
+        if choice.get("audience") == "NONE":
+            allowed = {"ignore"}
+        if not isinstance(choice["decision"], str) or choice["decision"] not in allowed:
+            return None
     selected = choice.get("botIds")
     if not isinstance(selected, list):
         return None
