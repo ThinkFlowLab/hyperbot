@@ -29,7 +29,7 @@ Nightly Bench separates daily samples from weekly full runs in the latest 12 sch
 
 Public task performance and product regression checks serve different decisions. Keep the 42 published execution tasks separate from the 16 local delivery, coding and approval checks. The adapted long-horizon suite compares continuation on and off, duplicate writes, steering, recovery and progress. GAIA-inspired browser tests cover product interactions. Each daily sample rotates one case per interaction type, including clarification and denial. The ten standalone reasoning prompts remain available locally. Synthetic memory keeps all 50 capture inputs as prerequisites for recall. The 85 deterministic state cases run in unit CI only.
 
-The six public banks show the median time to the first substantive update, the longest silent interval and the number of full-credit tasks after automatic continuation. Simulator approvals are automatic. Check-ins do not count as results.
+The six public banks show the median time to the first substantive update, the longest silent interval and the number of full-credit tasks after automatic continuation. Simulator approvals are automatic. Check-ins do not count as results. When the report also records visible timing, the dashboard displays the median first visible update and the maximum gap including check-ins.
 
 Use the [bank guide](../docs/benchmarks/public-banks.md) for eligible splits and scoring differences. No combined score across suites is calculated.
 
@@ -41,4 +41,8 @@ The **E2E** and **ST** tabs also surface the repository's `UT / ST / E2E-server 
 
 Edit `board-config.json` to change how Hyperbot workflows are classified. `hyperbot-dashboard.patch` adds Hyperbot's reports and English UI to the upstream view. To update the upstream, change its pinned commit in `.github/workflows/dashboard.yml`, rebase the patch onto that revision, and check the pull request's Dashboard build before deploying.
 
-The fourth patch, `swebench.patch`, gives the Verified Django subset a separate series. The old two-turn repository series remains accessible at `?suite=repository#bench`. New results are collected only from scheduled runs on the default branch.
+The fourth patch, `swebench.patch`, gives the Verified Django subset a separate series. The old two-turn repository series remains accessible at `?suite=repository#bench`. Scheduled histories include only scheduled runs on the default branch.
+
+The final patch, `dispatch.patch`, adds [Latest manual](https://thinkflowlab.github.io/hyperbot/?mode=manual&suite=swebench#bench). It shows the latest default-branch dispatch of each of `execution-nightly.yml`, `gaia-nightly.yml` and `deepseek.yml`. Each suite links to its run and commit. Dispatches can use different commits and sample sizes. They never enter scheduled trends. For a daily comparison use `full=false`, `sample=true` and `nightly_memory=true` respectively. A DeepSeek dispatch without memory checks has no memory score. The desktop browser fixture is available through scheduled integration.
+
+The schedule defines the comparison group even when the daily selection covers every eligible task. Terminal-Bench and MCP-Atlas each select 20 of 20 tasks on both schedules. A weekly report must select the entire eligible bank.
