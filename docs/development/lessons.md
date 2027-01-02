@@ -796,7 +796,7 @@ with `node --test tests/st/long-horizon-benchmark.test.mjs`.
 
 When exact phrases miss, share the bounded lookup window across alternate phrases using the same index terms as Agent Core. Recheck access after ranking, including when a turn disappeared. Test both a long primary phrase and a phrase without spaces.
 
-A successful action receipt can leave the requested state incomplete. Verify affected items and totals before declaring completion. Exercise a slow pair of distinct actions separately from repeated identical calls. Count accepted progress reports separately from automatic check-ins and from grader outcomes.
+A successful action receipt can leave the requested state incomplete. Verify affected items and totals before declaring completion. Exercise a slow pair of distinct actions separately from repeated identical calls. Replaying a receipt must neither create nor postpone the reminder. In live comparisons, keep the short reminder as a control before adding more instructions to verify work. Count accepted progress reports separately from automatic check-ins and from grader outcomes.
 
 ## Check the grader before adding an issue to a bank
 

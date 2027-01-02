@@ -205,7 +205,8 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     recent = []
     web_reads = 0
     milestones = set()
-    action_times = []
+    action_times = {}
+    first_action_at = None
     history = []
     since_update = False
     threshold = 3
@@ -230,8 +231,10 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
             if prompt_milestone and not since_update and message.metadata.get("hyperbot_action_run") == run_id:
                 action = ("action", message.metadata.get("hyperbot_action_fingerprint", message.tool_call_id))
                 observed = message.metadata.get("hyperbot_observed_at")
-                if action not in milestones and type(observed) in (float, int):
-                    action_times.append(observed)
+                if type(observed) in (float, int):
+                    # Scanning backwards leaves the first observation of each
+                    # operation, even if a later call replayed its receipt.
+                    action_times[action] = first_action_at = observed
                 milestones.add(action)
             receipt = message.metadata.get(RECEIPT_KEY)
             if receipt and receipt["run"] == run_id:
@@ -262,7 +265,7 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     latest = messages[-1].metadata.get(RECEIPT_KEY)
     # A slow pair of distinct actions can span a minute before the normal
     # count threshold. Use receipt times that survive Agent Core pauses.
-    slow_actions = len(action_times) >= 2 and action_times[0] - action_times[-1] >= 60
+    slow_actions = len(action_times) >= 2 and max(action_times.values()) - first_action_at >= 60
     if ((len(milestones) >= threshold or slow_actions)
             and (messages[-1].metadata.get("hyperbot_action_run") == run_id
                  or (latest and latest["run"] == run_id and latest["status"] == "returned_content"))):
@@ -271,13 +274,6 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
             "If already verified, finish now. Otherwise report the concrete finding or obstacle before "
             "more work. Change approach if stuck. "
         ) if threshold == 4 else ""
-        if any(kind == "action" for kind, _ in milestones):
-            follow_up += (
-                "Compare actual state to each requested outcome. A successful call can still leave a task "
-                "unfinished. Check affected items, totals and outstanding steps using existing receipts or "
-                "a read-only check. Resolve confirmed gaps within the original authorization. "
-                "Do not repeat uncertain writes or claim success without confirmation. "
-            )
         return UserMessage(
             content=follow_up + "If there is more work, call report_progress before the next step. "
                     "In the user's language summarize a new verified finding (kind=result) or obstacle "
