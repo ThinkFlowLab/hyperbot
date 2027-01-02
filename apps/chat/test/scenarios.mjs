@@ -34,6 +34,15 @@ async function send(page, value) {
   if (value !== undefined) await message(page).fill(value);
   await sendButton(page).click();
 }
+async function groupAction(page, action, target) {
+  await button(page, "Message actions").click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+  if (target) await page.getByRole("menu", { name: action }).getByRole("menuitem", { name: target, exact: true }).click();
+}
+async function mentionEveryone(page) {
+  await button(page, "Add a Bot mention").click();
+  await page.getByRole("option", { name: "@everyone", exact: true }).click();
+}
 async function attach(page, files) {
   const chooser = page.waitForEvent("filechooser");
   await button(page, "Attach files").click();
@@ -624,17 +633,17 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   await field.pressSequentially("@at");
   await list.waitFor();
   await field.press("Tab");
-  await page.getByLabel("Handoff Bot").selectOption({ label: "Quill" });
+  await groupAction(page, "Hand off to", "Quill");
   await select(page, "Atlas");
   await select(page, "Editorial team");
   await button(page, "Remove mention of Atlas").waitFor();
-  assert.equal(await page.getByLabel("Handoff Bot").locator("option:checked").textContent(), "Quill");
+  await button(page, "Cancel handoff to Quill").waitFor();
   await field.pressSequentially("@qu");
   await field.press("Tab");
   await button(page, "Remove mention of Atlas").waitFor();
-  assert.equal(await page.getByLabel("Handoff Bot").count(), 0);
+  assert.equal(await button(page, "Cancel handoff to Quill").count(), 0);
   await button(page, "Remove mention of Quill").click();
-  assert.equal(await page.getByLabel("Handoff Bot").inputValue(), "");
+  assert.equal(await button(page, "Cancel handoff to Quill").count(), 0);
   assert.equal(await field.inputValue(), "");
   await send(page, "Review the draft");
   await text(page, "Completed: Review the draft").waitFor();
@@ -662,10 +671,10 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
     assert(await sendButton(page).isEnabled());
     assert(await limit.isHidden());
   }
-  await page.locator("#group-audience").selectOption("all");
+  await mentionEveryone(page);
   await limit.waitFor();
   assert(await sendButton(page).isDisabled());
-  await page.locator("#group-audience").selectOption("auto");
+  await button(page, "Remove @everyone").click();
   await message(page).fill("Discuss `@everyone`");
   await limit.waitFor({ state: "hidden" });
   assert(await sendButton(page).isEnabled());
@@ -677,13 +686,13 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
   assert.equal(await message(page).inputValue(), draft);
   for (const [index, bot] of members.entries()) {
     await trigger.click();
-    assert.equal(await list.getByRole("option").count(), members.length + 1 - index);
+    assert.equal(await list.getByRole("option").filter({ has: page.locator(".avatar") }).count(), members.length + 1 - index);
+    assert.equal(await list.getByRole("option", { name: "@everyone" }).count(), index === 0 ? 1 : 0);
     await list.getByRole("option", { name: bot.name, exact: true }).click();
     assert.equal(await message(page).inputValue(), draft);
   }
   assert.equal(await page.locator("[data-unmention]").count(), 8);
-  const mode = page.getByLabel("Reply mode");
-  assert.equal(await mode.inputValue(), "sequential");
+  assert.equal(await page.locator("#composer select").count(), 0);
   assert(await trigger.isHidden());
   for (const [width, height] of [[320, 568], [740, 320]]) {
     await page.setViewportSize({ width, height });
@@ -692,7 +701,8 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await page.setViewportSize({ width: 320, height: 568 });
-  await mode.selectOption("parallel");
+  await groupAction(page, "Ask in parallel");
+  await button(page, "Cancel parallel replies").waitFor();
   await sendButton(page).click();
   const progress = page.locator(".group-progress").filter({ hasText: "8 parallel tasks" });
   try {
@@ -828,14 +838,14 @@ scenario("50e-group-inflight", "Changing recipients during a slow send keeps the
   try {
     await button(page, "Remove mention of Atlas").click();
     await pick("Quill");
-    await page.getByLabel("Handoff Bot").selectOption({ label: "Atlas" });
+    await groupAction(page, "Hand off to", "Atlas");
     await message(page).fill("Second request");
   } finally { wait.resolve(); }
   await text(page, "Completed: First request").waitFor();
   await page.locator('#composer:not([aria-busy="true"])').waitFor();
   assert.equal(await message(page).inputValue(), "Second request");
   assert.equal(await button(page, "Remove mention of Quill").count(), 1);
-  assert.equal(await page.getByLabel("Handoff Bot").inputValue(), atlas.id);
+  await button(page, "Cancel handoff to Atlas").waitFor();
   await sendButton(page).click();
   await page.locator(".room-activity").nth(1).waitFor();
   const { messages } = await sdk.groupChat(group.id);
@@ -854,15 +864,14 @@ scenario("50f-reply-plan", "Only selected recipients affect delivery and their o
   assert.equal((await sdk.groupChat(group.id)).messages.length, 0);
   await button(page, "Add a Bot mention").click();
   await page.getByRole("listbox").getByRole("option", { name: "Quill", exact: true }).click();
-  const mode = page.getByLabel("Reply mode");
-  assert.equal(await mode.inputValue(), "sequential");
-  await page.getByLabel("Move Bot to start").selectOption(quill.id);
+  assert.equal(await page.locator("#composer select").count(), 0);
+  await groupAction(page, "Move to front", "Quill");
   await button(page, "Open navigation").click();
   await select(page, "Atlas");
   await button(page, "Open navigation").click();
   await select(page, "Editorial team");
-  assert.equal(await mode.inputValue(), "sequential");
-  assert.equal(await page.getByLabel("Move Bot to start").inputValue(), quill.id);
+  assert.deepEqual(await page.locator("#composer [data-unmention]").evaluateAll(nodes => nodes.map(n => n.dataset.unmention)),
+    [quill.id, atlas.id]);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await sendButton(page).click();
   await page.locator(".room-activity > summary").filter({ hasText: "Quill → Atlas" }).waitFor();
@@ -872,13 +881,14 @@ scenario("50f-reply-plan", "Only selected recipients affect delivery and their o
   assert.deepEqual(chat.messages[0].routing.botIds, [quill.id, atlas.id]);
   assert.deepEqual(chat.messages.slice(1).map(m => m.authorId), [quill.id, atlas.id]);
   await field.fill("@Atlas @Quill Second check");
-  assert.equal(await mode.count(), 0);
+  assert.equal(await page.locator("#composer select").count(), 0);
   for (const name of ["Atlas", "Quill"]) {
     await button(page, "Add a Bot mention").click();
     await page.getByRole("listbox").getByRole("option", { name, exact: true }).click();
   }
-  assert.equal(await mode.inputValue(), "sequential");
-  await mode.selectOption("parallel");
+  assert.equal(await page.locator("#composer select").count(), 0);
+  await groupAction(page, "Ask in parallel");
+  await button(page, "Cancel parallel replies").waitFor();
   await sendButton(page).click();
   await page.locator(".room-activity > summary").nth(1).filter({ hasText: /Atlas \+ Quill|Quill \+ Atlas/ }).waitFor();
   await sdk.updateGroupSettings(group.id, { mentionsOnly: true });
@@ -886,15 +896,15 @@ scenario("50f-reply-plan", "Only selected recipients affect delivery and their o
   await send(page, "Thanks");
   await text(page, "No Bot assigned").waitFor();
   assert.equal((await sdk.groupChat(group.id)).runs.length, 4);
-  await page.locator("#group-audience").selectOption("all");
-  assert.equal(await mode.inputValue(), "parallel");
-  await mode.selectOption("sequential");
+  await mentionEveryone(page);
+  await button(page, "Remove @everyone").waitFor();
+  await groupAction(page, "Ask in order");
   await send(page, "Explicit broadcast");
   await page.locator(".room-activity > summary").nth(2).filter({ hasText: "Atlas → Quill" }).waitFor();
   const after = await sdk.groupChat(group.id);
   assert.equal(after.runs.length, 6);
   assert.deepEqual(after.messages.find(m => m.text === "Explicit broadcast").mentionedBotIds, [atlas.id, quill.id]);
-  assert.equal(await page.locator("#group-audience").inputValue(), "auto");
+  assert.equal(await button(page, "Remove @everyone").count(), 0);
 }, { ...members, routing: true });
 
 scenario("50g-coordinator-receipt", "Coordinator text alone has no confirmed handoff after reload", async (page, { sdk, atlas }) => {
@@ -909,6 +919,82 @@ scenario("50g-coordinator-receipt", "Coordinator text alone has no confirmed han
   await text(page, "No confirmed handoff").waitFor();
   assert.equal(await page.locator(".relay-receipt").count(), 0);
 }, { routing: true });
+
+scenario("50h-group-addressing", "Only an explicit picker choice broadcasts and replying restores one recipient", async (page, { sdk, group, atlas, quill }) => {
+  await select(page, "Editorial team");
+  assert.equal(await page.locator("#composer select").count(), 0);
+  const field = message(page);
+  const broadcast = button(page, "Remove @everyone");
+  const option = page.getByRole("option", { name: "@everyone", exact: true });
+  const pasted = "Explain @everyone in this document";
+  await field.pressSequentially("@everyone");
+  await option.waitFor();
+  await field.press("Escape");
+  assert.equal(await field.inputValue(), "@everyone");
+  assert.equal(await broadcast.count(), 0);
+  await field.fill("");
+  await page.keyboard.insertText(pasted);
+  assert.equal(await option.count(), 0);
+  await sendButton(page).click();
+  await text(page, "Completed: " + pasted).waitFor();
+  const first = await sdk.groupChat(group.id);
+  assert.equal(first.runs.length, 1);
+  assert.deepEqual(first.messages[0].mentionedBotIds, []);
+
+  await groupAction(page, "Allow collaboration");
+  await button(page, "Cancel collaboration").click();
+  await field.pressSequentially("@everyone");
+  await option.waitFor();
+  await field.press("Tab");
+  await broadcast.waitFor();
+  assert.equal(await field.inputValue(), "");
+  await select(page, "Atlas");
+  assert.equal(await broadcast.count(), 0);
+  await select(page, "Editorial team");
+  await broadcast.waitFor();
+  await send(page, "Check in");
+  await page.locator(".room-activity > summary").filter({ hasText: " + " }).waitFor();
+  const after = await sdk.groupChat(group.id);
+  assert.equal(after.runs.length, 3);
+  assert.deepEqual(after.messages.find(m => m.text === "Check in").mentionedBotIds.toSorted(), [atlas.id, quill.id].sort());
+  assert.equal(await broadcast.count(), 0);
+
+  await mentionEveryone(page);
+  const original = first.messages[1];
+  await button(page.locator(`[data-message-id="${original.id}"]`).first(), "Quote reply").click();
+  await page.locator("#reply-plan").filter({ hasText: original.authorName }).waitFor();
+  assert.equal(await broadcast.count(), 0);
+  await send(page, "Please clarify");
+  await text(page, "Completed: Please clarify").waitFor();
+  const final = await sdk.groupChat(group.id);
+  const followup = final.messages.find(m => m.text === "Please clarify");
+  assert.deepEqual(final.runs.filter(r => r.sourceMessageId === followup.id).map(r => r.run.botId), [original.authorId]);
+
+  await groupAction(page, "Allow collaboration");
+  await select(page, "Atlas");
+  await sdk.updateGroupSettings(group.id, { mentionsOnly: true });
+  await select(page, "Editorial team");
+  assert.equal(await button(page, "Cancel collaboration").count(), 0);
+  await page.locator("#reply-plan").filter({ hasText: "Mentions only" }).waitFor();
+}, { ...members, routing: true });
+
+scenario("50i-group-without-handoffs", "A room without handoffs keeps attachments and mentions available", async (page, { sdk, group, atlas }) => {
+  await select(page, "Editorial team");
+  assert.equal(await button(page, "Message actions").count(), 0);
+  await button(page, "Attach files").waitFor();
+  await message(page).pressSequentially("@Atlas");
+  await message(page).press("Tab");
+  await button(page, "Remove mention of Atlas").waitFor();
+  assert.equal(await button(page, "Message actions").count(), 0);
+  await attach(page, [file("note.txt", "Check the note")]);
+  await button(page, "Remove reference note.txt").waitFor();
+  await send(page, "Review this note");
+  await text(page, "Completed: Review this note").waitFor();
+  const chat = await sdk.groupChat(group.id);
+  assert.deepEqual(chat.messages[0].mentionedBotIds, [atlas.id]);
+  assert.equal(chat.messages[0].artifacts[0].name, "note.txt");
+  assert.equal(chat.runs.length, 1);
+}, { ...members, routing: true, disable: "bot-handoff" });
 
 scenario("51-group-files-empty", "The empty group files panel displays a useful empty state", async (page) => {
   await select(page, "Editorial team");
@@ -1884,23 +1970,28 @@ scenario("97-composer-actions", "The mobile composer offers uploads and eligible
   const box = await menu.boundingBox();
   assert(box.x >= 0 && box.x + box.width <= 320 && box.y + box.height <= (await plus.boundingBox()).y);
   await page.keyboard.press("ArrowDown");
-  assert(await menu.getByRole("menuitem", { name: "Handoff Bot" }).evaluate(n => n === document.activeElement));
+  assert(await menu.getByRole("menuitem", { name: "Hand off to" }).evaluate(n => n === document.activeElement));
   await page.keyboard.press("Escape");
   assert(await plus.evaluate(n => n === document.activeElement));
   await plus.click();
   await message(page).click();
   await menu.waitFor({ state: "detached" });
   await plus.click();
-  await menu.getByRole("menuitem", { name: "Handoff Bot" }).click();
-  assert(await page.getByLabel("Handoff Bot").evaluate(n => n === document.activeElement));
+  await menu.getByRole("menuitem", { name: "Hand off to" }).click();
+  const handoff = page.getByRole("menu", { name: "Hand off to" });
+  assert(await handoff.getByRole("menuitem", { name: "Back" }).evaluate(n => n === document.activeElement));
+  await handoff.getByRole("menuitem", { name: "Quill" }).click();
+  await button(page, "Cancel handoff to Quill").waitFor();
+  assert(await message(page).evaluate(n => n === document.activeElement));
   await plus.click();
   const chooser = page.waitForEvent("filechooser");
   await menu.getByRole("menuitem", { name: "Attach files" }).click();
   await (await chooser).setFiles([file("notes.txt", "Hello")]);
   await button(page, "Remove reference notes.txt").waitFor();
   await button(page, "Remove mention of Atlas").click();
-  await button(page, "Attach files").waitFor();
-  assert.equal(await plus.count(), 0);
+  await plus.click();
+  assert.equal(await menu.getByRole("menuitem", { name: "Hand off to" }).count(), 0);
+  await page.keyboard.press("Escape");
   await message(page).pressSequentially("@Atl");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
   await plus.click();

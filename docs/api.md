@@ -607,8 +607,8 @@ The SDK default, `"parallel"`, treats the IDs as a set. Each Bot sees the histor
 before the message. With `"sequential"`, the array sets the speaker order.
 Each speaker waits for preceding speakers and can read their public replies.
 Chat requests a sequence for multiple individually selected Bots by default.
-The **Everyone** action defaults to parallel replies.
-The message retains the ordered IDs and a `multiple` routing decision.
+Selecting **@everyone** in Chat defaults to parallel replies.
+For a sequence, the message retains the ordered IDs and a `multiple` routing decision.
 Reusing a key with a different mode or sequence returns `409 idempotency_conflict`.
 A single recipient or handoff must omit `replyMode`.
 

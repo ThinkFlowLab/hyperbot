@@ -89,9 +89,9 @@ In **Chat settings**, **Model usage** shows calls, reported tokens and cached in
 
 ### Attachments and mentions
 
-Use **+** beside the message to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Tab or click a Bot to select, or Escape to keep your draft. When a group message mentions one Bot and another can take over, **+** opens a menu. Choose **Handoff Bot** to focus the teammate selector or **Attach files** to upload a file when uploads are available.
+Write a message and send it with the up arrow. In a group, the room can choose who answers. To ask a specific Bot, reply to its message or type `@` and select its name. Narrow the list by typing, then click a suggestion or use the arrow keys and Tab. Escape keeps the text as written. Select a name above the message to remove it.
 
-In an empty private chat, choose a prompt to start an editable draft. Review it before sending. In a group, type **@** or select **Mention a Bot** in an empty group. Repeat to select up to eight Bots. With one Bot selected, use **Handoff Bot** beside its name when handoff is available. Select a name above the message to remove that mention. Use **Group files** to attach a file to a new message or reference an existing file.
+Use **+** to attach files. If a menu opens, choose **Attach files**. **Group files** lets you reference a file already in the room. In an empty private chat, choose a prompt to start an editable draft and review it before sending.
 
 In Chat, **Load earlier messages** keeps your current message in view as
 image previews load. While you type a clarification, background replies
@@ -261,15 +261,17 @@ Pi (`pi`) and GitHub Copilot (`copilot`).
    30 seconds and how long a successful check took.
 4. Choose **Create and chat**. To try a group, create a second Bot and select both in the mention picker.
 
-In a group, choose **Everyone** to broadcast to up to eight Bots, or use the **@** button to pick specific members. Choose **Allow collaboration** to let eligible Bots invite teammates or transfer work. Ordinary text such as `@everyone` never creates a broadcast. Quoting a reply keeps the source visible when you select a different recipient.
+To involve several Bots, select each one with **@** in the order you want them to answer. Each can read the earlier public replies. For independent answers, choose **+ → Ask in parallel**. Use **+ → Move to front** to change who starts an ordered discussion.
 
-When you pick two or more Bots, Chat starts them **In sequence** so each can build on earlier public replies. The first-speaker menu lets you move a Bot to the front. Choose **In parallel** for independent answers. **Everyone** defaults to parallel replies. During a round, the progress line shows finished tasks. Expand the activity under the request to inspect individual runs.
+For a group-wide update, select **@everyone** from the suggestions. This asks all Bots in parallel by default. Choose **+ → Ask in order** if each answer should build on the last. You can address up to eight Bots per message. Typing or pasting `@everyone` without selecting it leaves it as ordinary text.
+
+For a specific [handoff](how-to/group-review.md), select one Bot and choose **+ → Hand off to**. To let eligible Bots invite teammates themselves, choose **+ → Allow collaboration** for this message. You can remove these choices above the draft. Expand the activity under a sent message to inspect the individual runs.
 
 Group owners can turn on **Mentions only** in **Group settings** to keep casual conversation from starting tasks. Pick a Bot or quote its answer to ask a follow-up. Use **Public role in this group** to explain each Bot's responsibility in the member list and mention picker. Everyone in the group can read the label. When you ask for a role, such as the copy editor, the selector can use that group's current labels to choose an eligible speaker. A Bot can have different roles in different groups.
 
 On an automatic turn, a clear request to leave a message unanswered can end the turn after one routing call. Selecting a recipient, quoting a Bot's reply or choosing collaboration takes priority. Use **Mentions only** for consistent silence on unaddressed messages.
 
-Check the selected member when names look alike. In collaboration mode, built-in Bots can invite local speakers. A request without explicit recipients may use an extra CLI call to choose
+Check the selected member when names look alike. When you allow collaboration, built-in Bots can invite local speakers. A request without explicit recipients may use an extra CLI call to choose
 the speakers. If the decision takes longer than four seconds, the initial Bot answers.
 
 Codex, Claude Code, Cursor Agent and GitHub Copilot can report sign-in directly.
