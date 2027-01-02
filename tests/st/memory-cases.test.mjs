@@ -146,6 +146,10 @@ test("LongMemEval distinguishes timeouts and run failures without exposing provi
     assert.equal(runFailure({ ...failed, lastModelFailure: reason }), reason);
   }
   assert.equal(runFailure(failed), "execution_failed");
+  const limited = { ...failed, error: "agent_iteration_limit" };
+  assert.equal(runFailure(limited), "agent_iteration_limit");
+  assert.equal(runFailure({ ...limited, lastModelFailure: "model_http_429" }), "model_http_429");
+  assert.equal(runFailure({ ...limited, lastModelFailure: "model_http_429 private" }), "agent_iteration_limit");
   assert.equal(runFailure({ state: "cancelled" }), "cancelled");
   assert.equal(runFailure({ state: "failed", error: "continuation_unavailable" }), "continuation_unavailable");
   assert.equal(runFailure({ ...failed, lastModelFailure: "model_http_429 private" }), "failed");
@@ -365,4 +369,18 @@ test("scheduled LongMemEval doubles each category and retains weekly coverage", 
   execFileSync(process.execPath, ["--input-type=module", "-e", source], {
     env: { ...process.env, BENCH_MODE: "sample" },
   });
+});
+
+test("failed history imports leave no partially searchable session in the benchmark", async t => {
+  const { seed } = await import("../support/long-memory.mjs");
+  const { Store } = await import("../../packages/persistence/dist/store.js");
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const first = [{ role: "user", content: "First" }, { role: "assistant", content: "Confirmed" }];
+  const transcript = { haystack_dates: ["2026/01/01 12:00", "2026/01/02 12:00"],
+    haystack_sessions: [first, [...first, { role: "invalid" }]] };
+  assert.throws(() => seed(store, transcript), { message: "Unexpected transcript role" });
+  assert.equal(store.db.get("SELECT count(*) AS n FROM runs").n, 1);
+  assert.equal(store.db.get("SELECT count(*) AS n FROM messages").n, 2);
+  assert.equal(store.db.get("SELECT count(*) AS n FROM chat_fts WHERE chat_fts MATCH 'Confirmed'").n, 1);
 });

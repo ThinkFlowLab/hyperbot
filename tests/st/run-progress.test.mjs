@@ -368,3 +368,34 @@ test("failed stop receipt rolls back cancellation and a replay never targets the
   assert.equal(uncertain.dispatch.runs[0].error, "tool_outcome_unknown");
   assert.match(uncertain.dispatch.reply.text, /outcome is unknown/);
 });
+
+test("throttling check-ins describe only the latest primary call of this attempt", async t => {
+  const store = new Store(":memory:");
+  const bot = store.createBot("Guide", "Assist.");
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  let now = Date.now();
+  const session = createExecutionSession({
+    store, runtime: {}, compressor: new RecentTurns(), memories: store.memories, retriever: stubRetriever,
+    clock: () => now, progressPolicy: { checkinIntervalMs: 5000, minIntervalMs: 0 },
+  });
+  t.after(async () => { await session.close(); store.close(); });
+  const { run } = store.enqueue(bot.id, chat.id, "请检查进展", chat.id, localAdmin);
+  assert.equal(store.claim().id, run.id);
+  const call = (usage, purpose = "agent", attempt = 0) => store.db.prepare(
+    "INSERT INTO agent_model_calls(run_id,execution_id,call_id,attempt,purpose,usage,started_at) VALUES (?,?,?,?,?,?,?)"
+  ).run(run.id, "execution", crypto.randomUUID(), attempt, purpose, JSON.stringify(usage), now);
+  const limited = { status: "unknown", reason: "model_http_429", detail: "private" };
+  const current = () => store.activeProgressCandidates().find(r => r.id === run.id);
+  call(limited, "agent", 1);
+  call(limited, "reply_opening");
+  assert.equal(current().throttled, false);
+  call(limited);
+  now = Date.parse(current().startedAt) + 6000;
+  session.queue.emitProgressCheckins();
+  const [notice] = store.getRun(run.id).progressUpdates;
+  assert.equal(notice.kind, "checkin");
+  assert.ok(notice.text.includes("限流"));
+  assert.ok(!notice.text.includes("private"));
+  call({ status: "known" });
+  assert.equal(current().throttled, false);
+});

@@ -13,6 +13,13 @@
 
 The schedule fixes the first IDs for regression checks and advances a circular window over the remainder. LoCoMo orders question IDs by SHA-256. Both plans split the selected IDs into disjoint shards after rotation. The daily plan runs 323 questions, including the 16 fixed checks once each. The weekly plan runs all 2,238. Up to four jobs run concurrently. A missing shard fails publication checks while preserving partial counts. Retry the entire workflow to regenerate a complete report in the new attempt.
 
+The public matrix runs at most two shards concurrently. Each uses up to
+two model sessions alongside the execution and repository jobs. For a manual
+daily sample, dispatch execution with `full=false`, GAIA with `sample=true`
+and DeepSeek acceptance with `nightly_memory=true` on main. Stagger the
+workflows when they share capacity. GAIA defaults to full validation when
+dispatched without inputs.
+
 ## Search availability
 
 GAIA Nightly and each AssistantBench shard first request a public documentation source using the same native DeepSeek search provider as the benchmark. This infrastructure check has no score. The model gateway and the search service use separate credentials. Text-only model replies, empty results and failed requests stop the run before evaluation.
@@ -26,6 +33,11 @@ The simulator profiles allow the environment bridge, progress reports and result
 The runner samples the SDK every 650 ms. It keeps distinct observed timestamps for substantive updates, including replacements, and ignores check-ins. Time starts at message submission and ends when the runner observes termination or stops waiting. This includes simulator latency and excludes grading. A silent run contributes its whole observed duration to the longest gap. The median first update uses only tasks that reported. Inspect coverage alongside this median. A progress event may be a blocker and does not imply success.
 
 **Passed after continuation** counts full-credit tasks among those that entered another round without human help. Check this alongside the number that continued. A high continuation rate alone can also indicate that many tasks used the entire budget. Older reports without timestamps retain their original scores and have no timing estimates.
+
+The simulator passes the original response to the execution host. The
+host applies its normal retention limit and exposes paged results through
+`read_tool_result`. A provider failure on the last tool-free call takes
+precedence over a generic iteration limit in the failure counts.
 
 ## Reproduce a shard
 

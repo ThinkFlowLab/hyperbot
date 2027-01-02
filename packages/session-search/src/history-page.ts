@@ -104,18 +104,26 @@ export function historyPage<T extends HistoryTurn>(matches: T[], query: string |
   }
   const hits = matches.slice(0, historyCandidateLimit);
   const ordered = queries.length || asOfMs !== null ? rank(hits, queries, asOfMs) : hits;
-  const seen = new Set<string>();
-  const first: T[] = [], rest: T[] = [];
-  for (const turn of ordered) {
+  // Interleave the best hit per session with the relevance order. A long
+  // tail of weak matches in other chats must not bury a second strong hit.
+  // Merge before slicing so switching page sizes cannot skip evidence.
+  const sessions = new Set<string>();
+  const diverse = scoped ? ordered : ordered.filter(turn => {
     const id = ("session" in turn && turn.session) || turn.id;
-    (scoped || !seen.has(id) ? first : rest).push(turn);
-    seen.add(id);
+    if (sessions.has(id)) return false;
+    sessions.add(id);
+    return true;
+  });
+  const merged = new Set<T>();
+  for (const [i, turn] of ordered.entries()) {
+    if (i < diverse.length) merged.add(diverse[i]);
+    merged.add(turn);
   }
   // Leave room for the envelope under the default inline tool budget.
   // Never page the JSON object itself when the caller can page by turn.
   const turns: T[] = [];
   let budget = defaultToolInlineLimit - 300;
-  for (const turn of [...first, ...rest].slice(offset, offset + limit)) {
+  for (const turn of [...merged].slice(offset, offset + limit)) {
     budget -= JSON.stringify(turn).length + 1;
     if (budget < 0 && turns.length) break;
     turns.push(turn);

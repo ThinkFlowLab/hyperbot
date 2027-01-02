@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { runHookServices, toolServices } from "../../../packages/core/dist/index.js";
 import { nativeToolIterationsPlugin, nativeFinalizationPlugin, nativeContinuationRoundsPlugin } from "../../../packages/agent-core/dist/index.js";
 
@@ -51,4 +52,18 @@ export function progressTiming(start) {
         ...(times.length && { firstProgressMs: times[0] - start }) };
     },
   };
+}
+
+export function simulatorServer(token, active) {
+  return createServer(async (req, res) => {
+    try {
+      if (req.headers.authorization !== token) return res.writeHead(403).end();
+      let data = "";
+      for await (const chunk of req) data += chunk;
+      const { botId, command } = JSON.parse(data);
+      const value = await active.get(botId)({ command });
+      // The execution host bounds stored results and supplies read_tool_result cursors.
+      res.end(String(value));
+    } catch { res.writeHead(503).end(); }
+  });
 }

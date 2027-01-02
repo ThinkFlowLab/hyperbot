@@ -65,6 +65,28 @@ test("the live model relay preserves the requested model, tool schema and upstre
   assert.equal(observed.length, 1);
 });
 
+test("the model relay preserves throttle hints and single-call experiments", async t => {
+  const upstream = await listen(t, async (_request, response) => {
+    response.writeHead(429, { "retry-after": "9", "retry-after-ms": "1200",
+      "x-should-retry": "true", "x-internal": "private" }).end();
+  });
+  const relay = await listen(t, async (request, response) => {
+    if (request.headers["x-single-call"]) response.setHeader("x-should-retry", "false");
+    const raw = Buffer.concat(await Array.fromAsync(request));
+    await forwardDeepSeek({ model: "fixture", key: "fixture", url: upstream }, request, response, raw, JSON.parse(raw));
+  });
+  for (const single of [true, false]) {
+    const reply = await fetch(new URL("/v1/chat/completions", relay), {
+      method: "POST", headers: single ? { "x-single-call": "1" } : {}, body: '{"model":"fixture"}',
+    });
+    assert.equal(reply.status, 429);
+    assert.equal(reply.headers.get("retry-after"), "9");
+    assert.equal(reply.headers.get("retry-after-ms"), "1200");
+    assert.equal(reply.headers.get("x-should-retry"), single ? "false" : "true");
+    assert.equal(reply.headers.get("x-internal"), null);
+  }
+});
+
 const connection = { apiKey: "fixture-composio-key", remoteId: "ca_test", userId: "test-user",
   authConfigId: "ac_test", repository: { owner: "integration", repo: "acceptance" } };
 const triggerId = "ti_test";

@@ -5212,6 +5212,7 @@ export class Store implements MemoryStore {
     activeTool: string | null;
     activeChildren: number;
     returnedSteps: number;
+    throttled: boolean;
     existingCount: number;
     lastMilestone: string | null;
   }[] {
@@ -5219,6 +5220,7 @@ export class Store implements MemoryStore {
       id: string;
       input: string;
       state: RunState;
+      throttled: number | null;
       startedAt: string | null;
       lastVisibleAt: string | null;
       activeTool: string | null;
@@ -5234,6 +5236,10 @@ export class Store implements MemoryStore {
         (SELECT tc.name FROM tool_calls tc WHERE tc.run_id = runs.id AND tc.status IN ('executing', 'ready', 'pending') ORDER BY tc.rowid DESC LIMIT 1) AS activeTool,
         (SELECT COUNT(*) FROM tool_calls tc WHERE tc.run_id = runs.id AND tc.attempt = runs.execution_attempt
           AND tc.status = 'complete' AND tc.name != 'report_progress') AS returnedSteps,
+        (SELECT CASE WHEN mc.denied = 0 AND json_valid(mc.usage) THEN
+          json_extract(mc.usage, '$.status') = 'unknown' AND json_extract(mc.usage, '$.reason') = 'model_http_429' END
+          FROM agent_model_calls mc WHERE mc.run_id = runs.id AND mc.attempt = runs.execution_attempt
+          AND mc.purpose = 'agent' ORDER BY mc.rowid DESC LIMIT 1) AS throttled,
         (SELECT COUNT(*) FROM subagent_tasks st JOIN runs cr ON cr.id = st.child_id
           WHERE st.root_id = runs.id AND cr.state IN ('queued', 'running')) AS activeChildren
       FROM runs
@@ -5249,7 +5255,7 @@ export class Store implements MemoryStore {
       .map((row) => {
         const updates = this.progressUpdatesFor(row.id);
         const lastMilestone = [...updates].reverse().find((u) => u.kind !== "checkin")?.text ?? null;
-        return { ...row, existingCount: updates.length, lastMilestone };
+        return { ...row, throttled: row.throttled === 1, existingCount: updates.length, lastMilestone };
       });
   }
 

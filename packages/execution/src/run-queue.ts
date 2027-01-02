@@ -281,6 +281,7 @@ export class Queue {
         activeTool: candidate.activeTool,
         activeChildren: candidate.activeChildren,
         returnedSteps: candidate.returnedSteps,
+        throttled: candidate.throttled,
         lastMilestone: candidate.lastMilestone,
         userPrompt: candidate.input,
       });
