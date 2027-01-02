@@ -572,7 +572,16 @@ test("private connector requests need a human and an active connection before re
       return { protocol: 1, runId, continuation: "fixture", tools: [
         { callId: "request", interruptId: "request", name: "request_connector", parameters: { toolkit: "github" } }] };
     },
-    async resume(runId, _, [result]) { return finish(runId, "Connection result " + result.content); },
+    async resume(runId, continuation, [result]) {
+      if (continuation === "fixture") {
+        const [answer, availability] = result.content.split("\n");
+        assert.equal(answer, "Connected");
+        assert.match(availability, /^Newly available tools: /);
+        assert(availability.slice("Newly available tools: ".length).split(", ").includes("GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER"));
+        return finish(runId, "Connection result " + answer);
+      }
+      return finish(runId, "Connection result " + result.content);
+    },
   };
   const state = await fixture(t, { agent });
   const { page, errors } = await openBrowser(t);
