@@ -44,6 +44,9 @@ test("compare three-turn private history layouts in both orders", { timeout: 360
       relay = request.headers.authorization !== "Bearer " + key ? "auth" : calls >= 12 ? "limit" : "extra-request";
       return response.writeHead(403).end();
     }
+    // This experiment accepts exactly one measured request per turn.
+    // Preserve a rejection instead of masking it with a local 403 on retry.
+    response.setHeader("x-should-retry", "false");
     const turn = pending;
     pending = undefined;
     calls++;

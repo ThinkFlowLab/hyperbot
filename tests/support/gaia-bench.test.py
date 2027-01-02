@@ -452,6 +452,12 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertTrue(parse_public_zip(zip_json("assistantbench-results.json", report))["assistantbench"]["withheld"])
         report["cases"][1].update(searchCalls=0, withSources=0, failedSearches=0, pagesRead=1)
         self.assertFalse(parse_public_zip(zip_json("assistantbench-results.json", report))["assistantbench"]["withheld"])
+        report["cases"][-1] = dict(index=3, status="environment", reason="grader_type_error")
+        metrics = parse_public_zip(zip_json("assistantbench-results.json", report))["assistantbench"]
+        self.assertTrue(metrics["withheld"])
+        self.assertIsNone(metrics["mean"])
+        self.assertEqual(metrics["environment"], 1)
+        report["cases"][-1] = dict(index=3, status="provider")
         report["cases"][-1]["searchUnavailable"] = True
         for _ in range(2):
             metrics = parse_public_zip(zip_json("assistantbench-results.json", report))["assistantbench"]

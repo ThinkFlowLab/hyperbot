@@ -174,7 +174,15 @@ to that model on the same Worker wait before reserving a model call. A wait
 lasts at most 60 seconds and can be cancelled. The deadline stays in memory
 and does not apply to other models, host-supplied connections, or other
 Workers. Agent Core still controls retry counts and reports each actual
-attempt. A missing delay does not create a shared wait.
+attempt. With no provider hint, one retryable 429 uses Agent Core's
+normal backoff. A second within a minute without a successful response
+pauses admissions for eight seconds. Another rejection after that window
+can extend the next pause to 16 seconds. Concurrent rejections during a
+pause do not multiply this delay. After a pause, admissions are spaced
+half a second apart for two seconds. When a scheduled private check-in
+falls during throttling, it reports the latest primary rejection without
+exposing provider text. The check-in still follows the Bot's progress
+settings and does not count as a milestone.
 
 If a note used by a paused task expires, the host can interrupt the run with
 `memory_context_unavailable` before the next model request. Review the current

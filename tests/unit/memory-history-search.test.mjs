@@ -455,3 +455,16 @@ test("long private and group previews preserve UTF-16 clipping and details page 
   assert.deepEqual(store.previousGroupMessages(room.id, { id: prior.id }), []);
   assert.deepEqual(store.previousTurns(active.id, { id: post.id }), []);
 });
+
+test("history balances the strongest matches with different sessions before paging", async () => {
+  const { historyPage } = await import("../../packages/session-search/dist/history-page.js");
+  const rows = ["a", "a", "a", "b", "c", "d", "e"].map((session, i) => ({
+    id: String(i), session, input: "Orchid ".repeat(7 - i), output: "",
+  }));
+  const page = (offset, limit, scoped = false) => historyPage(rows, "orchid", offset, scoped, limit);
+  assert.deepEqual(page(0, 3).turns.map(t => t.id), ["0", "3", "1"]);
+  const full = page(0, 20).turns;
+  assert.equal(new Set(full.map(t => t.id)).size, rows.length);
+  assert.deepEqual(page(0, 2).turns.concat(page(2, 5).turns), full);
+  assert.deepEqual(page(0, 20, true).turns, rows);
+});

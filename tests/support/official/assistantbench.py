@@ -28,11 +28,15 @@ for line in sys.stdin:
             "For multiple items use a JSON array. Use JSON objects for structured records."
         ))
     elif "grade" in message and message["id"] == row["id"]:
-        score, _ = question_scorer(message["grade"], row["answer"])
-        score = float(score)
-        if not 0 <= score <= 1:
-            raise ValueError("Invalid AssistantBench score")
-        result = dict(score=score, passed=score == 1)
+        try:
+            score, _ = question_scorer(message["grade"], row["answer"])
+            score = float(score)
+            if not 0 <= score <= 1:
+                raise ValueError("Invalid AssistantBench score")
+            result = dict(score=score, passed=score == 1)
+        except (TypeError, ValueError) as error:
+            # Keep failures ungraded. Never include the prediction or reference.
+            result = dict(error="grader_type_error" if isinstance(error, TypeError) else "grader_value_error")
     else:
         raise ValueError("Unexpected AssistantBench request")
     print(json.dumps(result), flush=True)

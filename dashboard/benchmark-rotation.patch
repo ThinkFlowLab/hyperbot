@@ -132,7 +132,7 @@ index 82eb95017..d7d6c3b14 100644
 +            points += value
 +    graded = outcomes["passed"] + outcomes["miss"]
 +    no_pages = search_stats is not None and search_stats["pagesUnavailable"] > 0 and not search_stats["pagesRead"]
-+    withheld = track == "assistantbench" and (len(rows) != total or no_pages or any(
++    withheld = track == "assistantbench" and (len(rows) != total or no_pages or outcomes["environment"] > 0 or any(
 +        case.get("searchUnavailable") is True for case in rows))
 +    return dict(withheld=withheld, search_stats=search_stats, mode=doc["mode"], pool=pool, recorded=len(rows), planned=total, graded=graded,
 +                score=dict(correct=outcomes["passed"], total=total) if graded and not withheld else None,

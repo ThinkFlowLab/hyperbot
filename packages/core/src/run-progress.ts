@@ -207,11 +207,18 @@ export function formatCheckinText(input: {
   activeTool?: string | null;
   activeChildren?: number;
   returnedSteps?: number;
+  throttled?: boolean;
   lastMilestone?: string | null;
   userPrompt?: string | null;
 }): string {
   const locale = detectProgressLocale(input.userPrompt ?? input.lastMilestone);
   const milestone = input.lastMilestone ? redactProgressText(input.lastMilestone).slice(0, 120) : "";
+  if (input.throttled && !input.activeTool && input.state === "running") {
+    const status = locale === "zh"
+      ? "上一次模型请求遇到限流，任务仍在进行中。"
+      : "The last model request was rate limited. The task is still running.";
+    return milestone ? status + (locale === "zh" ? "上次进展为" : " Last update was ") + milestone : status;
+  }
   // While the model is silent, report only observable activity. A tool
   // returning data does not establish that its requested change succeeded.
   if (!milestone && !input.activeTool && input.state === "running" && input.returnedSteps) {

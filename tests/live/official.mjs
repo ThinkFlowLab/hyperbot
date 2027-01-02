@@ -1,6 +1,5 @@
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { collectToolEvidence, searchUnavailable } from "../support/gaia-run-evidence.mjs";
 import { randomUUID } from "node:crypto";
@@ -10,7 +9,7 @@ import { writeFileSync, renameSync, appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { seed, createGrader, runFailure } from "../support/long-memory.mjs";
 import { requireLiveSearch, verifyWorkerPages } from "../support/search-preflight.mjs";
-import { progressTiming } from "../support/official/adapter.mjs";
+import { progressTiming, simulatorServer } from "../support/official/adapter.mjs";
 import { Store } from "../../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { deepSeekSettings } from "../support/live-dependencies.mjs";
@@ -52,16 +51,7 @@ publish();
 const cleanup = [], t = { after(fn) { cleanup.unshift(fn); } };
 const dir = await testDirectory(t, "official-");
 const token = randomUUID(), active = new Map();
-const server = createServer(async (req, res) => {
-  try {
-    if (req.headers.authorization !== token) return res.writeHead(403).end();
-    let data = "";
-    for await (const chunk of req) data += chunk;
-    const { botId, command } = JSON.parse(data);
-    const value = await active.get(botId)({ command });
-    res.end(String(value).slice(0, 10000));
-  } catch { res.writeHead(503).end(); }
-});
+const server = simulatorServer(token, active);
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
 t.after(() => server.close());
@@ -86,6 +76,7 @@ function environment() {
       const row = await Promise.race([lines.next(), new Promise((_, reject) => {
         timer = setTimeout(() => reject(Error("Environment deadline")), 180000);
       })]);
+      if (row.done) throw Error("Environment exited before reply");
       return JSON.parse(row.value);
     } finally { clearTimeout(timer); }
   } };
@@ -173,6 +164,10 @@ async function lane(client, db) {
         if (done.state === "succeeded") {
           entry.status = "environment";
           const grade = await world.send({ grade: done.output || "", id: pool[index] });
+          if (web && ["grader_type_error", "grader_value_error"].includes(grade.error)) {
+            entry.reason = grade.error;
+            continue;
+          }
           if (track === "atlas" && grade.claims?.length) {
             entry.status = "provider";
             let covered = 0;
@@ -235,7 +230,7 @@ try {
   if (db) t.after(() => db.close());
   await Promise.all(Array.from({ length: track === "atlas" ? 1 : 2 }, () => lane(client, db)));
 } finally { for (const fn of cleanup) await fn(); }
-const invalidWeb = web && (results.length !== count || results.some(r => r.searchUnavailable) ||
+const invalidWeb = web && (results.length !== count || results.some(r => r.searchUnavailable || r.status === "environment") ||
   (results.some(r => r.pagesUnavailable) && !results.some(r => r.pagesRead)));
 if (process.env.GITHUB_STEP_SUMMARY) {
   const passed = results.filter(r => r.status === "passed").length;

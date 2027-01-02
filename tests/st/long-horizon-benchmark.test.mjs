@@ -19,11 +19,15 @@ test("official simulator excludes unrelated execution tools while retaining prog
 test("progress timing counts observed substantive updates and includes silent tails", () => {
   const timing = progressTiming(1000);
   const row = (t, kind = "result") => ({ sequence: 1, kind, at: new Date(t).toISOString() });
-  timing.observe([row(800), row(1500, "checkin")]);
-  assert.deepEqual(timing.finish(8000), { progress: false, updates: 0, longestSilenceMs: 7000 });
+  assert.deepEqual(timing.finish(8000), { progress: false, updates: 0, longestSilenceMs: 7000,
+    checkins: 0, longestVisibleGapMs: 7000 });
+  timing.observe([row(800), row(1500, "checkin"), row(1500, "checkin"), row(9000, "checkin")]);
+  assert.deepEqual(timing.finish(8000), { progress: false, updates: 0, longestSilenceMs: 7000,
+    checkins: 1, firstVisibleMs: 500, longestVisibleGapMs: 6500 });
   timing.observe([row(2000), row(2000)]);
   timing.observe([row(4000), row(12000), row(5500, "checkin")]);
-  assert.deepEqual(timing.finish(8000), { progress: true, updates: 2, firstProgressMs: 1000, longestSilenceMs: 4000 });
+  assert.deepEqual(timing.finish(8000), { progress: true, updates: 2, firstProgressMs: 1000, longestSilenceMs: 4000,
+    checkins: 2, firstVisibleMs: 500, longestVisibleGapMs: 2500 });
 });
 
 function toolCallReply(res, body, id, name, args) {
@@ -286,4 +290,34 @@ test("long-horizon expanded catalog ST verifies new tau2 fault recovery, appworl
   assert.equal(report.overall.passed, 3);
   assert.equal(report.overall.total, 3);
   assert.equal(report.overall.zeroDuplicateWriteRate, 1);
+});
+
+test("official simulator keeps late evidence reachable without repeating an action", async t => {
+  const { once } = await import("node:events");
+  const { simulatorServer } = await import("../support/official/adapter.mjs");
+  const { toolServices } = await import("../../packages/core/dist/index.js");
+  const { toolReply, ToolResultPages } = await import("../../packages/execution/dist/tool-results.js");
+  let executions = 0, provider;
+  const server = simulatorServer("test", new Map([["bot", async () => {
+    executions++;
+    return "a".repeat(10_000) + "📌" + "b".repeat(50_000) + "late evidence";
+  }]]));
+  server.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const profile = adapter("http://127.0.0.1:" + server.address().port, "test");
+  profile.plugins.find(p => p.id === "official-bridge").activate({
+    contribute(key, service) { if (key === toolServices.scoped) provider = service; },
+  });
+  const context = { botId: "bot", runId: "run", signal: t.signal };
+  const result = await provider.execute(null, { command: "once" }, context);
+  assert.ok(result.content.endsWith("late evidence"));
+  const call = { id: "00000000-0000-0000-0000-000000000001", name: "benchmark_action",
+    status: "complete", effect: "write", content: result.content };
+  const first = JSON.parse(toolReply(call, true));
+  assert.equal(first.status, "partial");
+  const pages = new ToolResultPages({ tools: { completedCall: () => call } });
+  const tail = await pages.execute(null, { result_id: first.result_id, offset: first.next_offset, find: "late" }, context);
+  assert.ok(JSON.parse(tail.content).text.endsWith("late evidence"));
+  assert.equal(executions, 1);
 });

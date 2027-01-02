@@ -358,15 +358,15 @@ test("context overflow is distinct from throttling and later turns recover", { t
   assert.ok(!JSON.stringify(upstream.requests).includes("private diagnostic"));
 });
 
-test("shared Worker model respects a provider cooldown before admitting a second Bot", { timeout: 45_000 }, async t => {
+async function sharedCooldown(t, rejections, headers, minimumDelay) {
   const busy = Promise.withResolvers();
   const received = [];
   const upstream = await startFakeModel(t, (body, response) => {
     received.push(performance.now());
-    if (received.length === 1) {
-      response.writeHead(429, { "content-type": "application/json", "retry-after-ms": "1500" });
+    if (received.length <= rejections) {
+      response.writeHead(429, { "content-type": "application/json", ...headers });
       response.end(JSON.stringify({ error: { code: "rate_limit_exceeded", message: "Rate limit exceeded." } }));
-      busy.resolve();
+      if (received.length === rejections) busy.resolve();
       return;
     }
     modelReply(response, body, { role: "assistant", content: "Ready." }, { id: randomUUID(), model: "fixture" });
@@ -387,9 +387,15 @@ test("shared Worker model respects a provider cooldown before admitting a second
   await sleep(200);
   const runs = await Promise.all([first, send(chats[1])]);
   assert.deepEqual(runs.map(run => run.output), ["Ready.", "Ready."]);
-  assert.equal(received.length, 3);
-  assert.ok(received[1] - received[0] >= 1450, "a second request arrived during the provider cooldown");
-});
+  assert.equal(received.length, rejections + 2);
+  assert.ok(received[rejections] - received[rejections - 1] >= minimumDelay, "a second request arrived during the provider cooldown");
+}
+
+test("shared Worker model respects a provider cooldown before admitting a second Bot", { timeout: 45_000 }, t =>
+  sharedCooldown(t, 1, { "retry-after-ms": "1500" }, 1450));
+
+test("repeated 429s without a hint defer sibling admission and recover on the native retry", { timeout: 60_000 }, t =>
+  sharedCooldown(t, 2, {}, 7900));
 
 test("owner usage attributes child calls to their source and returns daily routine totals", { timeout: 45_000 }, async t => {
   const database = join(await testDirectory(t, "usage-sources-"), "usage.sqlite");

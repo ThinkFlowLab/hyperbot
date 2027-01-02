@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { runHookServices, toolServices } from "../../../packages/core/dist/index.js";
 import { nativeToolIterationsPlugin, nativeFinalizationPlugin, nativeContinuationRoundsPlugin } from "../../../packages/agent-core/dist/index.js";
 
@@ -32,23 +33,44 @@ export function adapter(url, token) {
 
 // Polls may overlap or return a bounded tail. Coalesced updates reuse the sequence. Retain each observed timestamp.
 export function progressTiming(start) {
-  const timestamps = new Set();
+  const milestones = new Set(), checkins = new Set();
   return {
     observe(updates = []) {
       for (const { kind, at } of updates) {
         const time = Date.parse(at);
-        if (kind !== "checkin" && time >= start) timestamps.add(time);
+        if (time >= start) (kind === "checkin" ? checkins : milestones).add(time);
       }
     },
     finish(end) {
-      const times = [...timestamps.values()].filter(time => time <= end).sort((a, b) => a - b);
-      let previous = start, longestSilenceMs = 0;
-      for (const time of [...times, end]) {
-        longestSilenceMs = Math.max(longestSilenceMs, time - previous);
-        previous = time;
+      function measure(timestamps) {
+        const times = [...timestamps].filter(time => time <= end).sort((a, b) => a - b);
+        let previous = start, gap = 0;
+        for (const time of [...times, end]) {
+          gap = Math.max(gap, time - previous);
+          previous = time;
+        }
+        return { count: times.length, gap, first: times[0] - start };
       }
-      return { progress: !!times.length, updates: times.length, longestSilenceMs,
-        ...(times.length && { firstProgressMs: times[0] - start }) };
+      const work = measure(milestones);
+      const visible = measure(new Set([...milestones, ...checkins]));
+      return { progress: work.count > 0, updates: work.count, longestSilenceMs: work.gap,
+        ...(work.count && { firstProgressMs: work.first }),
+        checkins: measure(checkins).count, longestVisibleGapMs: visible.gap,
+        ...(visible.count && { firstVisibleMs: visible.first }) };
     },
   };
+}
+
+export function simulatorServer(token, active) {
+  return createServer(async (req, res) => {
+    try {
+      if (req.headers.authorization !== token) return res.writeHead(403).end();
+      let data = "";
+      for await (const chunk of req) data += chunk;
+      const { botId, command } = JSON.parse(data);
+      const value = await active.get(botId)({ command });
+      // The execution host bounds stored results and supplies read_tool_result cursors.
+      res.end(String(value));
+    } catch { res.writeHead(503).end(); }
+  });
 }

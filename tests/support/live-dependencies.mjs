@@ -286,6 +286,13 @@ export async function forwardDeepSeek({ model, key, url }, request, response, ra
       },
       signal: AbortSignal.any([disconnected.signal, AbortSignal.timeout(90_000)]),
     });
+    if (!upstream.ok) {
+      // Preserve provider backpressure and stricter per-experiment limits.
+      for (const header of ["retry-after", "retry-after-ms", "x-should-retry"]) {
+        const value = upstream.headers.get(header);
+        if (value !== null && !response.hasHeader(header)) response.setHeader(header, value);
+      }
+    }
     response.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
     if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), response);
     else response.end();

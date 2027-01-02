@@ -753,3 +753,24 @@ sent in the next tool declaration. Run
 `node --test tests/st/model-history-window.test.mjs` and check that the
 loaded tool retains its description and parameters, the receipt stays
 compact, and the original tool completes after a cold restart.
+
+## Keep the evidence needed to diagnose incomplete runs
+
+A simulator dropped response tails before the execution host could page
+them. Send a marker beyond the inline limit through the real bridge and
+retrieve it by result ID without repeating the action. Check both the
+first page and a later targeted read.
+
+Concurrent jobs also exhausted retries during a shared throttle window.
+Test a sibling Bot on the same Worker, an isolated model and a cancelled
+wait. Preserve provider hints and explicit retry opt-outs. A cache experiment
+that permits only one call should stop on rejection before its relay can
+replace the upstream status with a local access error.
+
+## Check recall before and after paging
+
+Taking the first hit from every chat can bury several relevant turns from
+one conversation. Mix the ranked and cross-session lists before applying
+offsets. Check that changing the page size preserves every authorized hit.
+Import each session in one transaction so a bad transcript cannot leave
+half its turns in the full-text index.

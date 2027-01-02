@@ -37,16 +37,19 @@ export function seed(store, q) {
     const chat = store.createConversation(bot.id, localAdmin.userId);
     const date = q.haystack_dates[j];
     const at = new Date(date.slice(0,10).replaceAll("/", "-") + "T" + date.slice(-5) + ":00Z").toISOString();
-    for (let i = 0; i < session.length;) {
-      const start = i;
-      const input = session[i]?.role === "user" ? session[i++].content : "";
-      const output = session[i]?.role === "assistant" ? session[i++].content : "";
-      if (i === start) throw new Error("Unexpected transcript role");
-      const id = randomUUID();
-      message.run(id, chat.id, localAdmin.userId, input, at);
-      run.run(id, bot.id, chat.id, input, output, id, id);
-      if (output) reply.run(randomUUID(), chat.id, bot.id, output, at, id);
-    }
+    // Commit the messages, FTS entries and runs together once per imported session.
+    store.db.transaction(() => {
+      for (let i = 0; i < session.length;) {
+        const start = i;
+        const input = session[i]?.role === "user" ? session[i++].content : "";
+        const output = session[i]?.role === "assistant" ? session[i++].content : "";
+        if (i === start) throw new Error("Unexpected transcript role");
+        const id = randomUUID();
+        message.run(id, chat.id, localAdmin.userId, input, at);
+        run.run(id, bot.id, chat.id, input, output, id, id);
+        if (output) reply.run(randomUUID(), chat.id, bot.id, output, at, id);
+      }
+    });
   }
   return bot.id;
 }
@@ -73,14 +76,16 @@ export function runFailure(result) {
   if (result?.state === "interrupted" && ["worker_timeout", "worker_disconnected"].includes(result.error)) {
     return result.error;
   }
-  if (result?.state === "failed" && ["agent_context_unfit", "agent_iteration_limit"].includes(result.error)) {
+  if (result?.state === "failed" && result.error === "agent_context_unfit") {
     return result.error;
   }
   // Use only the owner-visible category for the last primary call of this attempt.
-  const code = result?.state === "failed" && result.error === "execution_failed"
+  // A failed tool-free final call can surface as an iteration limit.
+  const limited = result?.state === "failed" && result.error === "agent_iteration_limit";
+  const code = limited || (result?.state === "failed" && result.error === "execution_failed")
     ? result.lastModelFailure : result?.error;
   return failureCodes.has(code) || (typeof code === "string" && /^model_http_[45][0-9]{2}$/.test(code))
-    ? code : "failed";
+    ? code : limited ? "agent_iteration_limit" : "failed";
 }
 
 function judgeBackoff(headers, attempt) {

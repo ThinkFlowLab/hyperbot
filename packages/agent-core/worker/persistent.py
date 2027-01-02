@@ -415,10 +415,18 @@ def model_failure_reason(error):
 
 
 class ModelCooldown:
-    """Share only a monotonic deadline between calls on one fixed Worker model."""
+    """Coalesce throttling windows for one fixed Worker model."""
 
     def __init__(self):
         self.until = 0.0
+        self.last_rejection = None
+        self.backoff = 0
+        self.next_admission = 0.0
+
+    def accepted(self):
+        # A concurrent success must not shorten a provider deadline.
+        self.last_rejection = None
+        self.backoff = 0
 
     def observe(self, error):
         # Use the pinned Agent Core classifier, including its Retry-After
@@ -426,15 +434,36 @@ class ModelCooldown:
         decision = _classify_transient_failure(error)
         delay = decision.retry_after_seconds
         status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else decision.status_code
-        if decision.retryable and status == 429 and delay is not None and 0 < delay <= 60:
-            self.until = max(self.until, get_running_loop().time() + delay)
+        if not decision.retryable or status != 429:
+            return
+        now = get_running_loop().time()
+        if delay is not None:
+            if 0 < delay <= 60:
+                self.until = max(self.until, now + delay)
+            return
+        headers = getattr(getattr(error, "response", None), "headers", {})
+        if "retry-after" in headers or "retry-after-ms" in headers or now < self.until:
+            return
+        # Agent Core handles an isolated rejection. Repeated rejections without
+        # a hint can exhaust every lane's native retries in the same burst.
+        # Extend admission once per window, never the number of attempts.
+        if self.last_rejection is not None and now - self.last_rejection <= 60:
+            self.backoff = min(16, 2 * self.backoff) if self.backoff else 8
+            self.until = now + self.backoff
+        else:
+            self.backoff = 0
+        self.last_rejection = now
 
     async def wait(self):
         # Bound each wait even if other in-flight calls extend the cooldown.
         loop = get_running_loop()
         limit = loop.time() + 60
-        while (remaining := min(self.until, limit) - loop.time()) > 0:
+        while (remaining := min(max(self.until, self.next_admission), limit) - loop.time()) > 0:
             await sleep(remaining)
+        # Reopen gradually for callers waking on the same event loop tick.
+        now = loop.time()
+        if self.until and self.until <= now < self.until + 2:
+            self.next_admission = now + 0.5
 
 
 def invalid_tool_batch(calls):
@@ -667,6 +696,8 @@ class HostPorts:
         details = self.usage_details.pop(model_call_id, {})
         receipt = usage.model_dump(mode="json")
         if usage.status == "known":
+            if self.cooldown is not None:
+                self.cooldown.accepted()
             receipt.update(details)
         elif usage.status == "unknown" and "reason" in details and details["reason"] != "empty_response":
             receipt["reason"] = details["reason"]

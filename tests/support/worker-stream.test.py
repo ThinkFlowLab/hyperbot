@@ -239,6 +239,45 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         host.call.assert_not_awaited()
         self.assertEqual(gate.until, until)
 
+    async def test_unhinted_rate_limit_bursts_share_bounded_backpressure(self):
+        import httpx
+        from persistent import ModelCooldown
+        from unittest.mock import Mock
+
+        gate = ModelCooldown()
+        clock = Mock()
+        clock.time.return_value = 100.0
+        request = httpx.Request("POST", "https://example.org")
+
+        def reject(**headers):
+            response = httpx.Response(429, headers=headers, request=request)
+            gate.observe(httpx.HTTPStatusError("busy", request=request, response=response))
+
+        with patch("persistent.get_running_loop", return_value=clock):
+            reject(**{"x-should-retry": "false"})
+            reject()
+            self.assertEqual(gate.until, 0)
+            for delay in (8, 16, 16):
+                clock.time.return_value += 2
+                reject()
+                self.assertEqual(gate.until, clock.time.return_value + delay)
+                reject()  # another in-flight call in the same window
+                self.assertEqual(gate.until, clock.time.return_value + delay)
+                clock.time.return_value = gate.until
+            clock.time.return_value += 61
+            previous = gate.until
+            reject()
+            self.assertEqual(gate.until, previous)
+            reject(**{"retry-after": "1"})
+            self.assertEqual(gate.until, clock.time.return_value + 1)
+
+            gate.accepted()
+            clock.time.return_value = gate.until
+            await gate.wait()
+            self.assertEqual(gate.next_admission, gate.until + 0.5)
+            reject()
+            self.assertEqual(gate.until, clock.time.return_value)
+
     async def test_stream_visibility_is_attempt_local_and_requires_complete_observation(self):
         from types import SimpleNamespace
         from persistent import CacheUsageRail
