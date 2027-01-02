@@ -127,7 +127,9 @@ test("host-assigned group replies skip redundant participation calls", { timeout
     return calls.splice(0);
   }
 
-  const addressed = await ask({ input: "@Atlas report" }, [a]);
+  const addressed = await ask({ input: "@Atlas report", mentionedBotIds: [a.id] }, [a]);
+  assert.deepEqual(await ask({ input: "Only reply Ready. Example: @Atlas @everyone",
+    audience: "selected", mentionedBotIds: [b.id] }, [b]), ["answer"]);
   const quote = (await client.listGroupMessages(group.id)).find(m => m.authorId === a.id);
   const multiple = await ask({ input: "Review", mentionedBotIds: [a.id, b.id] }, [a, b]);
   const quoted = await ask({ input: "Continue", replyToMessageId: quote.id }, [a]);
@@ -146,7 +148,7 @@ test("Agent Core resolves natural assignments before any Bot publishes and never
       const turn = JSON.parse(body.messages.findLast(m => m.role === "user").content);
       calls.push(turn);
       return answer(JSON.stringify({ intent: "three independent parts", participation: "collective",
-        audience: "SELECT", names: ["Atlas", "Editor", "Reviewer"], confidence: "high" }));
+        audience: "SELECT", botIds: [bots[0], bots[2], bots[1]], confidence: "high" }));
     }
     if (system.startsWith("Write a brief opening line")) return answer("");
     return answer("Ready.");
@@ -160,13 +162,13 @@ test("Agent Core resolves natural assignments before any Bot publishes and never
   }
   const input = "@Atlas inicia el informe. Editor lo adapta. Reviewer cierra con su valoración.";
   const key = randomUUID();
-  const post = () => client.postGroupMessage(group.id, { input }, key);
+  const post = () => client.postGroupMessage(group.id, { input, audience: "collaborate" }, key);
   const initial = await post();
   assert.equal(initial.runs.length, 1);
   const run = await client.waitForRun(initial.runs[0].id, undefined, t.signal);
   assert.equal(run.state, "succeeded", run.error);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].directed, true);
+  assert.equal(calls[0].collaborate, true);
   let speakers = [];
   for (let i = 0; i < 160 && speakers.length < 3; i++) {
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -195,9 +197,9 @@ test("text-only room turns omit host tools and bind short upstream results to th
     const { runs } = await client.postGroupMessage(group.id, message, randomUUID());
     for (const r of runs) assert.equal((await client.waitForRun(r.id, undefined, t.signal)).state, "succeeded");
   };
-  await post({ input: "Discuss the example “No tools.”", mentionedBotIds: [a.id] });
+  await post({ input: "Discuss the example “No tools.”", audience: "collaborate", mentionedBotIds: [a.id] });
   await post({ input: "Write then check. No tools.", replyOptions: { toolMode: "text" }, mentionedBotIds: [a.id, b.id], replyMode: "sequential" });
-  await post({ input: "Continue", mentionedBotIds: [a.id] });
+  await post({ input: "Continue", audience: "collaborate", mentionedBotIds: [a.id] });
   assert.equal(calls.length, 4);
   assert(calls.every(call => !call.tools.includes("search_group_messages")));
   assert(calls[0].tools.includes("delegate"));
@@ -227,7 +229,7 @@ test("a persisted public relay uses one model call per speaker", { timeout: 4500
   const group = await client.createGroup("Relay");
   for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
   const { runs: [first] } = await client.postGroupMessage(group.id, {
-    input: "Publish the total and request a review.", mentionedBotIds: [a.id],
+    input: "Publish the total and request a review.", audience: "collaborate", mentionedBotIds: [a.id],
   }, randomUUID());
   await client.waitForRun(first.id, undefined, t.signal);
   const invited = (await client.groupChat(group.id)).runs.find(r => r.invitationMessageId);

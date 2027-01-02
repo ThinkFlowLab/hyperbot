@@ -21,7 +21,7 @@ async function setup(t, policy) {
   return { store, home, team };
 }
 
-test("automatic Home cannot publish a split invitation or an unsupported assignment", async t => {
+test("automatic Home prose never creates a confirmed assignment or a child run", async t => {
   const { store, home, team } = await setup(t);
   t.after(() => store.close());
   for (const text of [
@@ -33,13 +33,15 @@ test("automatic Home cannot publish a split invitation or an unsupported assignm
     const r = store.claim();
     store.appendRunOutput(r, text.slice(0, 3));
     store.appendRunOutput(r, text.slice(3));
-    assert.ok(!store.getRun(r.id).outputPreview, text);
+    assert.equal(store.getRun(r.id).outputPreview, text);
     store.finish(r.id, "succeeded", text, null);
     store.releaseRunLease(r);
-    assert.equal(store.getRun(r.id).error, "handoff_invalid", text);
+    assert.equal(store.groups.replyForRun(team.id, r.id)?.text, text);
+    assert.equal(store.getRun(r.id).childRunId, null);
+    assert.equal(store.groupChatPage(team.id).coordinatorBotId, home.id);
     assert.equal(store.claim(), undefined);
   }
-  assert.ok(store.groupChatPage(team.id).messages.every(m => m.authorKind === "user"));
+  assert.ok(store.groupChatPage(team.id).runs.every(({ run }) => !run.childRunId && !run.teamProgress));
 });
 
 test("examples, status denials and ordinary replies stay visible", async t => {

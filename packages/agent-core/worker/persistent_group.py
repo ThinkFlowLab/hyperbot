@@ -184,6 +184,9 @@ async def room_choice(snapshot, model, host, speaker):
     message = snapshot["openFloor"]
     if not message["text"].strip() or len(message["text"]) > 8000:
         return None
+    ids = message.get("botIds", [])
+    if len(ids) != len(message["members"]) or len(set(ids)) != len(ids):
+        return None
     recent = snapshot["messages"][-8:]
     speakers = []
     for item in reversed(recent):
@@ -194,14 +197,15 @@ async def room_choice(snapshot, model, host, speaker):
         "last_exchange": {"spoke_in_order": speakers[::-1],
                           "did_not_speak": [m for m in message["members"] if m not in speakers]},
         "room": snapshot["name"], "members": message["members"], "provisional": speaker,
-        "directed": message.get("directed", False),
+        "roster": [{"name": name, "id": bot_id} for name, bot_id in zip(message["members"], ids)],
+        "collaborate": message.get("collaborate", False),
         "history": [{"from": m["authorName"], "text": m["text"][:500]} for m in recent],
         "new_message": {"from": snapshot["source"]["authorName"], "text": message["text"]},
     }
     try:
         helpers = getattr(host, "auxiliary_models", None)
         route = (helpers and helpers.roomRouting) or model.model_request_config.model_name
-        judge = MeteredModel(model.model_client_config, fast_model_config(route, max_tokens=192, temperature=0), host,
+        judge = MeteredModel(model.model_client_config, fast_model_config(route, max_tokens=384, temperature=0), host,
                              admission_options={"auxiliary": "room_routing"})
         async with timeout(4):
             answer = await judge.invoke([{"role": "system", "content": ROOM_CHOICE},
@@ -213,20 +217,19 @@ async def room_choice(snapshot, model, host, speaker):
             or choice.get("confidence") != "high" or not isinstance(choice.get("intent"), str)
             or not choice["intent"].strip()):
         return None
-    audience, names = choice.get("audience"), choice.get("names", [])
-    if audience == "ALL" and names == [] and choice.get("participation") == "collective":
-        return None if message.get("directed") else audience
-    if audience != "SELECT" or not isinstance(names, list) or not names:
+    selected = choice.get("botIds")
+    if not isinstance(selected, list):
         return None
-    roster = message["members"]
-    if (not all(isinstance(name, str) and roster.count(name) == 1 for name in names)
-            or len(set(names)) != len(names) or names == [speaker]):
+    if choice.get("audience") == "ALL" and not selected and choice.get("participation") == "collective":
+        return "ALL" if message.get("collaborate") else None
+    if (choice.get("audience") != "SELECT" or not selected
+            or choice.get("participation") not in ("individual", "collective")
+            or (len(selected) > 1 and choice["participation"] != "collective")
+            or (not message.get("collaborate") and len(selected) != 1)
+            or not all(isinstance(bot_id, str) and bot_id in ids for bot_id in selected)
+            or len(set(selected)) != len(selected)):
         return None
-    if message.get("directed"):
-        return names if len(names) == 1 or names[0] == speaker else None
-    if len(names) == len(roster):
-        return "ALL" if choice.get("participation") == "collective" else None
-    return names
+    return selected
 
 
 def automatic_coordinator(request):

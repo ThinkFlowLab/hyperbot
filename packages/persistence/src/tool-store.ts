@@ -315,8 +315,8 @@ export class ToolStore {
       WHERE input.run_id = ? ORDER BY input.rowid`, runId).map((item) => ({ ...item, published: !!item.published }));
   }
 
-  attemptedDelegation(runId: string): boolean {
-    return !!this.db.get("SELECT 1 FROM tool_calls WHERE run_id = ? AND name = 'delegate' LIMIT 1", runId);
+  attemptedDelegation(runId: string, attempt: number): boolean {
+    return !!this.db.get("SELECT 1 FROM tool_calls WHERE run_id = ? AND attempt = ? AND name = 'delegate' LIMIT 1", runId, attempt);
   }
 
   delegationPublicReply(runId: string): string | undefined {

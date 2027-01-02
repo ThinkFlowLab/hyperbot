@@ -3,7 +3,7 @@ import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./nav
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, ExpiredApprovalSummary, Conversation, ConversationPage, ConversationRunSnapshot, ConversationSearchHit, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupSettings, GroupSettingsEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
-import { groupAddresses, hostExecutionInputLimit } from "@hyperbot/contracts";
+import { hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, expiredApprovalCard, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { groupPreview, navIcon } from "./navigation.js";
@@ -38,11 +38,10 @@ import type { RunEvent, RunOutputChange } from "@hyperbot/contracts";
 
 type Overview = { groupDirectory?: boolean; hosted?: boolean; user: LocalUser; features: string[]; bots: Bot[]; groups: Group[]; localHarnesses?: LocalHarness[]; starterTools?: string[]; preselectTools?: boolean; projectKeySetup?: { configured: boolean; personal?: boolean } };
 type Selection = { kind: "bot" | "group"; id: string; conversationId?: string; messageId?: string };
-type Draft = { replyMode?: ReplyMode; row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
+type Draft = { audience?: "all" | "collaborate"; replyMode?: ReplyMode; row: string; input: string; mentions: string[]; handoff: string; references: ArtifactReference[]; quote?: MessageQuote };
 type PendingDelivery = Pick<ResultDelivery, "id" | "artifactId">;
 type Thread = Selection & {
-  parsedAddresses?: { members: GroupMember[]; text: string; explicit: boolean; ids: string[] };
-  replyMode?: ReplyMode; mentionsOnly?: boolean; standardAddresses?: boolean;
+  audience?: "all" | "collaborate"; replyMode?: ReplyMode; mentionsOnly?: boolean; structuredAudience?: boolean; coordinatorBotId?: string;
   refreshMentionChoices?: () => void;
   name: string; conversations: Conversation[]; members: GroupMember[]; mentions: Set<string>; handoff: string;
   messages: Map<string, Message | GroupMessage>; runs: Map<string, Run>; specialists?: Map<string, RunSummary["subagents"]>; source: Map<string, string>;
@@ -1364,69 +1363,63 @@ const mentionLimit = 8;
 
 type ReplyMode = "parallel" | "sequential";
 
-// Use the same grammar as the standard router. An explicit selection never
-// silently expands to include addresses found in the message body.
-function groupPlan(current: Thread, text: string) {
-  const selected = [...current.mentions];
-  // Streaming progress updates the send controls without changing the draft.
-  const explicit = !!selected.length || !!current.mentionsOnly || !current.standardAddresses;
-  let cached = current.parsedAddresses;
-  if (!cached || cached.text !== text || cached.explicit !== explicit || cached.members !== current.members) {
-    const members = current.members;
-    const parse = /[@＠]/u.test(text);
-    const ids = parse ? groupAddresses(text, members.filter(m => m.kind === "bot"), "user", explicit) : [];
-    cached = current.parsedAddresses = { members, text, explicit, ids };
-  }
-  const typed = cached.ids;
-  const extra = selected.length ? typed.filter(id => !current.mentions.has(id)) : [];
-  const ids = selected.length ? selected : current.standardAddresses ? typed : [];
-  const overflow = Math.max(typed.length, selected.length + extra.length) > mentionLimit;
-  const mode = ids.length > 1 && current.standardAddresses !== undefined
-    ? current.replyMode ?? (selected.length ? "parallel" : "sequential") : undefined;
-  const blocked = overflow || !!extra.length;
-  return { ids, extra, overflow, mode, blocked, count: overflow ? current.members.filter(m => m.kind === "bot").length : 0 };
+function groupPlan(current: Thread) {
+  const count = current.members.filter(m => m.kind === "bot").length;
+  const ids = [...current.mentions];
+  const recipients = current.audience === "all" ? count : ids.length;
+  const overflow = recipients > mentionLimit;
+  const mode = recipients > 1 ? current.replyMode ?? "parallel" : undefined;
+  return { ids, overflow, mode, blocked: overflow || (!!current.audience && !count), count };
 }
 
 const previewKeys = new WeakMap<HTMLElement, string>();
-function previewGroupPlan(current: Thread, text: string) {
-  const plan = groupPlan(current, text);
+function previewGroupPlan(current: Thread) {
+  const plan = groupPlan(current);
   const slot = document.querySelector<HTMLElement>("#reply-plan");
   if (!slot) return plan;
-  const { ids, mode, extra, count } = plan;
+  const { ids, mode, count } = plan;
   let html = "";
-  const names = (list: string[]) => list.map(id => nameOf(id)).join(", ");
   if (plan.overflow) {
-    html = `<span class="mention-limit" role="status">This group has ${count} Bots. Choose up to ${mentionLimit} and remove extra addresses before sending.</span>`;
-  } else if (extra.length) {
-    const label = names(extra);
-    html = `<span class="mention-limit" role="status">Remove the extra address or
-      <button type="button" data-include>Include ${h(label)}${current.handoff ? " and replace handoff" : ""}</button></span>`;
+    html = `<span class="mention-limit" role="status">This group has ${count} Bots. Choose up to ${mentionLimit} before sending.</span>`;
   } else if (mode) {
     html = `<select aria-label="Reply mode" id="reply-mode">
       <option value="parallel"${mode === "parallel" ? " selected" : ""}>In parallel</option>
       <option value="sequential"${mode === "sequential" ? " selected" : ""}>In sequence</option></select>
-      ${mode === "sequential" ? `<select aria-label="Move Bot to start" id="reply-first">
+      ${mode === "sequential" && ids.length ? `<select aria-label="Move Bot to start" id="reply-first">
         ${ids.map((id, i) => `<option value="${h(id)}">${i ? "Move first" : "First"} · ${h(nameOf(id))}</option>`).join("")}</select>` : ""}
-      ${mode === "parallel" ? '<span class="arrival-hint">Shown as ready</span>' : ""}
-      ${!current.mentions.size ? `<span class="plan-names">${h(names(ids))}</span>` : ""}`;
-  } else if (current.quote || (current.mentionsOnly && !ids.length)) {
+      ${mode === "parallel" ? '<span class="arrival-hint">Shown as ready</span>' : ""}`;
+  } else if (!current.audience && (current.quote || (current.mentionsOnly && !ids.length))) {
     const quote = current.quote && threadMessage(current, current.quote.messageId);
-    const target = ids[0] ?? (quote?.authorKind === "bot" && (current.standardAddresses || current.mentionsOnly)
+    const target = ids[0] ?? (quote?.authorKind === "bot" && (current.structuredAudience || current.mentionsOnly)
       && current.members.some(m => m.id === quote.authorId && m.kind === "bot") ? quote.authorId : undefined);
     html = target ? `Replies · ${h(nameOf(target))}` : current.mentionsOnly ? "Mentions only · No Bot assigned" : "";
-  } else if (ids.length && !current.mentions.size) html = `Replies · ${h(names(ids))}`;
+  }
+  const canChoose = current.structuredAudience && !current.coordinatorBotId && (count > 1 || current.audience);
+  if (canChoose && ids.length === 1 && !current.handoff) {
+    html = `<select aria-label="Recipients" id="group-audience">
+      <option value="selected">Selected only</option>
+      <option value="collaborate"${current.audience === "collaborate" ? " selected" : ""}>Allow collaboration</option>
+    </select>${html}`;
+  } else if (canChoose && !ids.length) {
+    html = `<select aria-label="Recipients" id="group-audience">
+      <option value="auto">${current.mentionsOnly ? "Mentions only" : "Automatic"}</option>
+      ${!current.mentionsOnly && !current.quote || current.audience === "collaborate" ?
+        `<option value="collaborate"${current.audience === "collaborate" ? " selected" : ""}>Allow collaboration</option>` : ""}
+      <option value="all"${current.audience === "all" ? " selected" : ""}>Everyone (${count})</option>
+    </select>${html}`;
+  }
   if (!html && slot.hidden) return plan;
-  const key = JSON.stringify([html, ids, extra]);
+  const key = JSON.stringify([html, ids]);
   if (previewKeys.get(slot) === key) return plan;
   previewKeys.set(slot, key);
   slot.hidden = !html;
   slot.innerHTML = html;
-  const include = slot.querySelector<HTMLButtonElement>("[data-include]");
-  if (include) include.onclick = () => {
-    extra.forEach(id => current.mentions.add(id));
-    current.handoff = "";
+  const audience = slot.querySelector<HTMLSelectElement>("#group-audience");
+  if (audience) audience.onchange = () => {
+    current.replyMode = undefined;
+    current.audience = audience.value === "all" || audience.value === "collaborate" ? audience.value : undefined;
     drawMentions(current);
-    $("#message-text").focus();
+    document.querySelector<HTMLElement>("#group-audience")?.focus();
   };
   const chooser = slot.querySelector<HTMLSelectElement>("#reply-mode");
   if (chooser) chooser.onchange = () => {
@@ -1473,6 +1466,7 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     close();
     if (!id || !current.members.some(item => item.kind === "bot" && item.id === id)) return;
     if (current.mentions.size >= mentionLimit && !current.mentions.has(id)) return notice(`A message can mention up to ${mentionLimit} bots.`);
+    current.audience = undefined;
     current.mentions.add(id);
     if (current.mentions.size !== 1 || current.handoff === id) current.handoff = "";
     if (start !== undefined) {
@@ -1582,6 +1576,7 @@ function drawMentions(current: Thread) {
   for (const chip of node.querySelectorAll<HTMLButtonElement>("[data-unmention]")) {
     chip.onclick = () => {
       current.mentions.delete(chip.dataset.unmention!);
+      current.audience = undefined;
       current.handoff = "";
       drawMentions(current);
       $("#message-text").focus();
@@ -1592,6 +1587,7 @@ function drawMentions(current: Thread) {
     handoff.value = current.handoff;
     handoff.onchange = () => {
       current.handoff = handoff.value;
+      current.audience = undefined;
       drawMentions(current);
       updateSendButton(current);
       node.querySelector<HTMLSelectElement>("#handoff")?.focus();
@@ -1646,7 +1642,7 @@ function updateSendButton(current: Thread) {
   const label = $("span", send);
   const stop = $<HTMLButtonElement>("#stop-message", composer);
   const trimmed = field.value.trim();
-  const plan = current.kind === "group" ? previewGroupPlan(current, trimmed) : undefined;
+  const plan = current.kind === "group" ? previewGroupPlan(current) : undefined;
   const empty = !trimmed && !current.references.size && !current.quote && !current.handoff;
   const target = empty && !field.disabled ? composerStopTarget(current) : undefined;
   const status = $<HTMLButtonElement>("#task-status", composer);
@@ -1666,7 +1662,7 @@ function updateSendButton(current: Thread) {
   if (composer.classList.contains("compact") !== compact) composer.classList.toggle("compact", compact);
   const srOnly = !active;
   if (label.classList.contains("sr-only") !== srOnly) label.classList.toggle("sr-only", srOnly);
-  const groupBlocked = plan && (plan.ids.length > 1 || (current.mentionsOnly && !plan.ids.length));
+  const groupBlocked = plan && (current.audience || plan.ids.length > 1 || (current.mentionsOnly && !plan.ids.length));
   const steerBaseHidden = !!groupBlocked || !active || hasHarnessTarget || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
   const answering = current.kind === "bot" && sendsImmediately() && !steerBaseHidden && composerQuestion(current);
@@ -1715,7 +1711,7 @@ function drawReferences(current: Thread) {
 
 function saveDraft(current: Thread, input: string) {
   drafts.delete(draftId(current));
-  drafts.set(draftId(current), { row: current.id, input, replyMode: current.replyMode, mentions: [...current.mentions], handoff: current.handoff,
+  drafts.set(draftId(current), { row: current.id, input, audience: current.audience, replyMode: current.replyMode, mentions: [...current.mentions], handoff: current.handoff,
     references: [...current.references.values()], quote: current.quote });
 }
 
@@ -1723,6 +1719,7 @@ function draftText(current: Thread) {
   const draft = drafts.get(draftId(current));
   if (!draft) return "";
   const { input, mentions, handoff, references, quote } = draft;
+  current.audience = draft.audience;
   current.replyMode = draft.replyMode;
   current.mentions = new Set(mentions);
   current.handoff = has("bot-handoff") ? handoff : "";
@@ -1739,13 +1736,13 @@ async function send(current: Thread, steerIfActive: boolean, answerToActionId?: 
   const replyToMessageId = current.quote?.messageId;
   const artifactIds = [...current.references.keys()];
   const selected = [...current.mentions];
-  const plan = current.kind === "group" ? groupPlan(current, input) : undefined;
+  const plan = current.kind === "group" ? groupPlan(current) : undefined;
   if (plan?.blocked) return;
   const draftMode = current.replyMode;
-  // Preserve native text routing unless the user overrides the mode or order.
-  const replyMode = selected.length || draftMode ? plan?.mode : undefined;
-  const mentionedBotIds = replyMode && plan ? [...plan.ids] : [...selected];
-  if (!steerIfActive && !current.mentionsOnly && current.kind === "group" && !mentionedBotIds.length && !replyToMessageId && !/[@＠]|^[^,，:：\s]+[,，:：]/u.test(input)) {
+  const draftAudience = current.audience;
+  const replyMode = plan?.mode;
+  const mentionedBotIds = [...selected];
+  if (!draftAudience && !steerIfActive && !current.mentionsOnly && current.kind === "group" && !mentionedBotIds.length && !replyToMessageId) {
     const active = new Set([...current.runs.values()].filter(run => !isDone(run.state) && !run.triggerSource)
       .map(run => run.botId));
     if (active.size === 1) mentionedBotIds.push(...active);
@@ -1754,7 +1751,8 @@ async function send(current: Thread, steerIfActive: boolean, answerToActionId?: 
   // The composer stays editable during a POST. Only clear the audience we sent.
   const sentAudience = (mentions: string[], handoff: string, mode?: ReplyMode) => mode === draftMode && handoff === (handoffBotId ?? "")
     && mentions.length === selected.length && mentions.every((id, i) => selected[i] === id);
-  const pending = await pendingDispatches.prepare([overview.user.id, draftId(current), input,
+  const audience = current.structuredAudience ? draftAudience ?? (mentionedBotIds.length ? "selected" : "auto") : undefined;
+  const pending = await pendingDispatches.prepare([overview.user.id, draftId(current), input, audience,
     mentionedBotIds, handoffBotId, replyToMessageId, ...(replyMode ? [replyMode] : []), [...artifactIds].sort(), ...(steerIfActive ? ["steer"] : []), ...(answerToActionId !== undefined ? [answerToActionId] : [])]);
   if (current !== thread) return;
   const { key } = pending;
@@ -1771,12 +1769,13 @@ async function send(current: Thread, steerIfActive: boolean, answerToActionId?: 
     }
   } else if (current.kind === "group") {
     const { message, runs, steering } = await api<GroupDispatch>(`/api/groups/${segment(current.id)}/messages`, {
-      input, key, mentionedBotIds, handoffBotId, replyMode,
+      input, key, audience, mentionedBotIds, handoffBotId, replyMode,
       artifactIds, replyToMessageId, steerIfActive,
     });
     loadDispatch(current, message, runs);
     if (steering) notice("Added to the current task.");
-    if (sentAudience([...current.mentions], current.handoff, current.replyMode)) {
+    if (draftAudience === current.audience && sentAudience([...current.mentions], current.handoff, current.replyMode)) {
+      current.audience = undefined;
       current.replyMode = undefined;
       current.mentions.clear();
       current.handoff = "";
@@ -1799,7 +1798,7 @@ async function send(current: Thread, steerIfActive: boolean, answerToActionId?: 
     if (!draft) return;
     const remaining = {
       ...draft,
-      ...(sentAudience(draft.mentions, draft.handoff, draft.replyMode) ? { replyMode: undefined, mentions: [], handoff: "" } : {}),
+      ...(draftAudience === draft.audience && sentAudience(draft.mentions, draft.handoff, draft.replyMode) ? { audience: undefined, replyMode: undefined, mentions: [], handoff: "" } : {}),
       input: draft.input.trim() === input ? "" : draft.input,
       references: draft.references.filter(({ id }) => !artifactIds.includes(id)),
       quote: draft.quote?.messageId === replyToMessageId ? undefined : draft.quote,
@@ -1888,7 +1887,8 @@ function loadPage(current: Thread, page: GroupChatPage | ConversationPage, prepe
   if (!prepend && "groupName" in page) {
     if (page.groupName) applyGroupName(current, page.groupName);
     current.mentionsOnly = page.mentionsOnly;
-    current.standardAddresses = page.standardAddresses;
+    current.structuredAudience = page.structuredAudience;
+    current.coordinatorBotId = page.coordinatorBotId;
   }
   const first = current.messages.keys().next().value;
   if (prepend) current.messages = new Map([...page.messages.map((message) => [message.id, message] as const), ...current.messages]);
@@ -1951,7 +1951,10 @@ function pruneMentions(current: Thread) {
   if (thread === current) current.refreshMentionChoices?.();
   if (current.kind === "group" && thread === current) updateFaces(current.id, current.members);
   const bots = new Set(current.members.filter(({ kind }) => kind === "bot").map(({ id }) => id));
-  for (const id of current.mentions) if (!bots.has(id)) current.mentions.delete(id);
+  for (const id of current.mentions) if (!bots.has(id)) {
+    current.mentions.delete(id);
+    current.audience = undefined;
+  }
   if (current.mentions.size !== 1 || !bots.has(current.handoff)) current.handoff = "";
 }
 
@@ -3107,6 +3110,8 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
     const cards = activity.get(message.id) ?? "";
     const timestamp = `<time datetime="${h(message.at)}">${time(message.at)}</time>`;
     const summary = message.authorKind === "bot" && message.runId && current.runs.get(message.runId)?.teamProgress;
+    const coordinator = message.authorKind === "bot" && message.authorId === current.coordinatorBotId;
+    const assignment = coordinator && message.runId && current.runs.get(message.runId)?.childRunId;
     const avatarName = message.authorKind === "bot" ? nameOf(message.authorId, message.authorName) : message.authorName;
     const parallel = !message.routing && message.mentionedBotIds.length > 1 && !runs.some(run => run.parentRunId || current.invitations.has(run.id));
     const route = runs.length > 1 ? runs.map(run => nameOf(run.botId)).join(parallel ? " + " : " → ") : "";
@@ -3119,6 +3124,7 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
       <div ${messageAnchor(message)}>
         ${mine ? `<span class="sr-only">${h(message.authorName)}</span>` : `<div class="byline"><strong>${h(message.authorName)}</strong>
           ${summary ? "<span>Team summary</span>" : message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}
+          ${coordinator ? `<span data-assignment>${assignment ? "Handoff confirmed" : "No confirmed handoff"}</span>` : ""}
           ${earlier ? '<span class="earlier-request">Earlier request</span>' : ""}${timestamp}</div>`}
         ${renderQuote(current, quote)}
         ${message.text || shownText(message, "") ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${recipientLabel(message)}${message.authorKind === "bot" ? renderMarkdown(shownText(message, message.text)) : h(shownText(message, message.text))}</div>` : ""}

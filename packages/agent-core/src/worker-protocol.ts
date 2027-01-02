@@ -45,7 +45,7 @@ export type AgentHostRequest =
       | { status: "known"; prefix?: { system: string; tools: string } | null; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
       | { status: "unknown"; input_tokens?: null; output_tokens?: null; reason: string } }
   | { operation: "group"; includeDeliveries?: boolean; includeProjectRefs?: boolean; includeMessageContext?: boolean }
-  | { operation: "selectSpeakers"; names: string[] }
+  | { operation: "selectSpeakers"; botIds: string[] }
   | { operation: "toolImage"; digest: string }
   | { operation: "toolSchemas"; names: string[] }
   | { operation: "steeringPull"; afterCount?: number | null }
@@ -130,7 +130,7 @@ export interface WorkerMessages {
   HostGroupReply: { value: { groupId: string; name: string; source: HostGroupMessage; messages: HostGroupMessage[];
     deliveredMessageIds?: string[]; deliveryProjects?: Record<string, string>;
     projectRefs?: {botId: string; name: string; messageId: string; project: string}[];
-    openFloor?: { members: string[]; text: string; directed?: boolean } | null; roundReplyIds?: string[]; speakerNames?: string[]; publicDraft?: string | null } };
+    openFloor?: { members: string[]; botIds: string[]; text: string; collaborate?: boolean } | null; roundReplyIds?: string[]; speakerNames?: string[]; publicDraft?: string | null } };
   HostError: { error: "not_found" | "invalid_execution_grant" | "invalid_agent_state" | "agent_state_conflict" };
 }
 

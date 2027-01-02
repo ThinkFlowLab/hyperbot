@@ -318,81 +318,6 @@ export interface ScheduleOccurrence {
 }
 export interface Group { id: string; name: string; ownerId: string }
 export type MemberKind = "user" | "bot";
-const separator = /^(?:$|[\s,，、:：!?！？。.;；])/u;
-// Only structural address positions dispatch. Prose around an @mention
-// is never classified as an invitation, a negation or an example.
-const invitationStart = /(?:^|[。！？!?；;])\s*$/u;
-const addressStart = /(?:^|[。！？!?；;，、,])\s*$/u;
-const broadcast = /^(?:everyone|all|所有人|全体成员)(?=$|[\s,，、:：!?！？。.;；])/iu;
-
-// Prefer a unique exact spelling. A case-insensitive fallback is safe only
-// when it identifies a single member. Never break ties by roster position.
-export function roomMember<T extends { name: string }>(members: readonly T[], name: string) {
-  const exact = members.filter(m => m.name.trim() === name);
-  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
-  const folded = members.filter(m => m.name.trim().toLowerCase() === name.toLowerCase());
-  return folded.length === 1 ? folded[0] : undefined;
-}
-
-/** Resolve the entire audience before enforcing limits. Bot address highlighting is independent of invitation receipts. */
-export function groupAddresses(text: string, members: readonly { id: string; name: string }[], author: "bot" | "user", explicit = false) {
-  const ids = new Set<string>();
-  const names = members.map(({ id, name }) => ({ id, name: name.trim() }))
-    .filter(({ name }) => name).sort((a, b) => b.name.length - a.name.length);
-  const { addressedText } = roomProse(text);
-  for (const line of addressedText.split("\n")) {
-    if (/^\s*>|^ {4}/.test(line)) continue;
-    const input = line.trim();
-    let identified = false;
-    if (author === "bot") {
-      // A model may repeat the exact roster identifier as part of a direct address.
-      for (const { id, name } of names) {
-        if (explicit && !/^[@＠]/u.test(input)) continue;
-        const bare = input.replace(/^[@＠]/u, "");
-        if (!bare.toLowerCase().startsWith(name.toLowerCase())) continue;
-        const suffix = bare.slice(name.length).trimStart().toLowerCase();
-        if (["(" + id.toLowerCase() + ")", "（" + id.toLowerCase() + "）"].some(token =>
-          suffix.startsWith(token) && separator.test(suffix.slice(token.length)))) {
-          ids.add(id);
-          identified = true;
-        }
-      }
-    }
-    let addressedThrough = 0;
-    for (const match of input.matchAll(/(?:^|[\s，、,：:。！？；;!?])([@＠])/gu)) {
-      const addressIndex = match.index + match[0].length - 1;
-      const prefix = input.slice(addressedThrough, addressIndex);
-      const tail = input.slice(match.index + match[0].length);
-      // A standalone broadcast is an explicit audience token. Keep the
-      // recipient limit active even when the first token follows prose.
-      if (broadcast.test(tail)) {
-        if (author === "user" && (!ids.size || addressStart.test(prefix))) return members.map(({ id }) => id);
-        continue;
-      }
-      if (!(author === "bot" ? invitationStart : addressStart).test(prefix)) continue;
-      // An explicit roster ID already resolved this leading address.
-      if (identified && match.index === 0) continue;
-      const folded = tail.toLowerCase();
-      const found = names.find(({ name }) => folded.startsWith(name.toLowerCase()) && separator.test(tail.slice(name.length)));
-      if (!found) continue;
-      const member = roomMember(names, tail.slice(0, found.name.length));
-      if (member) {
-        ids.add(member.id);
-        if (author === "user") addressedThrough = addressIndex + 1 + found.name.length;
-      }
-    }
-  }
-  return [...ids];
-}
-
-// Keep quoted speech and code out of the audience decision. The speaker
-// still receives the original message, including any material to discuss.
-export function roomProse(text: string) {
-  const prose = text.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, " ");
-  const addressedText = prose.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, " ");
-  return { addressedText };
-}
-
 export interface GroupMember {
   kind: MemberKind; id: string; name: string; hasAvatar?: boolean; subjectKind?: "service";
   responsibility?: string;
@@ -475,7 +400,11 @@ export interface ReplyOptions {
   toolMode?: "text" | "auto";
 }
 
+/** Recipients come from the client, never from parsing the message body. */
+export type GroupAudience = "auto" | "selected" | "all" | "collaborate";
 export interface GroupMessageInput {
+  /** Omit for auto or, with mentionedBotIds, selected. */
+  audience?: GroupAudience;
   replyOptions?: ReplyOptions;
   /** For two to eight explicitly selected Bots. Sequential replies see prior public answers. */
   replyMode?: "parallel" | "sequential";
@@ -508,7 +437,10 @@ export type GroupSettingsEvent = Pick<GroupEvent, "id" | "groupId" | "at"> & {
 };
 export interface GroupChatPage {
   mentionsOnly?: boolean;
-  standardAddresses?: boolean;
+  /** Supports structured audience controls. */
+  structuredAudience?: boolean;
+  /** Automatic team coordinator. Only a child run confirms an assignment. */
+  coordinatorBotId?: string;
   groupName?: string;
   messages: GroupMessage[];
   runs: { sourceMessageId: string; invitationMessageId?: string; run: Run }[];
