@@ -485,9 +485,15 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             call("group", includeDeliveries=True, includeProjectRefs=True, includeMessageContext=True),
             call("group", includeDeliveries=True, includeProjectRefs=True), call("group")])
         host.call.reset_mock()
+        host.call.side_effect = [rejected(400, "invalid_agent_state"), page]
+        self.assertEqual(await HostGroupChat(host, "room").snapshot(responsibility=True), page)
+        self.assertEqual(host.call.await_args_list, [
+            call("group", includeMessageContext=True, includeResponsibility=True),
+            call("group", includeMessageContext=True)])
+        host.call.reset_mock()
         host.call.side_effect = rejected(401, "invalid_execution_grant")
         with self.assertRaises(httpx.HTTPStatusError):
-            await HostGroupChat(host, "room").snapshot()
+            await HostGroupChat(host, "room").snapshot(responsibility=True)
         host.call.assert_awaited_once()
 
     async def test_group_port_supplies_background_but_never_searches(self):
@@ -1417,9 +1423,19 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await room_choice(snapshot, model, host, "One"))
             self.assertIsNone(await room_choice(snapshot, model, host, "One"))
             self.assertEqual(await room_choice(snapshot, model, host, "One"), ["c"])
+            def silent(**changes):
+                decision = dict(intent="log", confidence="high", audience="NONE", participation="silent", botIds=[])
+                return SimpleNamespace(content=json.dumps({**decision, **changes}))
+            invoke.side_effect = [silent(), silent(confidence="low"), silent(botIds=["b"]),
+                                  silent(participation="individual"), silent()]
+            self.assertEqual(await room_choice(snapshot, model, host, "One"), "NONE")
+            for _ in range(3):
+                self.assertIsNone(await room_choice(snapshot, model, host, "One"))
+            snapshot["openFloor"]["collaborate"] = True
+            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
             snapshot["openFloor"]["text"] = "x" * 8001
             self.assertFalse(await room_choice(snapshot, model, host, "One"))
-            self.assertEqual(invoke.await_count, 17)
+            self.assertEqual(invoke.await_count, 22)
 
     def test_verified_deliveries_only_include_scoped_visible_teammates(self):
         import json

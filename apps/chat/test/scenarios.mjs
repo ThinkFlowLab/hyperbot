@@ -682,6 +682,8 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
     assert.equal(await message(page).inputValue(), draft);
   }
   assert.equal(await page.locator("[data-unmention]").count(), 8);
+  const mode = page.getByLabel("Reply mode");
+  assert.equal(await mode.inputValue(), "sequential");
   assert(await trigger.isHidden());
   for (const [width, height] of [[320, 568], [740, 320]]) {
     await page.setViewportSize({ width, height });
@@ -690,6 +692,7 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await page.setViewportSize({ width: 320, height: 568 });
+  await mode.selectOption("parallel");
   await sendButton(page).click();
   const progress = page.locator(".group-progress").filter({ hasText: "8 parallel tasks" });
   try {
@@ -852,8 +855,7 @@ scenario("50f-reply-plan", "Only selected recipients affect delivery and their o
   await button(page, "Add a Bot mention").click();
   await page.getByRole("listbox").getByRole("option", { name: "Quill", exact: true }).click();
   const mode = page.getByLabel("Reply mode");
-  assert.equal(await mode.inputValue(), "parallel");
-  await mode.selectOption("sequential");
+  assert.equal(await mode.inputValue(), "sequential");
   await page.getByLabel("Move Bot to start").selectOption(quill.id);
   await button(page, "Open navigation").click();
   await select(page, "Atlas");
@@ -875,7 +877,7 @@ scenario("50f-reply-plan", "Only selected recipients affect delivery and their o
     await button(page, "Add a Bot mention").click();
     await page.getByRole("listbox").getByRole("option", { name, exact: true }).click();
   }
-  assert.equal(await mode.inputValue(), "parallel");
+  assert.equal(await mode.inputValue(), "sequential");
   await mode.selectOption("parallel");
   await sendButton(page).click();
   await page.locator(".room-activity > summary").nth(1).filter({ hasText: /Atlas \+ Quill|Quill \+ Atlas/ }).waitFor();
@@ -885,6 +887,7 @@ scenario("50f-reply-plan", "Only selected recipients affect delivery and their o
   await text(page, "No Bot assigned").waitFor();
   assert.equal((await sdk.groupChat(group.id)).runs.length, 4);
   await page.locator("#group-audience").selectOption("all");
+  assert.equal(await mode.inputValue(), "parallel");
   await mode.selectOption("sequential");
   await send(page, "Explicit broadcast");
   await page.locator(".room-activity > summary").nth(2).filter({ hasText: "Atlas → Quill" }).waitFor();

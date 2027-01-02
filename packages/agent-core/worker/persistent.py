@@ -42,7 +42,7 @@ from openjiuwen.harness.schema.deep_agent_spec import RailSpec, TeamModelConfig,
 from history_prefix import history_messages, observe_layout, prefix_shape, private_layout
 from host_history import HOST_HISTORY, HostHistoryRail, prepend_history
 from persistent_group import automatic_coordinator, coordinator_actions, with_team_deliveries
-from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, round_evidence, JOINT_TURN, OPEN_TURN, ROOM_VOICE, SCHEDULED_TURN, INVITED_TURN
+from persistent_group import HostGroupChat, install_host_participation, native_message, room_choice, room_reply_prompt, round_evidence, SCHEDULED_TURN, INVITED_TURN
 from read_evidence import (
     DELIVERY_CHECK_SOURCE, TURN_BUDGET_FINAL_SOURCE, TURN_BUDGET_SOURCE,
     action_message, read_progress_notice, read_receipt_message, read_tool_names,
@@ -476,7 +476,7 @@ class CacheUsageRail(DeepAgentRail):
 
     async def before_invoke(self, _ctx):
         if self.group:
-            self.group.attribute_dialogue(self.session, self.request.bot.id)
+            self.group.prepare_dialogue(self.session, self.request.bot.id)
             self.group = None
         if self.prefix:
             prepend_history(self.session, self.prefix)
@@ -1065,17 +1065,21 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     TURN_BUDGET: request.nativeFinalization == "final_answer" and (request.continuationRemainingRounds or 0) > 0},
         )
         room_key = f"pa:{request.bot.id}:{execution.session_id}:hyperbot_room"
+        reply_hints = []
         if confirmation is None:
             if group is not None:
                 coordinator = not request.triggerSource and not request.handoff and automatic_coordinator(request)
-                snapshot = await group.snapshot(deliveries=coordinator)
+                ordinary = not (coordinator or request.handoff or request.triggerSource)
+                snapshot = await group.snapshot(deliveries=coordinator, responsibility=ordinary)
                 source = native_message(snapshot["source"])
+                if ordinary:
+                    group.bind_turn(snapshot, source)
                 context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor")
                 if request.handoff and snapshot.get("publicDraft"):
                     # Keep published work separate from the sender's private summary.
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
                 if source.sender_kind == "human" and not request.handoff:
-                    context.system_prompt_addendum = ROOM_VOICE
+                    reply_hints = [] if coordinator else ["ROOM_VOICE"]
                     if coordinator:
                         # One normal Bot turn chooses its own tools. The marker lets
                         # the host distinguish receipt-aware turns from older clients.
@@ -1098,6 +1102,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                         query = with_team_deliveries(request, snapshot, query, actions)
                     elif snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource:
                         choice = await room_choice(snapshot, spec.model, host, request.bot.name)
+                        if choice == "NONE" and "responsibility" in snapshot and await host.call("quietRoom"):
+                            return {"routed": True}
                         if isinstance(choice, list) and await host.call("selectSpeakers", botIds=choice):
                             return {"routed": True}
                         joint = choice == "ALL"
@@ -1105,7 +1111,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                             await window.set(room_key, "all")
                             if not request.inputArtifacts:
                                 context.extras[HOST_GATE] += ("all",)
-                        context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
+                        reply_hints.append("JOINT_TURN" if joint else "OPEN_TURN")
                     scheduled = len(source.mention_ids) > 1 and request.bot.id in source.mention_ids
                     if not request.triggerSource:
                         group.assignment = (source.sender_kind, source.message_id)
@@ -1135,6 +1141,10 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                         "invitation": source.text, "current_speaker": request.bot.name,
                         "task": INVITED_TURN,
                     }, ensure_ascii=False)
+                if "responsibility" in group.turn:
+                    reply_hints.append("ROOM_ROLE")
+                if reply_hints:
+                    context.system_prompt_addendum = room_reply_prompt(reply_hints)
                 kind = "group_message"
             else:
                 source = DirectMessageSource(message_id=request.runId, sender_id=grant.principalId, sender_name=grant.principalName,
@@ -1152,6 +1162,12 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                     context.extras[HOST_GATE] += (mode,)
                 elif mode == "all" and not request.inputArtifacts:
                     context.extras[HOST_GATE] += ("all",)
+                # Core rebuilds the agent on resume. The original turn data is
+                # already in its checkpoint. Do not select or invite speakers again.
+                if mode not in ("native", "direct", "delegate"):
+                    hints = await window.get(room_key + ":reply")
+                    if hints:
+                        context.system_prompt_addendum = room_reply_prompt(hints.split())
             events = resume_persistent_request(spec, context, confirmation)
         control.context = context
         candidates = {}
@@ -1179,6 +1195,8 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         if paused:
             if host.pause_calls is None:
                 raise CheckpointUnavailable()
+            if reply_hints:
+                await window.set(room_key + ":reply", " ".join(reply_hints))
             return {"continuation": execution.execution_id.replace("-", ""), "tools": host.pause_calls}
         text = visible_text("".join(candidates[ref] for ref in output_refs or ()))
         if not text.strip():

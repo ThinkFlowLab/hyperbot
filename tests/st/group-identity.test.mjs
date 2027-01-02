@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import roomPrompts from "../../packages/agent-core/worker/room-prompts.json" with { type: "json" };
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { answer, modelTurn, nativeProduct } from "../../apps/chat/test/advanced-product-native-fixture.mjs";
 
@@ -64,6 +65,7 @@ test("a group answer survives a host tool pause once, with the original speakers
   await client.setBotTool(bot.id, "get_utc_time", true);
   const group = await client.createGroup("Launch");
   await client.addGroupMember(group.id, "bot", bot.id);
+  await client.updateGroupSettings(group.id, { botRole: { botId: bot.id, label: "Launch coordinator" } });
   for (const input of ["Plan a launch for Kestrel-17.", "Please do."]) {
     const { runs: [run] } = await client.postGroupMessage(group.id, { input, mentionedBotIds: [bot.id] }, randomUUID());
     const result = await client.waitForRun(run.id, undefined, t.signal);
@@ -72,6 +74,11 @@ test("a group answer survives a host tool pause once, with the original speakers
   assert.equal(calls.length, 3);
   assert(calls[2].some(m => m.role === "tool"));
   for (const messages of calls.slice(1)) {
+    const system = messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    assert.ok(system.includes(roomPrompts.ROOM_VOICE), "missing group reply instructions");
+    assert.ok(system.includes(roomPrompts.ROOM_ROLE), "missing role instructions");
+    assert.ok(!system.includes("Launch coordinator"));
+    assert.equal(messages.filter(m => m.role === "user" && m.content.includes("Launch coordinator")).length, 1);
     assert.equal(messages.filter(m => m.role === "user" && m.content.includes("Kestrel-17")).length, 1);
     assert.equal(messages.filter(m => m.role === "assistant" && m.content === "Shall I check the time for the launch?").length, 1);
     assert.equal(messages.filter(m => m.role === "user" && m.content === "Please do.").length, 1);
@@ -179,6 +186,96 @@ test("Agent Core resolves natural assignments before any Bot publishes and never
   const explicit = await client.postGroupMessage(group.id, { input, mentionedBotIds: [bots[0]] }, randomUUID());
   await client.waitForRun(explicit.runs[0].id, undefined, t.signal);
   assert.equal(calls.length, 1);
+});
+
+test("the answering Bot sees its own current room label and the requester's messages by ID", { timeout: 45000 }, async t => {
+  const turns = [];
+  const { client, address } = await nativeProduct(t, body => {
+    if (body.messages[0].content.startsWith("Write a brief opening line")) return answer("");
+    turns.push(body.messages);
+    return answer("Done");
+  });
+  const owner = await client.currentUser();
+  const guest = await client.createUser(owner.name);
+  const app = await client.createApplication("Group member", ["groups"]);
+  const peer = new HyperbotClient(address, await client.issueAppCredential(app.id, guest.id));
+  const bot = await client.createBot("Guide", "Help.");
+  const group = await client.createGroup("Operations");
+  const other = await client.createGroup("Other");
+  for (const room of [group, other]) await client.addGroupMember(room.id, "bot", bot.id);
+  await client.addGroupMember(group.id, "user", guest.id);
+  const set = (room, label) => client.updateGroupSettings(room.id, { botRole: { botId: bot.id, label } });
+  await set(other, "Night shift");
+  await client.updateGroupSettings(group.id, { mentionsOnly: true });
+  for (const [sender, input] of [[client, "My code is red"], [peer, "My code is blue"]]) {
+    assert.deepEqual((await sender.postGroupMessage(group.id, { input }, randomUUID())).runs, []);
+  }
+  const input = "@Guide What was my code?";
+  for (const [sender, author, label, own, otherCode] of [
+    [client, owner, 'Day "A"', "red", "blue"], [peer, guest, "Dispatch", "blue", "red"], [peer, guest, "", "blue", "red"],
+  ]) {
+    await set(group, label);
+    const { runs: [run] } = await sender.postGroupMessage(group.id, { input, audience: "selected", mentionedBotIds: [bot.id] }, randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Done");
+    const messages = turns.at(-1);
+    assert.equal(messages.at(-1).content, input);
+    assert.deepEqual(JSON.parse(messages.at(-2).content).room,
+      { author: author.name, authorId: author.id, responsibility: label || null });
+    assert(messages.some(m => m.content.startsWith("[Current requester]") && m.content.includes("My code is " + own)));
+    assert(messages.some(m => m.content.startsWith("[Other sender]") && m.content.includes("My code is " + otherCode)));
+    assert(!messages.some(m => m.content.includes("Night shift")));
+    if (label) assert(!messages.some(m => m.role === "system" && m.content.includes(label)));
+  }
+});
+
+test("the selector uses current public roles and can end a turn without a response", { timeout: 45000 }, async t => {
+  const choices = [];
+  const answers = [];
+  let requests = 0;
+  const { client } = await nativeProduct(t, body => {
+    requests++;
+    if (!body.messages[0].content.startsWith("Choose the audience")) {
+      if (!body.messages[0].content.startsWith("Write a brief opening line")) answers.push(body.messages);
+      return answer("25%");
+    }
+    const state = JSON.parse(body.messages.at(-1).content);
+    choices.push(state);
+    if (choices.length === 1) return answer(JSON.stringify({
+      intent: "archive", confidence: "high", participation: "silent", audience: "NONE", botIds: [],
+    }));
+    const reviewer = state.roster.find(role => role.label === "审稿人");
+    return answer(JSON.stringify({ intent: "review", confidence: "high", participation: "individual",
+      audience: reviewer ? "SELECT" : "ONE", botIds: reviewer ? [reviewer.id] : [] }));
+  });
+  const { id } = await client.createGroup("Launch");
+  const other = await client.createGroup("Other");
+  const first = await client.createBot("小林", "private instructions");
+  const second = await client.createBot("小苏", "private role");
+  for (const bot of [first, second]) await client.addGroupMember(id, "bot", bot.id);
+  await client.addGroupMember(other.id, "bot", second.id);
+  const set = (group, label) => client.updateGroupSettings(group, { botRole: { botId: second.id, label } });
+  await set(other.id, "Other room label");
+  await set(id, "审稿人");
+  const post = input => client.postGroupMessage(id, { input }, randomUUID());
+  const archive = await post("谢谢，已解决。请不用回复。");
+  const closed = await client.waitForRun(archive.runs[0].id, undefined, t.signal);
+  assert.equal(closed.state, "succeeded", closed.error);
+  assert.equal(requests, 1);
+  assert.deepEqual((await client.listGroupMessages(id)).filter(m => m.authorKind === "bot"), []);
+  const turn = await post("请审稿人复核 10/40 并回复百分数。其他人不用回复。");
+  const initial = await client.waitForRun(turn.runs[0].id, undefined, t.signal);
+  assert.equal(initial.state, "succeeded", initial.error);
+  assert.deepEqual(choices[0].roster.find(m => m.id === second.id), { id: second.id, name: "小苏", label: "审稿人" });
+  for (const hidden of ["private", "Other room label"]) assert(!JSON.stringify(choices).includes(hidden));
+  const selected = (await client.groupChat(id)).runs.find(r => r.run.botId === second.id);
+  assert(selected);
+  assert.equal((await client.waitForRun(selected.run.id, undefined, t.signal)).output, "25%");
+  assert.deepEqual(JSON.parse(answers.at(-1).at(-2).content).room, { responsibility: "审稿人" });
+  await set(id, "");
+  const next = await post("What next?");
+  await client.waitForRun(next.runs[0].id, undefined, t.signal);
+  assert.equal(choices.length, 3);
+  assert(choices[2].roster.every(m => !("label" in m)));
 });
 
 test("text-only room turns omit host tools and bind short upstream results to the current assignment", { timeout: 45000 }, async t => {

@@ -620,11 +620,16 @@ class HostSelectSpeakers(ProtocolModel):
     botIds: list[HostIdentifier] = Field(min_length=1, max_length=8)
 
 
+class HostQuietRoom(ProtocolModel):
+    operation: Literal["quietRoom"]
+
+
 class HostGroup(ProtocolModel):
     operation: Literal["group"]
     includeDeliveries: bool = False
     includeProjectRefs: bool = False
     includeMessageContext: bool = False
+    includeResponsibility: bool = False
 
 
 class HostToolImage(ProtocolModel):
@@ -691,7 +696,7 @@ class HostWindowWrite(ProtocolModel):
     expiresIn: HostExpirySeconds | None = None
 
 
-class HostRequest(RootModel[HostRecord | HostPause | HostRead | HostAdmit | HostReport | HostSelectSpeakers | HostGroup | HostToolImage | HostToolSchemas | HostSteeringPull | HostSteeringMark | HostWindowLookup | HostWindowWrite]):
+class HostRequest(RootModel[HostRecord | HostPause | HostRead | HostAdmit | HostReport | HostSelectSpeakers | HostQuietRoom | HostGroup | HostToolImage | HostToolSchemas | HostSteeringPull | HostSteeringMark | HostWindowLookup | HostWindowWrite]):
     pass
 
 
@@ -737,6 +742,7 @@ class HostGroupMessage(ProtocolModel):
 
 class HostOpenFloor(ProtocolModel):
     collaborate: bool = False
+    roles: dict[HostIdentifier, Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=dict, max_length=8)
     botIds: list[HostIdentifier] = Field(min_length=2, max_length=8)
     members: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=2, max_length=8)
     text: str = Field(min_length=1, max_length=8000)
@@ -750,6 +756,7 @@ class HostProjectRef(ProtocolModel):
 
 
 class HostGroupContext(ProtocolModel):
+    responsibility: str | None = Field(default=None, min_length=1, max_length=60)
     projectRefs: list[HostProjectRef] = Field(default_factory=list, max_length=16)
     deliveryProjects: dict[HostIdentifier, Annotated[str, Field(max_length=100)]] = Field(default_factory=dict, max_length=32)
     deliveredMessageIds: list[HostIdentifier] = Field(default_factory=list, max_length=32)
@@ -773,7 +780,7 @@ class HostError(ProtocolModel):
 
 HOST_REPLIES = {
     "record": HostCommitReply, "pause": HostCommitReply, "read": HostHistoryReply, "admit": HostBooleanReply, "report": HostCommitReply,
-    "selectSpeakers": HostBooleanReply, "group": HostGroupReply, "toolImage": HostToolImageReply, "steeringPull": HostSteeringReply, "steeringOffer": HostCommitReply, "steeringAck": HostCommitReply, "get": HostWindowReply, "scan": HostScanReply, "delete": HostDeleteReply,
+    "selectSpeakers": HostBooleanReply, "quietRoom": HostBooleanReply, "group": HostGroupReply, "toolImage": HostToolImageReply, "steeringPull": HostSteeringReply, "steeringOffer": HostCommitReply, "steeringAck": HostCommitReply, "get": HostWindowReply, "scan": HostScanReply, "delete": HostDeleteReply,
     "deletePrefix": HostDeleteReply, "put": HostBooleanReply, "reserve": HostBooleanReply, "toolSchemas": HostToolSchemasReply,
 }
 

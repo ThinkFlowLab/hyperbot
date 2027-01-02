@@ -32,6 +32,26 @@ class HostGroupChat:
         self.background = None
         self.assignment = None
         self.message_context = True
+        self.turn = {}
+
+    def bind_turn(self, snapshot, source):
+        if "responsibility" in snapshot:
+            self.turn["responsibility"] = snapshot["responsibility"]
+        if source.sender_kind == "human" and any(
+                m["authorKind"] == "user" and m["authorId"] != source.sender_id for m in snapshot["messages"]):
+            self.turn.update(author=source.sender_name, authorId=source.sender_id)
+
+    def prepare_dialogue(self, session, bot_id):
+        self.attribute_dialogue(session, bot_id)
+        if not self.turn:
+            return
+        # Keep public labels and names out of system instructions. Place verified
+        # turn data next to the question, after history, without rewriting the question.
+        window = (session.get_state(CONTEXT_STATE_KEY) or {}).get(CONTEXT_ID) or {}
+        note = UserMessage(content=json.dumps({"room": self.turn}, ensure_ascii=False))
+        session.update_state({CONTEXT_STATE_KEY: {CONTEXT_ID: {
+            **window, "messages": [*(window.get("messages") or []), note],
+        }}})
 
     def attribute_dialogue(self, session, bot_id):
         """Project the current Bot's own public turns into Core's temporary window."""
@@ -60,22 +80,33 @@ class HostGroupChat:
                     and not item.queued_request and not item.attachment_refs and item.status == "normal"):
                 history.append(AssistantMessage(content=item.text))
             else:
-                history.append(UserMessage(content=window_assembly._group_line(item)))
+                line = window_assembly._group_line(item)
+                if item.sender_kind == "human" and "authorId" in self.turn:
+                    line = ("[Current requester] " if item.sender_id == self.turn["authorId"]
+                            else "[Other sender] ") + line
+                history.append(UserMessage(content=line))
         session.update_state({CONTEXT_STATE_KEY: {CONTEXT_ID: {
             **window, "messages": [*messages[:-1], *history],
         }}})
 
-    async def snapshot(self, *, deliveries=False):
+    async def snapshot(self, *, deliveries=False, responsibility=False):
         options = {"includeDeliveries": True, "includeProjectRefs": True} if deliveries else {}
         if self.message_context:
             options["includeMessageContext"] = True
+        if responsibility:
+            options["includeResponsibility"] = True
         try:
             data = await self.host.call("group", **options)
         except httpx.HTTPStatusError as exc:
             # During a rolling upgrade a v1 host can reject the optional field.
             # Retry this read only on a schema rejection, never on a lost grant.
-            if (not self.message_context or exc.response.status_code != 400
+            if (exc.response.status_code != 400
                     or exc.response.json() != {"error": "invalid_agent_state"}):
+                raise
+            if responsibility:
+                # Preserve quote and queued-message metadata on pre-label hosts.
+                return await self.snapshot(deliveries=deliveries)
+            if not self.message_context:
                 raise
             self.message_context = False
             options.pop("includeMessageContext")
@@ -149,11 +180,14 @@ def install_host_participation():
 # Resolve the audience before marking the provisional speaker as assigned.
 _room_prompts = json.loads(Path(__file__).with_name("room-prompts.json").read_text(encoding="utf-8"))
 ROOM_CHOICE = _room_prompts["ROOM_CHOICE"]
-ROOM_VOICE = _room_prompts["ROOM_VOICE"]
-OPEN_TURN = _room_prompts["OPEN_TURN"]
-JOINT_TURN = _room_prompts["JOINT_TURN"]
 SCHEDULED_TURN = _room_prompts["SCHEDULED_TURN"]
 INVITED_TURN = _room_prompts["INVITED_TURN"]
+
+
+def room_reply_prompt(keys):
+    """Only local instructions can enter a resumed turn's system prompt."""
+    return " ".join(_room_prompts[k] for k in keys
+                    if k in ("ROOM_VOICE", "OPEN_TURN", "JOINT_TURN", "ROOM_ROLE"))
 
 
 def round_evidence(snapshot):
@@ -187,6 +221,7 @@ async def room_choice(snapshot, model, host, speaker):
     ids = message.get("botIds", [])
     if len(ids) != len(message["members"]) or len(set(ids)) != len(ids):
         return None
+    roles = message.get("roles", {})
     recent = snapshot["messages"][-8:]
     speakers = []
     for item in reversed(recent):
@@ -197,7 +232,8 @@ async def room_choice(snapshot, model, host, speaker):
         "last_exchange": {"spoke_in_order": speakers[::-1],
                           "did_not_speak": [m for m in message["members"] if m not in speakers]},
         "room": snapshot["name"], "members": message["members"], "provisional": speaker,
-        "roster": [{"name": name, "id": bot_id} for name, bot_id in zip(message["members"], ids)],
+        "roster": [{"name": name, "id": bot_id, **({"label": roles[bot_id]} if bot_id in roles else {})}
+                   for name, bot_id in zip(message["members"], ids)],
         "collaborate": message.get("collaborate", False),
         "history": [{"from": m["authorName"], "text": m["text"][:500]} for m in recent],
         "new_message": {"from": snapshot["source"]["authorName"], "text": message["text"]},
@@ -220,6 +256,9 @@ async def room_choice(snapshot, model, host, speaker):
     selected = choice.get("botIds")
     if not isinstance(selected, list):
         return None
+    if (choice.get("audience") == "NONE" and choice.get("participation") == "silent"
+            and not selected and not message.get("collaborate")):
+        return "NONE"
     if choice.get("audience") == "ALL" and not selected and choice.get("participation") == "collective":
         return "ALL" if message.get("collaborate") else None
     if (choice.get("audience") != "SELECT" or not selected

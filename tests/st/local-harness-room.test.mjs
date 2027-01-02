@@ -58,7 +58,8 @@ async function room(t, model) {
     }
     assert.fail("Group runs did not finish");
   }
-  return { ask, turns, bots };
+  const setRole = (botId, label) => c.updateGroupSettings(group.id, { botRole: { botId, label } });
+  return { ask, turns, bots, setRole };
 }
 
 const all = { intent: "participate", confidence: "high", participation: "collective", audience: "ALL", botIds: [] };
@@ -130,4 +131,28 @@ test("a stalled local judgment falls back to one speaker and preserves the next 
   assert.deepEqual(await ask("Someone else?", { ...all, audience: "SELECT", botIds: [bots[1].id] }, replies), ["Two"]);
   const routes = (await turns()).filter(t => t.turn.new_message);
   assert.deepEqual(routes[1].turn.last_exchange, { spoke_in_order: ["Codex"], did_not_speak: ["codex", "Reviewer"] });
+});
+
+test("local group role labels follow eligible IDs and the active speaker", async t => {
+  const { ask, turns, bots, setRole } = await room(t);
+  await setRole(bots[1].id, "Release coordinator");
+  const select = { ...all, audience: "SELECT", participation: "individual", botIds: [bots[1].id] };
+  assert.deepEqual(await ask("Please have the release coordinator check.", select, replies), ["Two"]);
+  const [route, actual] = await turns();
+  assert.equal(route.turn.roster.find(member => member.id === bots[1].id).label, "Release coordinator");
+  assert.equal(actual.turn.room.responsibility, "Release coordinator");
+  await setRole(bots[1].id, "");
+  await ask("What next?", null, replies, [bots[1].id]);
+  assert.equal((await turns()).at(-1).turn.room.responsibility, null);
+});
+
+test("only explicit high-confidence silence may end an automatic local turn", async t => {
+  const { ask, turns, bots } = await room(t);
+  const quiet = { ...all, audience: "NONE", participation: "silent", intent: "log" };
+  assert.deepEqual(await ask("For the archive only. Leave this unanswered.", quiet, replies), []);
+  assert.equal((await turns()).length, 1);
+  assert.deepEqual(await ask("Question?", { ...quiet, confidence: "low" }, replies), ["One"]);
+  assert.deepEqual(await ask("Continue", { ...quiet, botIds: [bots[0].id] }, replies), ["One"]);
+  assert.deepEqual(await ask("Discuss this.", quiet, replies, [], "collaborate"), ["One"]);
+  assert.deepEqual(await ask("Record it.", quiet, replies, [bots[1].id], "selected"), ["Two"]);
 });

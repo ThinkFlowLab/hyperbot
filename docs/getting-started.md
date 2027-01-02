@@ -263,9 +263,12 @@ Pi (`pi`) and GitHub Copilot (`copilot`).
 
 In a group, choose **Everyone** to broadcast to up to eight Bots, or use the **@** button to pick specific members. Choose **Allow collaboration** to let eligible Bots invite teammates or transfer work. Ordinary text such as `@everyone` never creates a broadcast. Quoting a reply keeps the source visible when you select a different recipient.
 
-With two or more recipients, check **Reply mode** before sending. Selected Bots start **In parallel** by default. Change the mode in the composer. For a sequence, use the first-speaker menu to move a Bot to the front. During a round, the progress line shows finished tasks. Expand the activity under the request to inspect individual runs.
+When you pick two or more Bots, Chat starts them **In sequence** so each can build on earlier public replies. The first-speaker menu lets you move a Bot to the front. Choose **In parallel** for independent answers. **Everyone** defaults to parallel replies. During a round, the progress line shows finished tasks. Expand the activity under the request to inspect individual runs.
 
-Group owners can turn on **Mentions only** in **Group settings** to keep casual conversation from starting tasks. Pick a Bot or quote its answer to ask a follow-up. Use **Public role in this group** to explain each Bot's responsibility in the member list and mention picker. Everyone in the group can read the label.
+Group owners can turn on **Mentions only** in **Group settings** to keep casual conversation from starting tasks. Pick a Bot or quote its answer to ask a follow-up. Use **Public role in this group** to explain each Bot's responsibility in the member list and mention picker. Everyone in the group can read the label. When you ask for a role, such as the copy editor, the selector can use that group's current labels to choose an eligible speaker. A Bot can have different roles in different groups.
+
+On an automatic turn, a clear request to leave a message unanswered can end the turn after one routing call. Selecting a recipient, quoting a Bot's reply or choosing collaboration takes priority. Use **Mentions only** for consistent silence on unaddressed messages.
+
 Check the selected member when names look alike. In collaboration mode, built-in Bots can invite local speakers. A request without explicit recipients may use an extra CLI call to choose
 the speakers. If the decision takes longer than four seconds, the initial Bot answers.
 

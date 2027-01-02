@@ -52,6 +52,12 @@ import { failureStage, prefixInvalidations, runTrace, type DiagnosticActivity, t
 
 export type ContextSnapshot = Omit<RunContext, "runId" | "attempt" | "createdAt" | "modelHistory">;
 
+// Only members eligible for this selection may contribute public role labels.
+function roomRoles(members: GroupMember[]) {
+  const roles = members.flatMap(m => m.responsibility ? [[m.id, m.responsibility] as const] : []);
+  return roles.length ? { roles: Object.fromEntries(roles) } : {};
+}
+
 function publicRunEvent({ id, type, runId, state, at, referenceId, payload }: RunEventRow): RunEvent {
   if (type === "action.required" || type === "action.resolved" || type === "action.expired") {
     return { id, runId, at, type, actionId: referenceId };
@@ -2809,7 +2815,8 @@ export class Store implements MemoryStore {
       AND request_key GLOB 'room-reply:*:selected:*' ORDER BY rowid
     `, run.groupId, entry.id).map(row => row.id) : collective ? [...this.roundSpeakers(run)]
       : entry.routing?.kind === "multiple" ? entry.routing.botIds : [];
-    return { members, invitation: collective ? undefined : invitation, collective, assigned };
+    const responsibility = members.find(m => m.id === run.botId)?.responsibility ?? null;
+    return { members, invitation: collective ? undefined : invitation, collective, assigned, responsibility };
   }
 
   harnessRoom(claim: ClaimedRun) {
@@ -2818,10 +2825,10 @@ export class Store implements MemoryStore {
     const group = this.groups.get(run.groupId);
     const entry = this.groups.message(run.groupId, run.originMessageId);
     if (!group || !entry || this.automaticTeam(group.id)) return;
-    const { members, invitation, assigned } = this.roomSchedule(run, entry);
+    const { members, invitation, assigned, responsibility } = this.roomSchedule(run, entry);
     const names = members.map(m => m.name);
     const speakers = assigned.flatMap(id => members.filter(m => m.id === id).map(m => m.name));
-    const room: RoomTurn = { name: group.name, members: names, author: agentGroupMessage(entry).authorName,
+    const room: RoomTurn = { name: group.name, members: names, author: agentGroupMessage(entry).authorName, responsibility,
       ...(speakers.length && !invitation ? { speakers } : {}),
       ...(invitation && { invitation: { from: invitation.authorName, text: invitation.text } }) };
     const audience = this.roomAudience(run, entry, members);
@@ -2831,11 +2838,11 @@ export class Store implements MemoryStore {
     const peers = targets.bots.map(bot => bot.id);
     const candidates = members.filter(m => m.id === run.botId || peers.includes(m.id));
     const floor: RoomAudience = { room: group.name, members: candidates.map(m => m.name), provisional: members.find(m => m.id === run.botId)!.name,
-      botIds: candidates.map(m => m.id), collaborate: audience.collaborate, new_message: { from: room.author, text } };
+      botIds: candidates.map(m => m.id), ...roomRoles(candidates), collaborate: audience.collaborate, new_message: { from: room.author, text } };
     room.open = true;
     // Freeze IDs before invoking the CLI. Neither model output nor a later
     // roster change can expand this set. Retain it for delivery retries.
-    const apply = (choice: "ALL" | string[]) => this.db.transaction(() => {
+    const apply = (choice: "ALL" | "NONE" | string[]) => this.db.transaction(() => {
       const current = this.runRecord(claim.id);
       if (!current || current.state !== "running" || current.attempt !== run.attempt || !this.authorized(current)
           || !this.db.get("SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?", run.id, claim.leaseId)
@@ -2875,7 +2882,7 @@ export class Store implements MemoryStore {
 
   // Within the lease-checked host transaction, replace a provisional speaker
   // with an ordered subset before it publishes anything or begins a tool.
-  private selectSpeakers(run: RunRecord, botIds: string[]): boolean {
+  private selectSpeakers(run: RunRecord, botIds: string[] | "NONE"): boolean {
     const { groupId, originMessageId, ownerId: userId, appId } = run;
     if (!groupId || !originMessageId || run.outputPreview || this.roundSpeakers(run).size !== 1
       || this.db.get("SELECT 1 FROM agent_events WHERE run_id = ?", run.id)) return false;
@@ -2883,6 +2890,13 @@ export class Store implements MemoryStore {
     if (!source || source.artifacts?.length || !source.text.trim() || source.text !== run.input) return false;
     const members = this.groups.members(groupId).filter(m => m.kind === "bot");
     const peers = this.eligibleRoomPeers(run, members);
+    if (botIds === "NONE") {
+      // Only an untouched automatic turn can end silently. Keep the receipt
+      // for retries and never suppress a selected, quoted or collaborative turn.
+      if (!peers.length || this.collaborative(run)) return false;
+      this.settle(run, "succeeded", null, null);
+      return true;
+    }
     const principal = { userId, appId };
     const selected = new Set<string>();
     for (const id of botIds) {
@@ -4823,6 +4837,7 @@ export class Store implements MemoryStore {
         : body.operation === "toolSchemas" ? toolSchemas?.(body.names)
         : body.operation === "group" ? this.agentGroupContext(run, body)
         : body.operation === "selectSpeakers" ? this.selectSpeakers(run, body.botIds)
+        : body.operation === "quietRoom" ? this.selectSpeakers(run, "NONE")
         : body.operation === "pause" ? this.recordAgentPause(claim, body, preparePause) : this.agentState.apply(claim, body);
       if (result !== undefined && !isWorkerMessage(agentHostReplySchemas[body.operation], { value: result })) {
         throw new Error("Invalid Agent host callback reply");
@@ -4849,7 +4864,7 @@ export class Store implements MemoryStore {
     return null;
   }
 
-  private agentGroupContext(run: RunRecord, { includeDeliveries, includeProjectRefs, includeMessageContext }:
+  private agentGroupContext(run: RunRecord, { includeDeliveries, includeProjectRefs, includeMessageContext, includeResponsibility }:
     Omit<Extract<AgentHostRequest, { operation: "group" }>, "operation">) {
     if (!run.groupId || !run.originMessageId) return undefined;
     const group = this.groups.get(run.groupId);
@@ -4875,10 +4890,15 @@ export class Store implements MemoryStore {
     const messages = visible.map(item => ({ ...project(item),
       ...(item.authorKind === "user" && queued.has(item.id) && { queuedRequest: true }) }));
     const roundReplyIds = visible.filter(m => m.authorKind === "bot" && m.replyTo?.messageId === message.id).slice(-8).map(m => m.id);
-    const { members, invitation, collective, assigned } = this.roomSchedule(run, entry);
+    const { members, invitation, collective, assigned, responsibility } = this.roomSchedule(run, entry);
+    // The answer can come from a different Bot than the audience chooser.
+    // Resolve the current membership by ID, even for an invitation or a direct reply.
+    const room = { groupId: group.id, name: group.name,
+      ...(includeResponsibility && !run.parentRunId && !run.triggerSource && !this.automaticTeam(group.id)
+        ? { responsibility } : {}) };
     if (invitation) {
       const source = { ...project(invitation), mentionedBotIds: [run.botId] };
-      return { groupId: group.id, name: group.name, source, messages: messages.filter(m => m.id !== source.id) };
+      return { ...room, source, messages: messages.filter(m => m.id !== source.id) };
     }
     const mentionedBotIds = [...new Set([...assigned, run.botId])];
     const source = run.parentRunId ? { ...message, text: "", artifacts: [], mentionedBotIds }
@@ -4910,13 +4930,14 @@ export class Store implements MemoryStore {
     const projectRefs = includeDeliveries && includeProjectRefs && !run.parentRunId
       ? this.handoffTargets(run.id)?.bots.flatMap(bot => (bot.deliveries ?? []).map(ref =>
           ({ botId: bot.id, name: bot.name, messageId: ref.resume_from, project: ref.project }))) : undefined;
-    return { groupId: group.id, name: group.name, source, messages,
+    return { ...room, source, messages,
       ...(projectRefs?.length ? { projectRefs } : {}),
       ...(deliveries.length ? {
         deliveredMessageIds: deliveries.map(row => row.id),
         deliveryProjects: Object.fromEntries(deliveries.map(row => [row.id, row.project])),
       } : {}),
-      ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, collaborate: audience.collaborate, botIds: candidates.map(m => m.id), members: candidates.map(m => m.name) } } : {}),
+      ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, collaborate: audience.collaborate,
+        botIds: candidates.map(m => m.id), members: candidates.map(m => m.name), ...(includeResponsibility && roomRoles(candidates)) } } : {}),
       ...(assigned.length && roundReplyIds.length ? { roundReplyIds } : {}),
       ...(speakerNames.length === assigned.length && speakerNames.length ? { speakerNames } : {}),
       ...(published && published.replyTo?.messageId === message.id ? { publicDraft: published.text.slice(0, 12_000).toWellFormed() } : {}) };

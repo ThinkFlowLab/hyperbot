@@ -1368,7 +1368,7 @@ function groupPlan(current: Thread) {
   const ids = [...current.mentions];
   const recipients = current.audience === "all" ? count : ids.length;
   const overflow = recipients > mentionLimit;
-  const mode = recipients > 1 ? current.replyMode ?? "parallel" : undefined;
+  const mode = recipients > 1 ? current.replyMode ?? (ids.length > 1 ? "sequential" : "parallel") : undefined;
   return { ids, overflow, mode, blocked: overflow || (!!current.audience && !count), count };
 }
 

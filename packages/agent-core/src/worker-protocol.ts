@@ -44,8 +44,9 @@ export type AgentHostRequest =
   | { operation: "report"; modelCallId: string; usage:
       | { status: "known"; prefix?: { system: string; tools: string } | null; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
       | { status: "unknown"; input_tokens?: null; output_tokens?: null; reason: string } }
-  | { operation: "group"; includeDeliveries?: boolean; includeProjectRefs?: boolean; includeMessageContext?: boolean }
+  | { operation: "group"; includeDeliveries?: boolean; includeProjectRefs?: boolean; includeMessageContext?: boolean; includeResponsibility?: boolean }
   | { operation: "selectSpeakers"; botIds: string[] }
+  | { operation: "quietRoom" }
   | { operation: "toolImage"; digest: string }
   | { operation: "toolSchemas"; names: string[] }
   | { operation: "steeringPull"; afterCount?: number | null }
@@ -61,6 +62,7 @@ export const agentHostReplySchemas = {
   report: "HostCommitReply",
   group: "HostGroupReply",
   selectSpeakers: "HostBooleanReply",
+  quietRoom: "HostBooleanReply",
   toolImage: "HostToolImageReply",
   toolSchemas: "HostToolSchemasReply",
   steeringPull: "HostSteeringReply",
@@ -130,7 +132,9 @@ export interface WorkerMessages {
   HostGroupReply: { value: { groupId: string; name: string; source: HostGroupMessage; messages: HostGroupMessage[];
     deliveredMessageIds?: string[]; deliveryProjects?: Record<string, string>;
     projectRefs?: {botId: string; name: string; messageId: string; project: string}[];
-    openFloor?: { members: string[]; botIds: string[]; text: string; collaborate?: boolean } | null; roundReplyIds?: string[]; speakerNames?: string[]; publicDraft?: string | null } };
+    responsibility?: string | null;
+    openFloor?: { members: string[]; botIds: string[]; roles?: Record<string, string>; text: string; collaborate?: boolean } | null;
+    roundReplyIds?: string[]; speakerNames?: string[]; publicDraft?: string | null } };
   HostError: { error: "not_found" | "invalid_execution_grant" | "invalid_agent_state" | "agent_state_conflict" };
 }
 

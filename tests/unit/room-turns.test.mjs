@@ -699,3 +699,59 @@ test("the lean tool catalog requires an explicit room mode", async t => {
     finish(run, "OK");
   }
 });
+
+test("silence is bound to the current automatic turn, before steering or publication", async t => {
+  const { store, id, bots: [a], finish } = await room(t);
+  const op = { operation: "quietRoom" };
+  const submit = (key, ids = [], mode = "auto", quote) =>
+    store.postGroup(id, "For the record.", ids, null, key, localAdmin, [], quote, undefined, undefined, mode).dispatch;
+  const original = submit("log");
+  const first = store.claim();
+  chooseRoom(store, first, false);
+  assert.equal(store.agentStateOperation({ ...first, leaseId: "expired" }, op), undefined);
+  assert.equal(store.agentStateOperation(first, op), true);
+  store.releaseRunLease(first);
+  assert.equal(store.getRun(first.id).state, "succeeded");
+  assert.deepEqual(store.groupChatPage(id).messages.map(m => m.id), [original.message.id]);
+  assert.equal(submit("log").runs[0].id, first.id);
+  assert.equal(store.claim(), undefined);
+  submit("selected", [a.id], "selected");
+  const selected = store.claim();
+  chooseRoom(store, selected, false);
+  assert.equal(store.agentStateOperation(selected, op), false);
+  finish(selected, "Confirmed");
+  const quote = store.groups.replyForRun(id, selected.id);
+  for (const [mode, reply] of [["auto", quote.id], ["collaborate", undefined]]) {
+    submit(mode, [], mode, reply);
+    const assigned = store.claim();
+    chooseRoom(store, assigned, false);
+    assert.equal(store.agentStateOperation(assigned, op), false);
+    finish(assigned, "Done");
+  }
+  submit("edit");
+  const live = store.claim();
+  chooseRoom(store, live, false);
+  const edit = store.steerConversation(id, true, localAdmin, "changed", "Actually, reply.", [], () => true);
+  assert.equal(edit.dispatch.steering.runId, live.id);
+  assert.equal(store.agentStateOperation(live, op), false);
+  finish(live, "Updated");
+});
+
+test("room role snapshots filter by grants and keep legacy Worker replies unchanged", async t => {
+  let allow = true;
+  const { store, id, bots: [a, b], post } = await room(t, { allows: () => allow });
+  const set = (bot, label) => store.updateGroupSettings(id, localAdmin.userId, { botRole: { botId: bot.id, label } });
+  set(a, "Editor");
+  set(b, "Reviewer");
+  post("Who can help?");
+  const run = store.claim();
+  const legacy = chooseRoom(store, run, false);
+  assert(!("roles" in legacy.openFloor) && !("responsibility" in legacy));
+  const read = () => store.agentStateOperation(run, { operation: "group", includeResponsibility: true });
+  assert.deepEqual(read().openFloor.roles, { [a.id]: "Editor", [b.id]: "Reviewer" });
+  assert.equal(read().responsibility, "Editor");
+  set(a, "");
+  assert.equal(read().responsibility, null);
+  allow = false;
+  assert.equal(read().openFloor, undefined);
+});

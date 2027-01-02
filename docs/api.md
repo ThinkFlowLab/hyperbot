@@ -603,9 +603,11 @@ Use member kind `user` for human accounts and service principals. Explicitly men
 #### Group turns
 
 Set `replyMode` on a group dispatch with two to eight distinct `mentionedBotIds`.
-The default, `"parallel"`, treats the IDs as a set. Each Bot sees the history
+The SDK default, `"parallel"`, treats the IDs as a set. Each Bot sees the history
 before the message. With `"sequential"`, the array sets the speaker order.
 Each speaker waits for preceding speakers and can read their public replies.
+Chat requests a sequence for multiple individually selected Bots by default.
+The **Everyone** action defaults to parallel replies.
 The message retains the ordered IDs and a `multiple` routing decision.
 Reusing a key with a different mode or sequence returns `409 idempotency_conflict`.
 A single recipient or handoff must omit `replyMode`.
@@ -632,6 +634,10 @@ Omitting `audience` with recipient IDs selects those IDs. Without IDs, the room 
 With automatic replies enabled, the default router chooses one initial speaker for an unaddressed message. It prefers the quoted Bot, then the most recent active Bot that replied, then the first remaining Bot. In Chat, Enter steers a single running group task when available. Choose **Send follow-up** to queue another message. A message addressed to a different Bot goes to that Bot.
 
 For an unquoted message without selected recipients in a group with two to eight Bots, the initial speaker may use one metered model call to select an eligible speaker. The decision uses the public roster with stable IDs, up to eight recent public messages and the original text. It skips requests over 8,000 characters. An automatic turn allows at most one speaker. Only `collaborate` authorizes a model-selected sequence or collective participation. The host checks returned IDs against the frozen roster and current permissions.
+
+The selector sees public role labels for eligible members, keyed by stable Bot ID. A speaker receives its own current role for this group. In shared conversations the native Worker uses verified human IDs to distinguish the requester's history, even if display names match. Public roles and display names confer no permissions.
+
+For an automatic, unassigned text message, the selector can honor an explicit request for no answer. A high-confidence silent decision completes the initial run without publishing a Bot message. Retrying with the same key returns the original receipt. The host rejects silence after steering, visible output or delegation, and for explicit recipients, quoted replies, collaboration and attachments. A malformed or uncertain decision leaves the initial speaker in place.
 
 Local harness Bots use the same audience rules and host checks as built-in Bots. The initial local speaker uses its configured CLI for the decision in a separate workspace without a saved chat session, Hyperbot tools or attachments. This may consume CLI quota. The routing response stays out of chat. The selected speakers use their own sessions and permissions. A Bot receiving a public invitation answers that invitation with the original human request as background.
 

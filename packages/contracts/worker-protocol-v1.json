@@ -1546,6 +1546,11 @@
           "default": false,
           "title": "Includemessagecontext",
           "type": "boolean"
+        },
+        "includeResponsibility": {
+          "default": false,
+          "title": "Includeresponsibility",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1557,6 +1562,20 @@
     "HostGroupContext": {
       "additionalProperties": false,
       "properties": {
+        "responsibility": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Responsibility"
+        },
         "projectRefs": {
           "items": {
             "$ref": "#/$defs/HostProjectRef"
@@ -1951,6 +1970,18 @@
           "default": false,
           "title": "Collaborate",
           "type": "boolean"
+        },
+        "roles": {
+          "maxProperties": 8,
+          "patternProperties": {
+            "^[A-Za-z0-9_.:\\-]{1,128}$": {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "title": "Roles",
+          "type": "object"
         },
         "botIds": {
           "items": {
@@ -2509,6 +2540,21 @@
       "title": "HostProjectRef",
       "type": "object"
     },
+    "HostQuietRoom": {
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "const": "quietRoom",
+          "title": "Operation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation"
+      ],
+      "title": "HostQuietRoom",
+      "type": "object"
+    },
     "HostRead": {
       "additionalProperties": false,
       "properties": {
@@ -2615,6 +2661,9 @@
         },
         {
           "$ref": "#/$defs/HostSelectSpeakers"
+        },
+        {
+          "$ref": "#/$defs/HostQuietRoom"
         },
         {
           "$ref": "#/$defs/HostGroup"
