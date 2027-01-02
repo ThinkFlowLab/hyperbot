@@ -207,6 +207,7 @@ def expected_lanes_for_repo(root: Path, discovered: set[str], redline_files: set
             (exec_nightly, "tests/live/execution-benchmark.mjs", set()),
             (exec_nightly, "tests/live/official.mjs", set()),
             (exec_nightly, "tests/live/long-horizon-benchmark.mjs", set()),
+            (exec_nightly, "tests/live/group-chat-benchmark.mjs", set()),
         ],
         "dashboard": [(dashboard, "tests/support/gaia-bench.test.py", set())],
         "release-candidate": [

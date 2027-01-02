@@ -700,6 +700,59 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertIsNone(parse_long_horizon_zip(b"not a zip"))
         self.assertIsNone(parse_long_horizon_zip(zip_json("long-horizon-results.json", {"version": 2, "overall": {"passed": 1, "total": 1}})))
 
+    def test_group_chat_public_tracks(self):
+        ambient = dict(version=1, benchmark="ambient", mode="sample", passed=26, total=30, turns=100,
+                       counts=dict(tp=4, tn=90, fp=5, fn=1), private="hidden")
+        totals = {"Finance": 214, "Technology": 213, "Healthcare": 130, "Manufacturing": 158}
+        domains = {k: dict(passed=6, total=v) for k, v in totals.items()}
+        memory = dict(version=1, benchmark="groupmem", mode="weekly", passed=24, total=715, domains=domains)
+
+        class Actions:
+            def get(self, path, params):
+                return {"workflow_runs": [workflow_run(i, conclusion="success", name="Hyperbot execution nightly")
+                                          for i in (10, 9)]}
+
+            def paginate(self, path, key, **_):
+                if key == "jobs":
+                    return [{"name": "L5 · ambient", "conclusion": "failure"},
+                            {"name": "L5 · groupmem", "conclusion": "success"}]
+                if path.endswith("/runs/9/artifacts"):
+                    return [{"name": name + "-first-pass", "id": i, "created_at": "2026-12-03T11:32:00Z"}
+                            for i, name in enumerate(("ambient", "groupmem"), 511)]
+                return []
+
+            def download_artifact(self, _repo, artifact_id, **_):
+                doc = ambient if artifact_id == 511 else memory
+                return zip_json(doc["benchmark"] + "-results.json", doc)
+
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=16000)
+        latest, prior = collect_execution_bench(Actions(), config, "execution-nightly.yml", "main")["runs"]
+        self.assertNotIn("ambient", latest)
+        self.assertEqual(latest["track_status"], {"ambient": "failure", "groupmem": "success"})
+        self.assertNotIn("private", prior["ambient"])
+        self.assertAlmostEqual(prior["ambient"]["macro_f1"], 4/14 + 90/186)
+        self.assertAlmostEqual(prior["ambient"]["fir"], 5/95)
+        self.assertAlmostEqual(prior["ambient"]["mir"], 1/5)
+        self.assertEqual(prior["groupmem"]["Finance"], dict(correct=6, total=214))
+
+        def parse(doc, **changes):
+            track = doc["benchmark"]
+            return parse_execution_zip(zip_json(track + "-results.json", {**doc, **changes}), track)
+
+        for changes in [dict(passed=30), dict(version=2), dict(mode="weekly"), dict(turns=99)]:
+            self.assertIsNone(parse(ambient, **changes))
+        full = dict(tp=429, tn=15793, fp=0, fn=0)
+        self.assertEqual(parse(ambient, mode="weekly", total=1212, passed=1212, turns=16222,
+                               counts=full)["score"], dict(correct=1212, total=1212))
+        self.assertIsNone(parse(memory, total=48))
+        self.assertIsNone(parse(memory, passed=25))
+        self.assertIsNone(parse(memory, domains={}))
+        zero = {k: dict(passed=0, total=7 + i % 2) for i, k in enumerate(domains)}
+        self.assertEqual(parse(memory, mode="sample", total=30, passed=0, domains=zero)["score"],
+                         dict(correct=0, total=30))
+        zero["Finance"]["total"] = 8
+        self.assertIsNone(parse(memory, mode="sample", total=30, passed=0, domains=zero))
+
     def test_execution_bench_collects_long_horizon_and_handles_empty_runs(self):
         lh_payload = {
             "version": 1,
