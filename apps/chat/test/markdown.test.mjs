@@ -184,6 +184,8 @@ test("Chat renders Markdown tables, links, code and lists in assistant replies w
   await reloaded.waitFor();
   assert.equal(await page.evaluate(() => window.xssFlag), undefined);
   output = [
+    String.raw`[#13246 — \[Tracking\] Title](https://example.org/13246)`, "",
+    String.raw`- [#13170](https://example.org/13170) \[1/2\] Title`, "",
     "计算结果", "", "| 指标 | 表达式 | 数值 |", "| --- | :---: | ---: |",
     String.raw`| 绝对值 | $|x|$ | 3 |`,
     String.raw`| 平均值 | $\frac{a+b}{2}$ | 5 |`, "",
@@ -195,6 +197,9 @@ test("Chat renders Markdown tables, links, code and lists in assistant replies w
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const math = page.locator(".line.answer .message-text.markdown").filter({ has: page.locator("math") }).last();
   await math.waitFor();
+  assert.equal(await math.locator("a").first().textContent(), "#13246 — [Tracking] Title");
+  assert.equal((await math.locator("li").first().innerText()).trim(), "#13170 [1/2] Title");
+  assert.equal(await math.locator("a math, li math").count(), 0);
   assert.equal(await math.locator("math").count(), 6);
   assert.equal(await math.locator("math[display=block]").count(), 2);
   assert.equal(await math.locator("td math").count(), 2);
