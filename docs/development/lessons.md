@@ -652,7 +652,7 @@ Check the proposed bytes on a fresh public snapshot before approval and compare 
 download with the approved content before grading. Run the
 [approval tests](../../tests/st/execution-benchmark.test.mjs) with
 `node --test tests/st/execution-benchmark.test.mjs` and the
-[repository controls](../benchmarks/execution.md#run-the-repository-job)
+[Verified controls](../benchmarks/execution.md#run-swe-bench-verified)
 with `node --test tests/live/repository-controls.mjs` after preparing the fixtures.
 
 ## Trace Bot proposal decisions before checking the card
