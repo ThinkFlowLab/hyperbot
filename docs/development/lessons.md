@@ -774,3 +774,10 @@ one conversation. Mix the ranked and cross-session lists before applying
 offsets. Check that changing the page size preserves every authorized hit.
 Import each session in one transaction so a bad transcript cannot leave
 half its turns in the full-text index.
+
+## Check the grader before adding an issue to a bank
+
+A runnable source tree can still skip upstream test IDs or fail to build
+a submitted program. Exercise the official negative and positive controls
+in the actual runtime. Keep missing grades visible. For compiled tasks,
+run a small executable in the task directory before trusting compiler tests.

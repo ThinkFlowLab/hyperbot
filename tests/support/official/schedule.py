@@ -6,8 +6,8 @@ from pathlib import Path
 import sys
 
 # Pinned eligible size, daily sample, maximum shard, fixed daily controls.
-BANKS = {"tau2": (40, 26, 20, 2), "appworld": (168, 72, 24, 3), "terminal": (4, 3, 4, 1),
-         "atlas": (7, 6, 7, 1), "locomo": (1986, 200, 72, 8), "assistantbench": (33, 16, 17, 1)}
+BANKS = {"tau2": (40, 26, 20, 2), "appworld": (168, 72, 24, 3), "terminal": (20, 20, 5, 1),
+         "atlas": (20, 20, 5, 1), "locomo": (1986, 145, 73, 8), "assistantbench": (33, 20, 20, 1)}
 
 
 def plan(full, day):

@@ -24,10 +24,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        track: [execution, repository, long-horizon]
+        track: [execution, swebench, long-horizon]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
-    timeout-minutes: 155
+    timeout-minutes: ${{ matrix.track == 'swebench' && 330 || 155 }}
     env:
       HYPERBOT_TEST_PYTHON: python
       BENCH_MODE: ${{ (github.event.schedule == '17 20 * * 6' || inputs.full) && 'weekly' || 'sample' }}
@@ -63,16 +63,16 @@ jobs:
           test -n "$LLMBOTS_API_KEY"
           umask 077
           node --test tests/live/long-horizon-benchmark.mjs
-      - name: Verify eight repository issues before using model credentials
-        if: matrix.track == 'repository'
+      - name: Check SWE-bench Verified snapshots and upstream test lists before using model credentials
+        if: matrix.track == 'swebench'
         env:
           EXECUTION_DATA: ${{ runner.temp }}/repositories
         run: |
           docker build -t hyperbot-sandbox:python3.12 - < tests/support/execution/repository.Dockerfile
           python tests/support/execution/repositories.py "$EXECUTION_DATA"
           node --test tests/live/repository-controls.mjs
-      - name: Investigate and repair selected repository issues
-        if: matrix.track == 'repository'
+      - name: Run the selected SWE-bench Verified Django issues
+        if: matrix.track == 'swebench'
         env:
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_MODEL: deepseek-flash
@@ -137,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       # Each shard already has up to two concurrent model sessions. Share
-      # capacity with the execution, repository and long-horizon jobs.
+      # capacity with the execution, SWE-bench and long-horizon jobs.
       max-parallel: 2
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.plan).include }}

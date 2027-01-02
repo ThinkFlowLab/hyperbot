@@ -1,0 +1,64 @@
+--- a/single-repo/gsb/project.py
++++ b/single-repo/gsb/project.py
+@@ -570,3 +570,17 @@
+             out[key] = count
+-    if track == "execution":
++    if track == "swebench":
++        pool, graded = _int(doc.get("pool")), _int(doc.get("graded"))
++        rows = doc.get("cases")
++        if (doc.get("benchmark") != "SWE-bench Verified" or doc.get("subset") != "django"
++                or pool is None or pool < 20 or graded is None or out.get("mode") not in ("sample", "weekly")
++                or not overall["correct"] <= graded <= overall["total"]
++                or overall["total"] != (20 if out["mode"] == "sample" else pool)
++                or not isinstance(rows, list) or len(rows) != overall["total"]
++                or any(not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in rows)
++                or len({row["id"] for row in rows}) != len(rows)
++                or sum(row.get("outcome") == "pass" for row in rows) != overall["correct"]
++                or sum(row.get("outcome") in ("pass", "regression_failed") for row in rows) != graded):
++            return None
++        out.update(pool=pool, graded=graded)
++    elif track == "execution":
+         for key in ("published", "regression", "coding", "challenges", "base", "stretch"):
+@@ -771,2 +785,3 @@
+             "execution-first-pass": ("execution", lambda data: parse_execution_zip(data, "execution")),
++            "swebench-first-pass": ("swebench", lambda data: parse_execution_zip(data, "swebench")),
+             "repository-first-pass": ("repository", lambda data: parse_execution_zip(data, "repository")),
+@@ -831,2 +846,3 @@
+             tracks = {"L5 · execution": "execution", "L5 · repository": "repository",
++                      "L5 · swebench": "swebench",
+                       "L5 · long-horizon": "long_horizon"}
+--- a/single-repo/static/app.js
++++ b/single-repo/static/app.js
+@@ -1016,4 +1016,8 @@
+     },
++    swebench: {
++      title: 'SWE-bench Verified', unit: 'Issues resolved', groups: {},
++      note: 'Django subset · one autonomous turn · all listed FAIL_TO_PASS and PASS_TO_PASS checks.',
++    },
+     repository: {
+-      title: 'Repository repairs', unit: 'Issues resolved',
++      title: 'Repository repairs (legacy)', unit: 'Issues resolved',
+       groups: { hardest: 'Over 4 hours' },
+@@ -1031,3 +1035,3 @@
+     job: r.track_status?.[track],
+-    mode: r[track]?.mode || r.execution?.mode || r.repository?.mode || r.long_horizon?.mode
++    mode: r[track]?.mode || r.execution?.mode || r.swebench?.mode || r.repository?.mode || r.long_horizon?.mode
+       || (r[track]?.score ? 'weekly' : new Date(Date.parse(r.created_at) + 8 * 3600000).getUTCDay() === 0 ? 'weekly' : 'sample'),
+@@ -1097,2 +1101,5 @@
+       ];
++      if (track === 'swebench') {
++        tileItems.push({ label: 'Patches graded', value: n(latest.graded), sub: n(latest.pool) + ' eligible issues' });
++      }
+       if (track === 'repository') {
+@@ -1152,4 +1159,4 @@
+     appworld: ['AppWorld', 'test_normal · offline apps', 'All task checks passed'],
+-    terminal: ['Terminal-Bench 2.0', 'Portable Python subset', 'Upstream pytest checks passed'],
+-    atlas: ['MCP-Atlas', 'Local CSV subset · DeepSeek claim judge', 'All claims fulfilled'],
++    terminal: ['Terminal-Bench 2.0', 'Offline task subset', 'Upstream pytest checks passed'],
++    atlas: ['MCP-Atlas', 'Local CSV and memory subset · DeepSeek claim judge', 'All claims fulfilled'],
+     assistantbench: ['AssistantBench', 'Development split · live web search · BrowserGym scorer', 'Full credit'],
+@@ -1161,3 +1168,3 @@
+     ['Research & reasoning', ['gaia', 'assistantbench']],
+-    ['Engineering & delivery', ['terminal', 'execution', 'repository']],
++    ['Engineering & delivery', ['terminal', 'swebench', 'execution']],
+     ['Product regression checks', ['long_horizon', 'browser', 'synthetic']],

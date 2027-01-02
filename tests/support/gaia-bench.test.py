@@ -15,6 +15,7 @@ from gsb.project import (
     collect_gaia_bench,
     collect_longmemeval_bench,
     parse_gaia_aggregate_zip,
+    parse_execution_zip,
     parse_public_zip,
     parse_long_horizon_zip,
     parse_longmemeval_zip,
@@ -437,6 +438,21 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertEqual(lane_of({"name": "Hyperbot GAIA nightly", "event": "schedule"}, rules), "daily")
         self.assertEqual(lane_of({"name": "Hyperbot release candidate", "event": "workflow_dispatch"}, rules), "release")
 
+
+    def test_verified_subset_is_separate_from_legacy_repository_scores(self):
+        rows = [dict(id=str(i), outcome="pass" if i < 8 else "regression_failed") for i in range(20)]
+        report = dict(version=1, mode="sample", benchmark="SWE-bench Verified", subset="django",
+                      total=20, passed=8, graded=20, pool=24, cases=rows)
+        def parse():
+            return parse_execution_zip(zip_json("swebench-results.json", report), "swebench")
+        self.assertEqual(parse()["score"], {"correct": 8, "total": 20})
+        self.assertEqual(parse()["graded"], 20)
+        self.assertNotIn("cases", parse())
+        report["mode"] = "weekly"
+        self.assertIsNone(parse())
+        report["mode"] = "sample"
+        rows[-1]["id"] = rows[0]["id"]
+        self.assertIsNone(parse())
 
     def test_assistantbench_preserves_partial_credit_and_excludes_search_outages(self):
         report = dict(version=1, track="assistantbench", mode="sample", selected=4, pool=33, fixed=1,

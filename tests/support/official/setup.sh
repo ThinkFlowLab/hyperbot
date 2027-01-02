@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$OFFICIAL_ROOT"
+here=$(cd "$(dirname "$0")" && pwd)
 cd "$OFFICIAL_ROOT"
 python -m venv envtau
 source envtau/bin/activate
@@ -23,10 +24,16 @@ case "$TRACK" in
     ;;
   terminal)
     checkout_dataset terminal-bench-2 laude-institute/terminal-bench-2 2fd12b88aafdd04a52c298e3940bcb189f9766d6
-    python -m pip install --target verifier pytest==8.4.1 chess==1.11.2
+    python -m pip install --target verifier pytest==8.4.1 chess==1.11.2 rdflib==7.1.4
+    python -m pip install --target science numpy==2.3.0 scipy==1.15.3 pandas==2.2.3 pyarrow==17.0.0 pillow==11.3.0
+    curl -fsSL --retry 3 -o noto.ttf https://notofonts.github.io/symbols/fonts/NotoSansSymbols2/full/ttf/NotoSansSymbols2-Regular.ttf
+    echo '5c4bc268e8cb203962cbb514c4c3ae6e619760299dbd18312d5def18fef2706e  noto.ttf' | sha256sum -c
+    docker build -t hb-terminal:py312 - < "$here/terminal.Dockerfile"
     ;;
   atlas)
     checkout_dataset mcp-atlas scaleapi/mcp-atlas a0b3c97962e5b5e5b5dd7c519cdd699e9804ac16
+    cp mcp-atlas/services/agent-environment/data/repos/memory_mcp_server/memories-for-mcp.json memory.jsonl
+    npm install --prefix extra @modelcontextprotocol/server-memory@2.2.5 --ignore-scripts
     mkdir csv
     cp mcp-atlas/services/agent-environment/data/*.csv csv/
     curl -fsSL --retry 3 -o atlas.parquet https://huggingface.co/datasets/ScaleAI/MCP-Atlas/resolve/8c563b55d7c967755f474299848049834d624617/MCP-Atlas.parquet
@@ -46,4 +53,4 @@ case "$TRACK" in
     ;;
   *) exit 2 ;;
 esac
-case "$TRACK" in appworld|terminal|atlas) docker pull python:3.12-slim ;; esac
+case "$TRACK" in appworld|atlas) docker pull python:3.12-slim ;; esac

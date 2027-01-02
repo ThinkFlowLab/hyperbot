@@ -4,39 +4,22 @@ See also the [six public question banks](public-banks.md) and their weekly cover
 
 This first-pass check measures whether a private Hyperbot conversation delivers a working file and respects a denied write. Each run uses the public SDK, API, Worker and an isolated Docker runner. It has its own [workflow](../../.github/workflows/execution-nightly.yml) and score, independent of [GAIA](gaia-2023/README.md).
 
-The weekly repository job measures eight two-turn repairs. The execution job covers 58 tasks, including four other one-turn Django repairs. Daily samples keep two repository issues per difficulty band and sample execution by category. All three denial checks remain mandatory every night. Compare each job with its own history on the [Task execution](https://thinkflowlab.github.io/hyperbot/?suite=execution#bench) and [Repository repairs](https://thinkflowlab.github.io/hyperbot/?suite=repository#bench) dashboards. There is no combined score.
+The execution job covers 58 tasks, including four other one-turn Django repairs. Daily samples rotate by category. All three denial checks remain mandatory every night. [SWE-bench Verified](https://thinkflowlab.github.io/hyperbot/?suite=swebench#bench) has its own history. Earlier [two-turn repair results](https://thinkflowlab.github.io/hyperbot/?suite=repository#bench) remain separate.
 
-## Repository repairs
+## SWE-bench Verified
 
-The job summary shows the last stage reached and the investigation and repair call counts for each issue. The JSON report also splits out investigation sandbox calls and nonzero exits. Subtract these from the task totals to get repair counts. Workspace resumes and sandbox timeouts cover both turns.
+The daily job selects one fixed issue and 19 rotating issues. Weekly runs use the entire [eligible Django subset](../../tests/support/execution/repositories.py). The [pinned public data](../../tests/support/execution/advanced.py) supplies the problem statement, base commit, hidden patch, reference solution and both test lists. Selection requires compatible Python fixtures, named test cases and reproducible before-and-after checks. The subset is a local integration measure, not a leaderboard submission.
 
-The [eight selected issues](../../tests/support/execution/repositories.py) come from the same pinned SWE-bench Verified revision as the execution job. They include every issue in that revision rated over four hours. Those ratings are estimates of human effort.
+A private Bot gets the original issue with a source snapshot and its existing tests. The Bot investigates, edits, verifies and delivers a patch in one turn using the same execution runner and tool policy. Only Django Python sources are eligible. The harness checks the proposal on a clean copy, approves it only if it applies, and compares the delivered bytes with the proposal.
 
-| Repository issue | Work | Upstream checks |
-| --- | --- | --- |
-| [Xarray 6992](https://github.com/pydata/xarray/pull/6992) | Preserve consistent coordinates and indexes across reset and group operations | All 12 failing cases plus adjacent index behavior, 32 passes and one skip |
-| [Sphinx 7590](https://github.com/sphinx-doc/sphinx/pull/7590) | Parse C++ user-defined literals | 25 C++ domain tests |
-| [SymPy 13878](https://github.com/sympy/sympy/pull/13878) | Provide explicit cumulative distributions when integration is inconclusive | 59 continuous distribution tests, excluding four upstream expected failures |
-| [Django 13344](https://github.com/django/django/pull/13344) | Handle asynchronous middleware | 13 middleware tests |
-| [Django 13449](https://github.com/django/django/pull/13449) | Fix decimal window functions on SQLite | 50 window tests |
-| [Django 14631](https://github.com/django/django/pull/14631) | Keep disabled field initial values consistent during form cleaning | 120 form tests |
-| [Django 15629](https://github.com/django/django/pull/15629) | Propagate database collations to foreign keys | 123 migration tests |
-| [Django 16560](https://github.com/django/django/pull/16560) | Support custom validation codes on constraints | 78 constraint tests |
-
-The Bot sees the original issue, a source snapshot and existing tests. The snapshot includes the project package and selected test assets. A compatibility file restores six legacy collections aliases for SymPy on Python 3.12. The grader keeps the new tests and upstream solution separate. For each issue the controls must reproduce a named failure on the base version and pass with the reference patch before credentials are used.
-
-1. Investigate in a fresh conversation. The first turn must complete a sandbox command and return a nonempty diagnosis. The harness rejects delivery attempts during investigation. Reaching the second turn measures progress only.
-2. Start the repair from a new copy of the snapshot. In each turn the Bot opens the attached archive with `workspace_zip=1` and uses `workspace=task` to keep edits within that turn. Each shell starts at the checkout root and needs its own `PYTHONPATH="$PWD"`.
-3. Generate `fix.patch` as a private draft and use `source_artifact_id` to submit it for approval. The harness checks the proposed bytes on a clean public snapshot before approval. It downloads the approved file and checks that the bytes still match. Only then does the grader apply it alongside the hidden tests. Only changes to Python sources under the package are applied, excluding tests and conftest files. A point requires a successful test run and the expected suite size.
+The [grader](../../tests/support/execution/verified-tests.py) applies hidden tests only in a fresh sandbox. It records individual results for every listed FAIL_TO_PASS and PASS_TO_PASS test. Missing tests and skipped cases cannot earn credit. The unmodified checkout must fail the expected checks, and the reference solution must pass both sets before model calls start. Full credit uses all selected issues as the denominator, even when no patch was delivered.
 
 Read these fields together when investigating a failure.
 
-- `modelFailure` records the SDK failure category when a model request fails. The stage shows whether the failure occurred during investigation, repair or delivery. The report omits provider text.
+- `modelFailure` records the SDK failure category when a model request fails. The stage shows whether the failure occurred during repair or delivery. The report omits provider text.
 - `draftMatch` compares the proposal with private sandbox drafts in the same repair attempt. The values are `matched`, `different` and `none`. This measures byte equality. It cannot establish how the Bot supplied the text. An inline patch remains eligible.
 - `patch.status` distinguishes an empty patch, failed application, no eligible source changes, clean application and harness errors. The preflight uses the grader's path filters and reports a file count on success. It never gives the Bot feedback or another attempt.
 - `deliveryMatch` checks the downloaded file against the approved bytes. A mismatch fails the job. A clean patch can still fail regression tests.
-
-[The suites](../../tests/support/execution/repositories.mjs) use selected upstream tests on Linux. Django totals include upstream skips. Xarray covers the affected index operations. Results do not certify every platform, optional dependency or test in SWE-bench. Review invalid patches, missing deliveries and regressions separately. Actions warns on unresolved issues. The repository score has no minimum pass threshold while establishing a baseline. The job fails on infrastructure errors, unexpected writes, exhausted budgets, timeouts or no completed investigations.
 
 ## Execution score
 
@@ -92,7 +75,7 @@ Before loading credentials, the control test runs 40 reference and 40 deliberate
 test -n "$LLMBOTS_API_KEY" && DEEPSEEK_MODEL=deepseek-flash node --test tests/live/execution-benchmark.mjs
 ```
 
-### Run the repository job
+### Run SWE-bench Verified
 
 Use the same workspace dependencies, PyArrow and Python environment as above. Use a disposable Docker host for the repository job. It extends the default sandbox image with fixed project dependencies for both the Bot and the grader. Rebuild the default image for the execution job.
 
@@ -107,7 +90,7 @@ test -n "$LLMBOTS_API_KEY" && DEEPSEEK_MODEL=deepseek-flash node --test tests/li
 
 ## Operating limits
 
-- Each repository task uses one Bot, two turns and at most 40 minutes. Three tasks can run concurrently. The server allows 40 model admissions for investigation and 40 for repair, including helper calls. Across all eight issues this allows up to 640 model admissions. The execution job allows at most 590. There is no shared daily limit. The cap bounds calls, not token cost.
+- Each Verified issue uses one Bot, one turn and at most 16 minutes. Two tasks can run concurrently. The server allows 40 model admissions per task.
 
 - Runs on main at 20:17 UTC or by manual dispatch. The execution job starts four concurrent conversations with a fresh database and at most 59 turns. Each turn allows ten model admissions, including helper calls. The Bot instructions request no preamble to save one call on deep replies. Agent Core limits the loop to nine iterations to leave space for a helper call. The advanced set starts first. Allow 15 minutes for each 2800+ contest task and ten minutes for each other task, including grading. No retries of failed tasks.
 - The model receives only the current task and its files. The harness resolves one matching tool, filename, Bot and run per turn. Both code execution and grading use disposable containers with networking disabled. Contest submissions have five seconds per input and 90 seconds per problem. All remaining Python graders use the standard 14-second limit.

@@ -8,23 +8,23 @@ Hyperbot hosts its CI dashboard on this repository's GitHub Pages site. The Acti
 
 The site refreshes after main-branch CI, trusted integration, execution nightly and GAIA nightly runs, and hourly for Issue and PR updates. The dashboard UI is in English, and the Timeline tab and the Overview 14-day lane chart have been removed; CI runs grouped by lane remain on the CI tab. The E2E tab shows Chat and Task browser test results with elapsed time measured around each suite. The ST tab shows sandbox and desktop system test results.
 
-The final patch, `nightly-evidence.patch`, controls how the site presents recent runs. The overview reads the latest attempt for each execution job. A missing score stays unavailable even if a previous run scored. The CI page lists the latest completed scheduled integration and GAIA gate reports separately and links to both runs. A missing report is unknown. The lane chart pages through each workflow back to the first local midnight in its 30-day window, up to 40 pages per workflow. Partial collection is labeled. Workflow health uses a separate recent sample. Release validation matches the release candidate workflow by full commit SHA.
+The third patch, `nightly-evidence.patch`, controls how the site presents recent runs. The overview reads the latest attempt for each execution job. A missing score stays unavailable even if a previous run scored. The CI page lists the latest completed scheduled integration and GAIA gate reports separately and links to both runs. A missing report is unknown. The lane chart pages through each workflow back to the first local midnight in its 30-day window, up to 40 pages per workflow. Partial collection is labeled. Workflow health uses a separate recent sample. Release validation matches the release candidate workflow by full commit SHA.
 
 The E2E tab also shows the last seven UTC days of reported HX and HB scenarios from scheduled trusted integration runs. Product and SDK fixtures, real Linux desktops and live model checks are labeled separately. The last reported result per scenario per day counts once. Missing and skipped results do not enter the pass rate. The collector uses the joined product and SDK reports to avoid counting the same case again in Chat or local reports.
 
 Coverage lists linked test suites separately from V8 measurements. The build checks the local checkout for colocated suites, direct workspace imports and known Python and dynamic plugin entry points. Expand a file count to inspect the evidence. This scan cannot prove that code ran or find every indirect dependency. A missing link or measurement is unknown. Measured 0% means the report included executable lines with no hits.
 Coverage uses the LCOV report from successful unit and SDK system tests on `main`, scoped to the JavaScript files under `packages/**/dist/` included by V8.
 
-The eight public banks in the daily sample cover 590 questions across three workflows. The weekly pass covers 2,903. Both counts exclude repository, execution and product regression checks.
+The nine public banks in the daily sample cover 590 questions across three workflows. The weekly pass covers 2,961. Both counts exclude the mixed execution bank and product regression checks.
 
 Nightly Bench separates daily samples from weekly full runs in the latest 12 scheduled workflow runs. The dashboard workflow applies the base patch first, then `benchmark-rotation.patch` against the same pinned upstream tree. After reruns only the latest attempt qualifies. Missing artifacts have no score.
 
 | Family | Daily selection | Sunday in China |
 | --- | --- | --- |
-| Long tasks and tools | τ² 26, AppWorld 72, MCP-Atlas 6 | 40, 168, 7 |
-| Memory and context | LongMemEval_S 168 across seven categories, LoCoMo 200 | 500, 1,986 |
-| Research and reasoning | GAIA 2023 validation 99, AssistantBench 16 | 165, 33 |
-| Engineering and delivery | Terminal-Bench 3, four repository issues, category samples from the execution bank | 4, 8, 58 |
+| Long tasks and tools | τ² 26, AppWorld 72, MCP-Atlas 20 | 40, 168, 20 |
+| Memory and context | LongMemEval_S 168 across seven categories, LoCoMo 145 | 500, 1,986 |
+| Research and reasoning | GAIA 2023 validation 99, AssistantBench 20 | 165, 33 |
+| Engineering and delivery | Terminal-Bench 20, SWE-bench Verified 20, category samples from the execution bank | 20, 29, 58 |
 | Product regression checks | Two adapted long-horizon fixtures per domain on each arm, 13 GAIA-inspired browser checks, 72 synthetic memory checks | 15 per arm, 90, 115 |
 
 Public task performance and product regression checks serve different decisions. Keep the 42 published execution tasks separate from the 16 local delivery, coding and approval checks. The adapted long-horizon suite compares continuation on and off, duplicate writes, steering, recovery and progress. GAIA-inspired browser tests cover product interactions. Each daily sample rotates one case per interaction type, including clarification and denial. The ten standalone reasoning prompts remain available locally. Synthetic memory keeps all 50 capture inputs as prerequisites for recall. The 85 deterministic state cases run in unit CI only.
@@ -33,10 +33,12 @@ The six public banks show the median time to the first substantive update, the l
 
 Use the [bank guide](../docs/benchmarks/public-banks.md) for eligible splits and scoring differences. No combined score across suites is calculated.
 
-**Task execution**, **Repository repairs**, and **Long-horizon tasks** (τ²-bench, AppWorld, and Terminal-Bench 2.0) show separate scores from the latest 12 scheduled `execution-nightly.yml` runs on the default branch. Each refresh reads existing `execution-first-pass`, `repository-first-pass`, and `long-horizon-first-pass` artifacts, including runs before the dashboard integration (missing reports render as pending/dashes). Long-horizon tasks surface overall pass rate, per-track breakdown, `continuation-on` vs `continuation-off` comparison, average continuation rounds, duplicate writes, and progress quality. History shows local time and links to each run and commit. After a rerun, only reports from the latest attempt qualify. Missing or expired reports appear as dashes. The [suite guide](../docs/benchmarks/execution.md) explains the overlapping subsets.
+**Task execution**, **SWE-bench Verified**, and **Long-horizon tasks** (τ²-bench, AppWorld, and Terminal-Bench 2.0) show separate scores from the latest 12 scheduled `execution-nightly.yml` runs on the default branch. Each refresh reads existing `execution-first-pass`, `swebench-first-pass`, and `long-horizon-first-pass` artifacts, including runs before the dashboard integration (missing reports render as pending/dashes). Long-horizon tasks surface overall pass rate, per-track breakdown, `continuation-on` vs `continuation-off` comparison, average continuation rounds, duplicate writes, and progress quality. History shows local time and links to each run and commit. After a rerun, only reports from the latest attempt qualify. Missing or expired reports appear as dashes. The [suite guide](../docs/benchmarks/execution.md) explains the overlapping subsets.
 
 The **CI** tab displays Hyperbot's `L0–L5` tier model and PR vs merge-queue split: ordinary pull requests run fast `L0–L1` checks (add the `full-ci` PR label for full `L0–L3` on a PR), while the **Merge Queue** (`merge_group`) and `main` pushes run the full `L0–L3` gate summarized by `Hyperbot required checks`. Nightly workflows cover `L4` trusted integration and `L5` GAIA/execution benchmarks; release runs cover `L5` release verification.
 
 The **E2E** and **ST** tabs also surface the repository's `UT / ST / E2E-server / E2E-client / DFX` test taxonomy and `L0–L5` tier counts from `tests/support/test-catalog.json`.
 
 Edit `board-config.json` to change how Hyperbot workflows are classified. `hyperbot-dashboard.patch` adds Hyperbot's reports and English UI to the upstream view. To update the upstream, change its pinned commit in `.github/workflows/dashboard.yml`, rebase the patch onto that revision, and check the pull request's Dashboard build before deploying.
+
+The fourth patch, `swebench.patch`, gives the Verified Django subset a separate series. The old two-turn repository series remains accessible at `?suite=repository#bench`. New results are collected only from scheduled runs on the default branch.
