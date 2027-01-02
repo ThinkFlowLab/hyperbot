@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import roomPrompts from "../../packages/agent-core/worker/room-prompts.json" with { type: "json" };
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { answer, modelTurn, nativeProduct } from "../../apps/chat/test/advanced-product-native-fixture.mjs";
 
@@ -64,6 +65,7 @@ test("a group answer survives a host tool pause once, with the original speakers
   await client.setBotTool(bot.id, "get_utc_time", true);
   const group = await client.createGroup("Launch");
   await client.addGroupMember(group.id, "bot", bot.id);
+  await client.updateGroupSettings(group.id, { botRole: { botId: bot.id, label: "Launch coordinator" } });
   for (const input of ["Plan a launch for Kestrel-17.", "Please do."]) {
     const { runs: [run] } = await client.postGroupMessage(group.id, { input, mentionedBotIds: [bot.id] }, randomUUID());
     const result = await client.waitForRun(run.id, undefined, t.signal);
@@ -72,6 +74,11 @@ test("a group answer survives a host tool pause once, with the original speakers
   assert.equal(calls.length, 3);
   assert(calls[2].some(m => m.role === "tool"));
   for (const messages of calls.slice(1)) {
+    const system = messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    assert.ok(system.includes(roomPrompts.ROOM_VOICE), "missing group reply instructions");
+    assert.ok(system.includes(roomPrompts.ROOM_ROLE), "missing role instructions");
+    assert.ok(!system.includes("Launch coordinator"));
+    assert.equal(messages.filter(m => m.role === "user" && m.content.includes("Launch coordinator")).length, 1);
     assert.equal(messages.filter(m => m.role === "user" && m.content.includes("Kestrel-17")).length, 1);
     assert.equal(messages.filter(m => m.role === "assistant" && m.content === "Shall I check the time for the launch?").length, 1);
     assert.equal(messages.filter(m => m.role === "user" && m.content === "Please do.").length, 1);

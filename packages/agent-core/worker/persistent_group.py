@@ -180,12 +180,14 @@ def install_host_participation():
 # Resolve the audience before marking the provisional speaker as assigned.
 _room_prompts = json.loads(Path(__file__).with_name("room-prompts.json").read_text(encoding="utf-8"))
 ROOM_CHOICE = _room_prompts["ROOM_CHOICE"]
-ROOM_VOICE = _room_prompts["ROOM_VOICE"]
-ROOM_ROLE = _room_prompts["ROOM_ROLE"]
-OPEN_TURN = _room_prompts["OPEN_TURN"]
-JOINT_TURN = _room_prompts["JOINT_TURN"]
 SCHEDULED_TURN = _room_prompts["SCHEDULED_TURN"]
 INVITED_TURN = _room_prompts["INVITED_TURN"]
+
+
+def room_reply_prompt(keys):
+    """Only local instructions can enter a resumed turn's system prompt."""
+    return " ".join(_room_prompts[k] for k in keys
+                    if k in ("ROOM_VOICE", "OPEN_TURN", "JOINT_TURN", "ROOM_ROLE"))
 
 
 def round_evidence(snapshot):
