@@ -743,7 +743,8 @@ test("discovery uses audited reads, bounded connector diagnostics and conservati
       async execute({ runId, input, tools }) {
         assert(tools.some(tool => tool.name === input));
         return { protocol: 1, runId, continuation: "fixture", tools: [
-          { interruptId: "test", callId: "test", name: input, parameters: {} },
+          { interruptId: "test", callId: "test", name: input, parameters: input === "read_github_tool"
+            ? { slug: read, arguments: { owner: secret } } : {} },
         ] };
       },
       async resume(runId, _, replies) { return { protocol: 1, runId, output: replies[0].content }; },
@@ -755,6 +756,13 @@ test("discovery uses audited reads, bounded connector diagnostics and conservati
   const link = await client.connectToolkit("github");
   const { connectionId } = await client.connectionLinkStatus(link.id);
   const bot = await client.createBot("Reader", "Use the requested GitHub tool.");
+  const chat = await client.createConversation(bot.id);
+  const indirect = await client.sendMessage(chat.id, "read_github_tool", randomUUID());
+  const hint = await client.waitForRun(indirect.id, undefined, AbortSignal.timeout(5000));
+  const failure = JSON.parse(hint.output);
+  assert.equal(failure.upstream_code, "callDirectly");
+  assert.ok(failure.upstream_reason.includes(read));
+  assert.ok(!hint.output.includes(secret));
   const policy = new Map([["github", { authConfigId: publicConnectorAuthConfigId, tools: { [read]: "write" } }]]);
   const restricted = new ComposioProvider(store, transport, policy, url, undefined, undefined, true);
   const legacy = await restricted.toolDefinition(store.connections.account(connectionId), read, {});
@@ -777,6 +785,7 @@ test("discovery uses audited reads, bounded connector diagnostics and conservati
     assert.equal(result.state, "succeeded");
     const receipt = JSON.parse(result.output);
     assert.equal(receipt.error, "tool_read_failed");
+    if (!i) assert.match(receipt.upstream_reason, /403 Forbidden/);
     assert.equal(receipt.upstream_code, ["403", "timeout", "upstream_failure"][i]);
     assert(!result.output.includes(secret));
   }

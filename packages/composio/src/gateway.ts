@@ -514,6 +514,9 @@ export class ComposioProvider implements ConnectorGateway {
         const content = JSON.stringify({ slug: matches[0], callWith, parameters: schema.parameters });
         return async () => ({ content: (transport.redact?.(content) ?? content).slice(0, 16000).toWellFormed() });
       }
+      if (definition === read && toolkit === "github" && tools.includes(slug) && githubReads.has(slug)) {
+        throw new ToolReadFailed("Call " + slug + " directly with its own inputs instead of read_github_tool.", "callDirectly");
+      }
       if (!tools.includes(slug) || (toolkit === "github" && githubReads.has(slug)) || !isObject(input.arguments)) {
         this.discovered.delete(JSON.stringify([tool.binding, context.botId, context.appId, slug]));
         throw new Error("Connected tool unavailable");
