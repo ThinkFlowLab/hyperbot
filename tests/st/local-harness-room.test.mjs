@@ -153,15 +153,15 @@ test("local scheduling cannot expand a directed request or duplicate an explicit
   assert.equal((await turns()).filter(t => t.turn.new_message).length, 2);
 });
 
-test("a stalled local judgment falls back to one speaker and preserves the next exchange", async t => {
+test("a stalled local judgment leaves the room quiet and preserves the next exchange", async t => {
   const { ask, turns, bots } = await room(t);
-  assert.deepEqual(await ask("Hi", "stall", replies), ["One"]);
+  assert.deepEqual(await ask("Hi", "stall", replies), []);
   assert.deepEqual(await ask("Someone else?", { ...all, audience: "SELECT", botIds: [bots[1].id] }, replies), ["Two"]);
   const routes = (await turns()).filter(t => t.turn.new_message);
   assert.deepEqual(routes[1].turn.last_exchange, {
-    spoke_ids_in_order: [bots[0].id], did_not_speak_ids: [bots[1].id, bots[2].id],
+    spoke_ids_in_order: [], did_not_speak_ids: bots.map(bot => bot.id),
   });
-  assert.deepEqual(routes[1].turn.history.at(-1), { from: "Codex", kind: "bot", botId: bots[0].id, text: "One" });
+  assert.equal(routes[1].turn.history.at(-1).text, "Hi");
   assert.equal(Object.hasOwn(routes[1].turn.history[0], "botId"), false);
 });
 
@@ -222,13 +222,16 @@ test("participation decisions cannot contradict the selected audience", () => {
   assert.deepEqual(route("respond", select), ["b"]);
   assert.deepEqual(route("intervene", select), ["b"]);
   assert.equal(route("ignore", quiet), "NONE");
+  assert.equal(route("ignore", { ...quiet, confidence: "low" }), "NONE");
+  assert.equal(route("ignore", { ...quiet, confidence: "low" }, true), undefined);
+  assert.equal(route("respond", { ...quiet, confidence: "low" }), undefined);
   assert.equal(route("respond", quiet), undefined);
   assert.equal(route("ignore", select), undefined);
   assert.equal(route("intervene", select, true), undefined);
   assert.equal(route([], quiet), undefined);
 });
 
-test("local rooms can skip peer chat only with a valid high-confidence silent decision", async t => {
+test("local rooms honor valid silent decisions at either confidence level", async t => {
   const { ask, turns, bots } = await room(t);
   const quiet = { ...all, audience: "NONE", participation: "silent", intent: "log" };
   assert.deepEqual(await ask("For the archive only. Leave this unanswered.", quiet, replies), []);
@@ -236,7 +239,7 @@ test("local rooms can skip peer chat only with a valid high-confidence silent de
   assert.deepEqual(await ask("Sam and I have already booked the table.", {
     ...quiet, decision: "ignore", intent: "peer update",
   }, replies), []);
-  assert.deepEqual(await ask("Question?", { ...quiet, confidence: "low" }, replies), ["One"]);
+  assert.deepEqual(await ask("Question?", { ...quiet, confidence: "low" }, replies), []);
   assert.deepEqual(await ask("Continue", { ...quiet, botIds: [bots[0].id] }, replies), ["One"]);
   assert.deepEqual(await ask("Discuss this.", quiet, replies, [], "collaborate"), ["One"]);
   assert.deepEqual(await ask("Record it.", quiet, replies, [bots[1].id], "selected"), ["Two"]);

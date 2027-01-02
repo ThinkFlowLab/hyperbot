@@ -61,7 +61,7 @@ export function roomChoicePrompt(audience: RoomAudience, messages: RoomHistory) 
 export function roomChoice(answer: string, audience: RoomAudience, messages: RoomHistory = []): "ALL" | "NONE" | string[] | undefined {
   let choice;
   try { choice = JSON.parse(answer); } catch { return; }
-  if (choice?.confidence !== "high" || typeof choice.intent !== "string" || !choice.intent.trim()) return;
+  if (typeof choice?.intent !== "string" || !choice.intent.trim()) return;
   // Older selectors only return an audience. A decision cannot override it.
   if (Object.hasOwn(choice, "decision")) {
     const allowed = choice.audience === "NONE" ? ["ignore"]
@@ -70,6 +70,9 @@ export function roomChoice(answer: string, audience: RoomAudience, messages: Roo
   }
   const ids = choice.botIds;
   if (!Array.isArray(ids)) return;
+  if (choice.audience === "NONE" && choice.participation === "silent" && !ids.length && !audience.collaborate
+      && (choice.confidence === "high" || choice.confidence === "low")) return "NONE";
+  if (choice.confidence !== "high") return;
   if (choice.audience === "RESUME") {
     const index = choice.historyIndex;
     if (choice.decision !== "respond" || choice.participation !== "individual" || ids.length
@@ -78,7 +81,6 @@ export function roomChoice(answer: string, audience: RoomAudience, messages: Roo
     if (entry?.authorKind !== "bot" || !entry.botId || !audience.botIds.includes(entry.botId)) return;
     return [entry.botId];
   }
-  if (choice.audience === "NONE" && choice.participation === "silent" && !ids.length && !audience.collaborate) return "NONE";
   if (choice.audience === "ALL" && !ids.length && audience.collaborate && choice.participation === "collective") return "ALL";
   if (choice.audience !== "SELECT" || !ids.length
       || (choice.participation !== "collective" && (choice.participation !== "individual" || ids.length > 1))

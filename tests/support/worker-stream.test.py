@@ -1516,7 +1516,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 (advice(decision="respond", **select), ["b"]),
                 (advice(), "NONE"),
                 (advice(decision="ignore"), "NONE"),
-                (advice(confidence="low"), None),
+                (advice(confidence="low"), "NONE"),
+                (advice(decision="ignore", confidence="low"), "NONE"),
+                (advice(decision="respond", confidence="low"), None),
+                (advice(confidence="unknown"), None),
                 (advice(botIds=["b"]), None),
                 (advice(participation="individual"), None),
                 (advice(decision="respond"), None),
@@ -1532,8 +1535,18 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             for response in (advice(), advice(decision="intervene", **select)):
                 invoke.return_value = response
                 self.assertIsNone(await room_choice(snapshot, model, host, "a"))
-            # No cooldown gate. An immediate follow-up still gets a routing call.
             snapshot["openFloor"]["collaborate"] = False
+            from model_budget import HelperBudgetDenied
+            invoke.side_effect = HelperBudgetDenied()
+            self.assertIsNone(await room_choice(snapshot, model, host, "a"))
+            invoke.side_effect = asyncio.CancelledError()
+            with self.assertRaises(asyncio.CancelledError):
+                await room_choice(snapshot, model, host, "a")
+            for error in (TimeoutError(), RuntimeError("unavailable")):
+                invoke.side_effect = error
+                self.assertEqual(await room_choice(snapshot, model, host, "a"), "NONE")
+            invoke.side_effect = None
+            # No cooldown gate. An immediate follow-up still gets a routing call.
             invoke.return_value = advice(decision="respond", **select)
             for gap in (1, 7, 8):
                 snapshot["messages"] = [dict(authorKind="bot", authorId="a", authorName="One", text="Done")] + [

@@ -228,7 +228,7 @@ def last_bot_exchange(messages):
 
 
 async def room_choice(snapshot, model, host, current_bot_id):
-    from model_budget import MeteredModel
+    from model_budget import HelperBudgetDenied, MeteredModel
     from reply_pacing import fast_model_config
 
     message = snapshot["openFloor"]
@@ -270,11 +270,18 @@ async def room_choice(snapshot, model, host, current_bot_id):
         async with timeout(4):
             answer = await judge.invoke([{"role": "system", "content": ROOM_CHOICE},
                                          {"role": "user", "content": json.dumps(state, ensure_ascii=False)}], tools=None)
-        choice = json.loads(answer.content)
+    except HelperBudgetDenied:
+        # Keep the reserved answer call available when no routing call was admitted.
+        return None
     except Exception:
+        # The host must still accept quietRoom for this untouched automatic turn.
+        return None if message.get("collaborate") else "NONE"
+    try:
+        choice = json.loads(answer.content)
+    except (AttributeError, TypeError, ValueError, RecursionError):
         return None
     if (getattr(answer, "tool_calls", None) or not isinstance(choice, dict)
-            or choice.get("confidence") != "high" or not isinstance(choice.get("intent"), str)
+            or not isinstance(choice.get("intent"), str)
             or not choice["intent"].strip()):
         return None
     # Older selectors only return an audience. A decision cannot override it.
@@ -287,6 +294,11 @@ async def room_choice(snapshot, model, host, current_bot_id):
     selected = choice.get("botIds")
     if not isinstance(selected, list):
         return None
+    if (choice.get("audience") == "NONE" and choice.get("participation") == "silent"
+            and not selected and not message.get("collaborate") and choice.get("confidence") in ("high", "low")):
+        return "NONE"
+    if choice.get("confidence") != "high":
+        return None
     if choice.get("audience") == "RESUME":
         index = choice.get("historyIndex")
         if (choice.get("decision") != "respond" or choice.get("participation") != "individual"
@@ -295,9 +307,6 @@ async def room_choice(snapshot, model, host, current_bot_id):
         # History only carries IDs of currently eligible Bot authors.
         author = history[index].get("botId")
         return [author] if author and author != current_bot_id else None
-    if (choice.get("audience") == "NONE" and choice.get("participation") == "silent"
-            and not selected and not message.get("collaborate")):
-        return "NONE"
     if choice.get("audience") == "ALL" and not selected and choice.get("participation") == "collective":
         return "ALL" if message.get("collaborate") else None
     if (choice.get("audience") != "SELECT" or not selected

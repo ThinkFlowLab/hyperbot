@@ -401,9 +401,16 @@ test("an automatic room can stay quiet through peer chat and answer the next ope
       assert.equal(prompt, roomPrompts.ROOM_CHOICE);
       const state = JSON.parse(body.messages.at(-1).content);
       decisions.push(state);
-      const quiet = decisions.length === 1;
+      if (decisions.length === 4) {
+        return new Promise(resolve => {
+          const timer = setTimeout(() => resolve(answer("late decision")), 5000);
+          timer.unref();
+        });
+      }
+      const quiet = decisions.length <= 2;
       return answer(JSON.stringify({
-        decision: quiet ? "ignore" : "respond", intent: quiet ? "peer update" : "calculate", confidence: "high",
+        decision: quiet ? "ignore" : "respond", intent: quiet ? "peer update" : "calculate",
+        confidence: decisions.length === 2 ? "low" : "high",
         participation: quiet ? "silent" : "individual", audience: quiet ? "NONE" : "DEFAULT", botIds: [],
       }));
     }
@@ -427,10 +434,19 @@ test("an automatic room can stay quiet through peer chat and answer the next ope
   assert.equal((await send(update, key)).id, silent.id);
   assert.equal(replies, 0);
   assert.deepEqual((await client.listGroupMessages(group.id)).map(m => m.text), [update]);
+  const acknowledgement = "我也收到了。";
+  await send(acknowledgement);
+  assert.equal(replies, 0);
   const question = "提前十五分钟到是几点？";
   assert.equal((await send(question)).output, "14:45");
-  assert.deepEqual(decisions.map(d => d.new_message.text), [update, question]);
-  assert(decisions[1].history.some(m => m.text === update));
+  assert.deepEqual(decisions.map(d => d.new_message.text), [update, acknowledgement, question]);
+  assert(decisions[2].history.some(m => m.text === update));
+  const timeoutKey = randomUUID();
+  const pending = "大家都知道了。";
+  const timedOut = await send(pending, timeoutKey);
+  assert.equal((await send(pending, timeoutKey)).id, timedOut.id);
+  assert.equal(decisions.length, 4);
+  assert.equal((await client.listGroupMessages(group.id)).at(-1).text, pending);
   assert.equal(replies, 1);
 });
 
