@@ -1,9 +1,10 @@
 """Group history port for a single Hyperbot run and its original message cutoff."""
 
 from asyncio import timeout
-from hashlib import sha256
 import json
 from pathlib import Path
+
+import httpx
 
 from openjiuwen.core.foundation.llm import AssistantMessage, UserMessage
 from openjiuwen.harness.persistent_agent.schema.integration import (
@@ -12,7 +13,6 @@ from openjiuwen.harness.persistent_agent.schema.integration import (
 from openjiuwen.harness.persistent_agent import (
     GroupMessage, GroupMessagesResult, GroupMessageSearchResult, InvocationRef,
 )
-from openjiuwen.harness.persistent_agent.schema.context import GroupMessageSearchHit
 
 
 def native_message(message):
@@ -20,6 +20,7 @@ def native_message(message):
         message_id=message["id"], sender_id=message["authorId"], sender_name=message["authorName"],
         sender_kind="agent" if message["authorKind"] == "bot" else "human", received_at=message["at"],
         text=message["text"], mention_ids=tuple(message["mentionedBotIds"]),
+        reply_to=message.get("replyToMessageId"), queued_request=message.get("queuedRequest", False),
         attachment_refs=tuple(file["id"] for file in message.get("artifacts", ())),
     )
 
@@ -30,6 +31,7 @@ class HostGroupChat:
         self.group_id = group_id
         self.background = None
         self.assignment = None
+        self.message_context = True
 
     def attribute_dialogue(self, session, bot_id):
         """Project the current Bot's own public turns into Core's temporary window."""
@@ -64,7 +66,20 @@ class HostGroupChat:
         }}})
 
     async def snapshot(self, *, deliveries=False):
-        data = await self.host.call("group", includeDeliveries=True, includeProjectRefs=True) if deliveries else await self.host.call("group")
+        options = {"includeDeliveries": True, "includeProjectRefs": True} if deliveries else {}
+        if self.message_context:
+            options["includeMessageContext"] = True
+        try:
+            data = await self.host.call("group", **options)
+        except httpx.HTTPStatusError as exc:
+            # During a rolling upgrade a v1 host can reject the optional field.
+            # Retry this read only on a schema rejection, never on a lost grant.
+            if (not self.message_context or exc.response.status_code != 400
+                    or exc.response.json() != {"error": "invalid_agent_state"}):
+                raise
+            self.message_context = False
+            options.pop("includeMessageContext")
+            data = await self.host.call("group", **options)
         if data["groupId"] != self.group_id:
             raise ValueError("Group context does not match the active execution")
         return data
@@ -95,40 +110,12 @@ class HostGroupChat:
         return result
 
     async def search_messages(self, execution, query):
-        data = await self.snapshot()
-        invocation = InvocationRef.from_execution(execution).model_dump()
-        if (any(group != self.group_id for group in query.group_ids)
-                or any(name.casefold() != data["name"].casefold() for name in query.group_names)
-                or any(platform != "hyperbot" for platform in query.platforms)):
-            return GroupMessageSearchResult(**invocation, status="forbidden", query_complete=False,
-                                            reason="The requested scope is outside this run's group window.")
-        terms = tuple(term.casefold() for term in query.search_terms)
-        messages = []
-        for item in data["messages"]:
-            message = native_message(item)
-            if query.sender_id and message.sender_id != query.sender_id:
-                continue
-            if (query.since and message.received_at < query.since) or (query.until and message.received_at > query.until):
-                continue
-            if terms and not any(term in (message.text or "").casefold() for term in terms):
-                continue
-            messages.append(message)
-        messages.sort(key=lambda message: (-message.received_at.timestamp(), message.message_id))
-
-        key = sha256(f"{execution.request_id}:{query.model_dump_json(exclude={'cursor'})}".encode()).hexdigest()[:24]
-        if query.cursor is not None:
-            boundary = next((index for index, message in enumerate(messages)
-                             if query.cursor == f"{key}:{message.message_id}"), None)
-            if boundary is None:
-                return GroupMessageSearchResult(**invocation, status="unavailable", query_complete=False,
-                                                reason="Search cursor does not match this run and query.")
-            messages = messages[boundary + 1:]
-        hits = tuple(GroupMessageSearchHit(group_id=self.group_id, group_name=data["name"], platform="hyperbot",
-                                          message_ref=message.message_id, message=message) for message in messages[:query.limit])
-        if len(messages) > query.limit:
-            return GroupMessageSearchResult(**invocation, status="incomplete", hits=hits, query_complete=False,
-                                            next_cursor=f"{key}:{hits[-1].message_ref}", reason="More matches remain in this window.")
-        return GroupMessageSearchResult(**invocation, status="found" if hits else "empty", hits=hits, query_complete=True)
+        # Core requires this port method even when the host only supplies recent context.
+        # A stale tool call must not read the window or bypass session-search grants.
+        return GroupMessageSearchResult(
+            **InvocationRef.from_execution(execution).model_dump(), status="unavailable", query_complete=False,
+            reason="Native group search is disabled.",
+        )
 
 
 def install_host_participation():

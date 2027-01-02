@@ -199,6 +199,7 @@ test("text-only room turns omit host tools and bind short upstream results to th
   await post({ input: "Write then check. No tools.", replyOptions: { toolMode: "text" }, mentionedBotIds: [a.id, b.id], replyMode: "sequential" });
   await post({ input: "Continue", audience: "collaborate", mentionedBotIds: [a.id] });
   assert.equal(calls.length, 4);
+  assert(calls.every(call => !call.tools.includes("search_group_messages")));
   assert(calls[0].tools.includes("delegate"));
   assert(calls[3].tools.includes("delegate"));
   for (const call of calls.slice(1, 3)) {
@@ -282,4 +283,66 @@ test("ordered group replies and quote follow-ups use the answer calls without ex
     relayCalls: ["enabled", "enabled", "enabled"], quoteCalls: ["enabled"],
     standalone: ["enabled"], attachment: ["enabled"],
   });
+});
+
+test("group history uses only granted session tools and keeps recent context when memory is paused", { timeout: 60_000 }, async t => {
+  let paused = false;
+  const calls = [], search = { query: "orchid", limit: 1 };
+  const { client, address } = await nativeProduct(t, body => {
+    if (body.messages.some(m => m.role === "system" && m.content.startsWith("Write a brief opening line"))) return answer("");
+    const { call, results } = modelTurn(body);
+    const tools = new Map(body.tools.map(({ function: tool }) => [tool.name, tool.description]));
+    const seen = new Map(results.map(m => [m.tool_call_id, JSON.parse(m.content)]));
+    calls.push({ tools, seen, messages: body.messages });
+    if (paused) return answer("Recent context only.");
+    if (!seen.has("first")) return call("first", "search_sessions", search);
+    if (!seen.has("next")) return call("next", "search_sessions", { ...search, offset: seen.get("first").next_offset });
+    if (!seen.has("read")) return call("read", "read_session_turn", { id: seen.get("first").turns[0].id });
+    return answer("done");
+  });
+  const bot = await client.createBot("Examiner", "Check group notes.");
+  const group = await client.createGroup("Archive");
+  await client.addGroupMember(group.id, "bot", bot.id);
+  const service = await client.createServicePrincipal("Log", (await client.currentUser()).id);
+  const feeder = await client.createApplication("Log feed", ["groups"]);
+  await client.addGroupMember(group.id, "user", service.id);
+  const feed = new HyperbotClient(address, await client.issueAppCredential(feeder.id, service.id));
+  const post = async (input, extra) => (await feed.postGroupMessage(group.id, { input, ...extra }, randomUUID())).message;
+  const first = await post("Orchid old-entry");
+  const second = await post("Orchid second-entry", { replyToMessageId: first.id });
+  for (let n = 0; n < 36; n++) await post("Other note " + n);
+  const recent = await post("Recent note", { replyToMessageId: second.id });
+  const foreign = await client.createGroup("Another room");
+  await client.postGroupMessage(foreign.id, { input: "Orchid foreign-entry" }, randomUUID());
+  const ask = () => client.postGroupMessage(group.id, {
+    input: "Look up the two records", mentionedBotIds: [bot.id], replyToMessageId: recent.id,
+  }, randomUUID());
+  const { runs: [run] } = await ask();
+  await post("Orchid late-entry");
+  assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "done");
+  const initial = JSON.stringify(calls[0].messages);
+  assert.doesNotMatch(initial, /old-entry|second-entry/);
+  assert.match(initial, new RegExp("回复 " + second.id));
+  for (const { tools } of calls) {
+    assert.ok(tools.has("search_sessions") && tools.has("read_session_turn"));
+    assert.ok(!tools.has("search_group_messages"));
+  }
+  const { seen } = calls.at(-1);
+  assert.equal(seen.get("first").next_offset, 1);
+  const turns = [...seen.get("first").turns, ...seen.get("next").turns];
+  assert.deepEqual(new Set(turns.map(m => m.id)), new Set([first.id, second.id]));
+  assert.equal(turns.find(m => m.id === second.id).replyToMessageId, first.id);
+  assert.equal(seen.get("read").turns[0].id, turns[0].id);
+  assert.doesNotMatch(JSON.stringify(calls), /foreign-entry|late-entry|ignore\|respond\|intervene/);
+
+  paused = true;
+  calls.length = 0;
+  await client.setMemoryUse(bot.id, false);
+  const { runs: [limited] } = await ask();
+  assert.equal((await client.waitForRun(limited.id, undefined, t.signal)).output, "Recent context only.");
+  for (const { tools } of calls) {
+    assert.ok(!tools.has("search_sessions") && !tools.has("read_session_turn") && !tools.has("search_group_messages"));
+  }
+  assert.match(JSON.stringify(calls[0].messages), /Recent note/);
+  assert.doesNotMatch(JSON.stringify(calls), /Orchid (old-entry|second-entry|foreign-entry)/);
 });

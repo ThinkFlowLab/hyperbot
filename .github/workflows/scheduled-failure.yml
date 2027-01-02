@@ -2,7 +2,7 @@ name: Track scheduled failures
 
 on:
   workflow_run:
-    workflows: [Hyperbot Dashboard, Hyperbot GAIA nightly, Hyperbot trusted integration]
+    workflows: [Hyperbot Dashboard, Hyperbot GAIA nightly, Hyperbot trusted integration, Hyperbot execution nightly]
     branches: [main]
     types: [completed]
 

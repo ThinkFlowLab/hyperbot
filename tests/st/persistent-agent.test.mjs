@@ -305,7 +305,7 @@ test("native group handoff keeps scoped context and resumes after both processes
   const handoff = "Prepare the handoff briefing";
   const summary = "Use the selected material to finish the briefing";
   const selectedText = "# Authorize access for the handoff Bot materials\n";
-  let foreignGroupId;
+  let foreignMessageId;
   let writerId;
   const fixture = "persistent-group-fixture";
   const model = await startFakeModel(t, (body, response, request) => {
@@ -334,8 +334,8 @@ test("native group handoff keeps scoped context and resumes after both processes
     } else if (current.includes("Confirm the format before writing the new briefing")) {
       message = call("new-briefing-format", "ask_user", { question: "Which format should I use?", options: ["Concise", "Detailed"] });
     } else if (stage === "scout") {
-      if (!results.has("current-group")) message = call("current-group", "search_group_messages", { query: "history-seed" });
-      else if (!results.has("foreign-group")) message = call("foreign-group", "search_group_messages", { group_ids: [foreignGroupId] });
+      if (!results.has("current-group")) message = call("current-group", "search_sessions", { query: "history-seed" });
+      else if (!results.has("foreign-group")) message = call("foreign-group", "read_session_turn", { id: foreignMessageId });
       else if (!results.has("selected-file")) message = call("selected-file", "save_text_artifact", { name: "profile.md", text: selectedText, format: "markdown" });
       else message = call("delegate", "delegate", { bot_id: writerId, instruction: handoff, summary,
         artifact_ids: [results.get("selected-file")?.match(/Artifact ID: ([a-f0-9-]{36})/)?.[1]] });
@@ -390,7 +390,7 @@ test("native group handoff keeps scoped context and resumes after both processes
   const writer = await client.createBot("Writer", "Finish the delegated task.");
   writerId = writer.id;
   const group = await client.createGroup("Report room");
-  ({ id: foreignGroupId } = await client.createGroup("Unrelated room"));
+  const { id: foreignGroupId } = await client.createGroup("Unrelated room");
   await client.addGroupMember(group.id, "bot", scout.id);
   await client.addGroupMember(group.id, "bot", writerId);
   const service = await client.createServicePrincipal("Briefing feed", (await client.currentUser()).id);
@@ -399,7 +399,7 @@ test("native group handoff keeps scoped context and resumes after both processes
   const feedClient = new HyperbotClient(host.address, await client.issueAppCredential(feeder.id, service.id));
   await client.setBotTool(scout.id, "save_text_artifact", true);
   await client.setBotTool(writerId, "ask_user", true);
-  await client.postGroupMessage(foreignGroupId, { input: foreign, mentionedBotIds: [] }, randomUUID());
+  ({ message: { id: foreignMessageId } } = await client.postGroupMessage(foreignGroupId, { input: foreign, mentionedBotIds: [] }, randomUUID()));
   const { message: quote } = await feedClient.postGroupMessage(group.id, { input: quoteText }, randomUUID());
   for (let index = 0; index < 33; index += 1) {
     await feedClient.postGroupMessage(group.id, { input: `Group history ${index}` }, randomUUID());
@@ -471,7 +471,9 @@ test("native group handoff keeps scoped context and resumes after both processes
   assert.deepEqual(quotedInputs.find(({ quoted_message }) => quoted_message)?.quoted_message,
     { messageId: quote.id, authorName: "Briefing feed", text: quoteText });
   assert(scoutCalls.at(-1).results.get("current-group")?.includes(before));
-  assert.match(scoutCalls.at(-1).results.get("foreign-group"), /forbidden|outside/i);
+  assert.deepEqual(JSON.parse(scoutCalls.at(-1).results.get("foreign-group")).turns, []);
+  assert([...scoutCalls, ...writerCalls].every(({ body }) =>
+    !body.tools?.some(tool => tool.function.name === "search_group_messages")));
   assert(contents(writerCalls[0]).includes(handoff));
   assert(contents(writerCalls[0]).includes(summary));
   assert(!contents(judging[0]).includes(original));

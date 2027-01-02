@@ -53,6 +53,7 @@ jobs:
         run: |
           git -C dashboard-upstream apply "$GITHUB_WORKSPACE/dashboard/hyperbot-dashboard.patch"
           git -C dashboard-upstream apply "$GITHUB_WORKSPACE/dashboard/benchmark-rotation.patch"
+          git -C dashboard-upstream apply "$GITHUB_WORKSPACE/dashboard/nightly-evidence.patch"
       - name: Verify benchmark collectors
         run: PYTHONPATH=dashboard-upstream/single-repo python tests/support/gaia-bench.test.py
       - name: Collect public repository data and build the site

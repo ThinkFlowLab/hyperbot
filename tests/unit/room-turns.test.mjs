@@ -595,6 +595,31 @@ test("even changing invitation text has a finite public round budget", async t =
   assert.equal(store.claim(), undefined);
 });
 
+test("native context marks only queued visible requests and passes references without quote bodies", async t => {
+  const { store, post, finish, bots: [atlas, reviewer] } = await room(t);
+  const first = post("ongoing", "ongoing", undefined, undefined, [atlas.id], "selected");
+  const active = store.claim();
+  const waiting = post("later", "queued", first.message.id, undefined, [atlas.id], "selected");
+  const other = post("review", "review", waiting.message.id, undefined, [reviewer.id], "selected");
+  const run = store.claim();
+  assert.equal(run.id, other.runs[0].id);
+  const fragments = store.historyBefore(run).map(({ id }) => ({ kind: "source", sourceId: id }));
+  assert(store.saveRunContext(run, { fragments }));
+  store.rememberNativeRequest(run, { request: { input: run.input }, toolBindings: {} });
+  const legacy = store.agentStateOperation(run, { operation: "group" });
+  assert(!("replyToMessageId" in legacy.source));
+  assert(!legacy.messages.some(m => "queuedRequest" in m || "replyToMessageId" in m));
+  const read = () => store.agentStateOperation(run, { operation: "group", includeMessageContext: true });
+  const { source, messages } = read();
+  assert.deepEqual(messages.map(m => [m.id, m.queuedRequest]), [[first.message.id, undefined], [waiting.message.id, true]]);
+  assert.equal(source.replyToMessageId, waiting.message.id);
+  assert.equal(messages[1].replyToMessageId, first.message.id);
+  assert(!("replyTo" in source) && !("replyTo" in messages[1]));
+  finish(active, "Published after the cutoff");
+  assert.equal(store.claim().id, waiting.runs[0].id);
+  assert.deepEqual(read().messages.map(m => [m.id, m.queuedRequest]), [[first.message.id, undefined], [waiting.message.id, undefined]]);
+});
+
 test("scheduled model input identifies only visible evidence from this human turn", async t => {
   const { store, id, post, finish } = await room(t);
   post("@Atlas previous");
