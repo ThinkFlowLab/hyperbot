@@ -333,6 +333,10 @@ test("ZIP workspaces are opt-in and select only a staged Bash input", async t =>
     for (const tool of tools.definitions()) {
       const field = tool.parameters.properties.workspace_zip;
       assert.equal(!!field, enabled && tool.name === "sandbox_bash");
+      if (field) {
+        const help = tool.parameters.properties.intermediate_filename.description;
+        assert.ok(help.includes("$HB_OUTPUT_DIR") && help.includes("in this call"));
+      }
     }
     const run = async (index, ids = [input], name = "sandbox_bash") => {
       const params = { code: "git status", artifact_ids: ids, workspace_zip: index };

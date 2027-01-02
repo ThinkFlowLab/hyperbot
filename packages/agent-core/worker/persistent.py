@@ -289,8 +289,9 @@ class TurnBudgetRail(DeepAgentRail):
                 content=f"Final delivery window. {remaining} iterations remain including this one. "
                         "For an outstanding requested text file, generate and verify a private draft now. "
                         "Reserve two iterations for normal approval and confirmation. "
-                        "If needed, set intermediate_filename and write that exact file under $HB_OUTPUT_DIR "
-                        "in the same sandbox_bash call. Submit an already verified draft by source_artifact_id. "
+                        "For sandbox_bash, intermediate_filename only selects a file. In that same call, "
+                        'write the result to "$HB_OUTPUT_DIR/<filename>" and check its contents. '
+                        "Use the returned artifact ID as source_artifact_id for an already verified draft. "
                         "Never submit an unverified change, repeat a write or override a denial. "
                         "If no file is requested, answer from the evidence.",
                 metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: DELIVERY_CHECK_SOURCE}))

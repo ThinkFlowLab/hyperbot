@@ -137,7 +137,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             await rail.before_model_call(ctx)
             self.assertEqual(ctx.context.add_messages.await_count, 1 if can_continue else 2)
             if not can_continue:
-                self.assertIn("4 iterations", ctx.context.add_messages.await_args.args[0].content)
+                guidance = ctx.context.add_messages.await_args.args[0].content
+                self.assertIn("4 iterations", guidance)
+                self.assertIn("intermediate_filename", guidance)
+                self.assertIn("$HB_OUTPUT_DIR", guidance)
             ctx.extra["_react_iteration"] = 7
             await rail.before_model_call(ctx)
             self.assertEqual(ctx.context.add_messages.await_count, 1 if can_continue else 2)
