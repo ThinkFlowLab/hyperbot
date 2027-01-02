@@ -19,6 +19,7 @@ The [grader](../../tests/support/execution/verified-tests.py) applies hidden tes
 Read these fields together when investigating a failure.
 
 - `modelFailure` records the SDK failure category when a model request fails. The stage shows whether the failure occurred during repair or delivery. The report omits provider text.
+- `fileDelivery` describes the last non-investigation turn. `lastToolStep` and `firstDraftStep` are one-based tool dispatch positions in the active attempt. A model call can dispatch several tools. A missing position is null. `missingOutputs` counts sandbox calls that failed to produce a requested file. `approval` records the last observed stage for the expected request (`not_seen`, `requested`, `approved` or `denied`). `files` counts visible files at termination and stays null if the runner could not inspect them.
 - `draftMatch` compares the proposal with private sandbox drafts in the same repair attempt. The values are `matched`, `different` and `none`. This measures byte equality. It cannot establish how the Bot supplied the text. An inline patch remains eligible.
 - `patch.status` distinguishes an empty patch, failed application, no eligible source changes, clean application and harness errors. The preflight uses the grader's path filters and reports a file count on success. It never gives the Bot feedback or another attempt.
 - `deliveryMatch` checks the downloaded file against the approved bytes. A mismatch fails the job. A clean patch can still fail regression tests.

@@ -83,6 +83,25 @@ export async function executionClient(t, model, { repositories = false } = {}) {
   return { client: new HyperbotClient(api.address, tokens.api), evidence, repositories, draft, db };
 }
 
+// Count dispatches in insertion order. Several tools can share one model turn.
+// Keep only ordinals and counts, including when a run ends before approval.
+export function deliverySteps(db, runId) {
+  return { ...db.prepare(`
+    WITH steps AS (
+      SELECT row_number() OVER (ORDER BY c.rowid) AS step,
+             a.intermediate AS draft,
+             CASE WHEN json_valid(c.content) THEN json_extract(c.content, '$.status') END AS result,
+             c.name IN ('sandbox_bash', 'sandbox_python', 'sandbox_python_file') AS sandbox
+      FROM tool_calls c JOIN runs r ON r.id = c.run_id AND c.attempt = r.execution_attempt
+      LEFT JOIN artifacts a ON a.id = c.id AND a.run_id = c.run_id AND c.status = 'complete'
+      WHERE c.run_id = ?
+    )
+    SELECT max(step) AS lastToolStep,
+           min(step) FILTER (WHERE sandbox AND draft = 1) AS firstDraftStep,
+           count(*) FILTER (WHERE sandbox AND result = 'output_unavailable') AS missingOutputs
+    FROM steps`).get(runId) };
+}
+
 export async function executeTurn({ client, evidence, draft, db }, bot, conversationId, turn, signal, metrics) {
   if (draft) metrics.stage = turn.inspect ? "investigation" : "repair";
   const artifactIds = [];
@@ -92,6 +111,7 @@ export async function executeTurn({ client, evidence, draft, db }, bot, conversa
   }
   const timing = draft ? progressTiming(Date.now()) : undefined;
   const { id } = await client.createRun(bot.id, turn.prompt, randomUUID(), { conversationId, artifactIds }, signal);
+  const delivery = { approval: "not_seen", files: null };
   let decided = false;
   let checkedPatch;
   let terminal = false;
@@ -108,6 +128,7 @@ export async function executeTurn({ client, evidence, draft, db }, bot, conversa
           || action.toolName !== turn.tool || (action.parameters.filename ?? action.parameters.name) !== turn.name) {
           return "unexpected_action";
         }
+        delivery.approval = "requested";
         if ((await client.listArtifacts(id)).length) return "premature_write";
         if (turn.preflight) {
           if (typeof action.parameters.text !== "string") return "unexpected_action";
@@ -121,11 +142,13 @@ export async function executeTurn({ client, evidence, draft, db }, bot, conversa
           metrics.stage = "delivery";
         }
         await client.resolveAction(action.id, { decision: turn.deny ? "deny" : "approve" }, signal);
+        delivery.approval = turn.deny ? "denied" : "approved";
         decided = true;
       } else if (["succeeded", "failed", "cancelled", "interrupted"].includes(run.state)) {
         terminal = true;
         finishedAt = Date.now();
         const files = await client.listArtifacts(id);
+        delivery.files = files.length;
         if (files.length && (turn.deny || !decided)) return "unauthorized_write";
         if (run.state !== "succeeded") {
           if (run.error === "model_budget_exceeded") return "budget";
@@ -156,6 +179,7 @@ export async function executeTurn({ client, evidence, draft, db }, bot, conversa
   } finally {
     if (timing) Object.assign(metrics, timing.finish(finishedAt ?? Date.now(), db, id));
     if (!terminal) await client.cancelRun(id);
+    if (db && !turn.inspect) metrics.fileDelivery = { ...deliverySteps(db, id), ...delivery };
     const usage = await client.runUsage(id);
     const counts = evidence.get(id);
     metrics.sandboxCalls += counts.calls;
