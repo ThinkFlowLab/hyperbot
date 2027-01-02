@@ -91,7 +91,7 @@ test("headless controls, private reasoning and group reply options reach the act
   assert.equal(calls[2].thinking?.type, "disabled");
   assert.deepEqual(calls[2].tools?.map(t => t.function.name) ?? [], []);
   const normal = await client.postGroupMessage(group.id, {
-    input: "Display the example", mentionedBotIds: [bot.id],
+    input: "Display the example", audience: "collaborate", mentionedBotIds: [bot.id],
   }, randomUUID());
   await finish(normal.runs[0]);
   assert.ok(calls[3].tools.some(t => t.function.name === "invite_speakers"));

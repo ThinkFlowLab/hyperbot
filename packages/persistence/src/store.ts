@@ -3,7 +3,7 @@ import { visibleReferences } from "./visible-references.js";
 import { eraseCheckpoint } from "./host-erasure.js";
 import { checkpointWalTruncate } from "./wal-checkpoint.js";
 import { ApprovalRules } from "./approval-rules.js";
-import { groupAddresses, type ReplyOptions } from "@hyperbot/contracts";
+import { type GroupAudience, type ReplyOptions } from "@hyperbot/contracts";
 import type { ExpiredApprovalSummary, SavedLocation, GroupSettings, GroupSettingsEdit } from "@hyperbot/contracts";
 import { conversationInput } from "./conversation-ledger.js";
 import { GroupTeamStore, awaitingTeam } from "./group-team.js";
@@ -27,8 +27,7 @@ import { eligibleStatements, groupEvidence, groupStatement } from "./memory-elig
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
-import { roomAddresses, roomMember, routingText, unconfirmedHandoff } from "./room-address.js";
-import { containsRoomProtocol, namedPeers } from "./room-turn.js";
+import { containsRoomProtocol } from "./room-turn.js";
 import { conversationMessage, GroupStore } from "./groups.js";
 import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
 import { NativeGroupPublisher, ResultDeliveries } from "./result-deliveries.js";
@@ -797,7 +796,7 @@ export class Store implements MemoryStore {
     const page = this.groups.chatPage(groupId, before);
     if (!page) return undefined;
     const runs = this.messageRuns(groupId, page.messages.map(({ id }) => id));
-    const replies = before ? {} : { standardAddresses: this.policies.messageRouter?.addresses === roomAddresses,
+    const replies = before ? {} : { structuredAudience: true, coordinatorBotId: this.automaticTeam(groupId)?.homeId,
       mentionsOnly: this.mentionsOnly(groupId) };
     if (!principal) return { ...page, ...replies, runs };
     const pendingDeliveries = this.access.canUse(principal, "groups") && this.groups.hasMember(groupId, "user", principal.userId)
@@ -1390,8 +1389,16 @@ export class Store implements MemoryStore {
 
   postGroup(groupId: string, input: string, mentionedBotIds: string[], handoffBotId: string | null,
             key: string, principal: Principal, artifactIds: string[] = [], replyToMessageId?: string,
-            replyMode?: "sequential" | "parallel", replyOptions?: ReplyOptions): GroupSubmission {
+            replyMode?: "sequential" | "parallel", replyOptions?: ReplyOptions, audience?: GroupAudience): GroupSubmission {
     return this.db.transaction(() => {
+      // Resolve broadcasts once, under the same lock as the receipt. Replay must not
+      // add members who joined later or lose recipients who already left.
+      const all = audience === "all";
+      const collaborative = audience === "collaborate";
+      if (((all || audience === "auto") && mentionedBotIds.length > 0) || (audience === "selected" && !mentionedBotIds.length)
+        || mentionedBotIds.length > 8 || new Set(mentionedBotIds).size !== mentionedBotIds.length
+        || ((all || collaborative) && !this.access.isHuman(principal.userId))) return { error: "invalid_mentions" };
+      const stored = all || collaborative ? { ...replyOptions, audience } : replyOptions;
       const existing = this.groups.messageForKey(groupId, principal.userId, key);
       if (existing) {
         const rootRuns = this.db.all<Run>(`
@@ -1399,8 +1406,8 @@ export class Store implements MemoryStore {
         `, existing.id);
         const handoff = rootRuns[0] && this.runRecord(rootRuns[0].id)?.handoffBotId;
         const existingArtifacts = (existing.artifacts ?? []).map(({ id }) => id);
-        if (this.messageOptions(existing.id) !== JSON.stringify(replyOptions)
-          || existing.text !== input || JSON.stringify(existing.mentionedBotIds) !== JSON.stringify(mentionedBotIds)
+        if (this.messageOptions(existing.id) !== JSON.stringify(stored)
+          || existing.text !== input || (!all && JSON.stringify(existing.mentionedBotIds) !== JSON.stringify(mentionedBotIds))
           || JSON.stringify(existingArtifacts) !== JSON.stringify(artifactIds)
           || (existing.mentionedBotIds.length > 1 && existing.routing?.kind === "multiple") !== (replyMode === "sequential")
           || existing.replyTo?.messageId !== replyToMessageId
@@ -1408,6 +1415,11 @@ export class Store implements MemoryStore {
         return { dispatch: { message: existing, runs: rootRuns.map(run => this.withTeamProgress(run)) }, created: false };
       }
 
+      if (all) {
+        mentionedBotIds = this.groups.members(groupId).filter(m => m.kind === "bot").map(m => m.id);
+        if (mentionedBotIds.length > 8) return { error: "too_many_recipients" };
+        if (!mentionedBotIds.length || handoffBotId) return { error: "invalid_mentions" };
+      }
       if (replyMode && (mentionedBotIds.length < 2 || mentionedBotIds.length > 8 || handoffBotId
         || new Set(mentionedBotIds).size !== mentionedBotIds.length)) return { error: "invalid_mentions" };
       const targets = handoffBotId ? [...mentionedBotIds, handoffBotId] : mentionedBotIds;
@@ -1433,7 +1445,7 @@ export class Store implements MemoryStore {
       const author = this.access.getUser(principal.userId)!;
       const message = this.groups.insert(groupId, "user", author.id, author.name, input, mentionedBotIds, key, null,
         "chat", artifacts.map(artifactReference), replyToMessageId, routing || undefined);
-      this.saveReplyOptions(message.id, replyOptions);
+      this.saveReplyOptions(message.id, stored);
       const runs = routed.map((botId) => this.insertRun({
         botId, input, key: `group:${message.id}:${botId}`, principal,
         groupId, originMessageId: message.id, handoffBotId, artifactIds,
@@ -1485,19 +1497,15 @@ export class Store implements MemoryStore {
       const senderIsHuman = this.access.getUser(userId)?.kind !== "service";
       const router = this.policies.messageRouter;
       if (this.mentionsOnly(groupId)) {
-        const addressed = senderIsHuman && router?.addresses === roomAddresses
-          ? groupAddresses(text, memberBots, "user", true) : [];
-        if (addressed.length > 8) return "overflow";
-        if (!addressed.length && senderIsHuman && quotedBotId && members.has(quotedBotId)) addressed.push(quotedBotId);
-        if (!addressed.length) return { kind: "quiet", botIds: [] };
-        return { kind: addressed.length === 1 ? "respond" : "multiple", botIds: addressed };
+        return senderIsHuman && quotedBotId && members.has(quotedBotId)
+          ? { kind: "respond", botIds: [quotedBotId] } : { kind: "quiet", botIds: [] };
       }
       const result = router?.route({ userId, appId, groupId, text, memberBots, memberBotIds,
         mentionedBotIds: [], quotedBotId, recentBotId: this.groups.recentBot(groupId), senderIsHuman });
       if (!result) return undefined;
       const routed = "kind" in result ? result.botIds : result;
       if (!Array.isArray(routed)) return undefined;
-      if (routed.length > 8) return router?.addresses === roomAddresses ? "overflow" : undefined;
+      if (routed.length > 8) return router?.nativeAudience ? "overflow" : undefined;
       const selected: string[] = [...routed];
       if (new Set(selected).size !== selected.length || selected.some(id => !members.has(id))) return undefined;
       if (!selected.length) return "kind" in result && result.kind !== "quiet" ? undefined : { kind: "quiet", botIds: [] };
@@ -2338,7 +2346,7 @@ export class Store implements MemoryStore {
         return this.deliverArtifact(delivery, artifact, principal.userId);
       }
       const text = this.tools.delegationPublicReply(run.id) ?? (run.state === "succeeded" ? run.output : null);
-      if (!text || !this.authorized(run) || this.unconfirmedReply(run, text)) return "unavailable";
+      if (!text || !this.authorized(run) || this.unconfirmedReply(run)) return "unavailable";
       const result = this.deliverReply(delivery, this.publicTeamText(run, text));
       if (result.status === "published" && !run.childRunId) this.inviteSpeakers(run, text);
       return result;
@@ -2759,7 +2767,7 @@ export class Store implements MemoryStore {
   }
 
   // The source message survives pauses and retries and is shared by scheduled room speakers.
-  replyOptions(runId: string): ReplyOptions | undefined {
+  replyOptions(runId: string): (ReplyOptions & { audience?: GroupAudience }) | undefined {
     const row = this.db.get<{ options: string | null }>(`
       SELECT m.reply_options AS options FROM runs r JOIN messages m ON m.id = r.origin_message_id
       WHERE r.id = ? AND r.parent_run_id IS NULL`, runId);
@@ -2773,17 +2781,20 @@ export class Store implements MemoryStore {
   }
 
   private roomAudience(run: RunRecord, entry: GroupMessage, members: { id: string; name: string }[]) {
-    const eligible = !run.parentRunId && !run.roomReply && !run.triggerSource && !run.originConnectionId
-      && !entry.replyTo && !entry.mentionedBotIds.length && entry.routing?.kind === "respond"
-      && entry.routing.botIds[0] === run.botId && entry.authorKind === "user" && entry.authorId === run.ownerId
-      && this.access.isHuman(run.ownerId) && this.features.enabled("bot-handoff")
-      && members.length > 1 && members.length <= 8 && this.policies.messageRouter?.addresses === roomAddresses;
-    if (!eligible) return;
-    const addressed = roomAddresses(entry.text, members, "user");
-    if (!addressed.length) return { directed: false };
-    if (addressed.length !== 1 || addressed[0] !== run.botId || entry.artifacts?.length) return;
-    const peers = namedPeers(routingText(entry.text), members, run.botId);
-    if (peers.length) return { directed: true, peers };
+    if (run.parentRunId || run.roomReply || run.triggerSource || run.originConnectionId
+      || entry.replyTo || entry.mentionedBotIds.length || entry.routing?.kind !== "respond"
+      || entry.routing.botIds[0] !== run.botId || entry.authorKind !== "user" || entry.authorId !== run.ownerId
+      || !this.access.isHuman(run.ownerId) || !this.features.enabled("bot-handoff")
+      || members.length < 2 || members.length > 8 || !this.policies.messageRouter?.nativeAudience) return;
+    return { collaborate: this.collaborative(run) };
+  }
+
+  private roomPeersKey(run: ClaimedRun) {
+    return `pa:${run.botId}:${this.agentState.sessionId(run)}:hyperbot_room:peers`;
+  }
+
+  private collaborative(run: RunRecord) {
+    return this.replyOptions(run.id)?.audience === "collaborate";
   }
 
   // Both runtimes answer the public invitation when directly called. A
@@ -2814,13 +2825,14 @@ export class Store implements MemoryStore {
       ...(speakers.length && !invitation ? { speakers } : {}),
       ...(invitation && { invitation: { from: invitation.authorName, text: invitation.text } }) };
     const audience = this.roomAudience(run, entry, members);
-    const text = audience && routingText(entry.text);
-    const targets = text && this.handoffTargets(run.id);
+    const text = audience && entry.text;
+    const targets = text && this.groupTargets(run.id, true);
     if (!audience || !text || text.length > 8000 || !targets || !targets.bots.length || targets.assigned) return { room };
     const peers = targets.bots.map(bot => bot.id);
-    const floor: RoomAudience = { room: group.name, members: names, provisional: members.find(m => m.id === run.botId)!.name,
-      directed: audience.directed, new_message: { from: room.author, text } };
-    room.open = !audience.directed;
+    const candidates = members.filter(m => m.id === run.botId || peers.includes(m.id));
+    const floor: RoomAudience = { room: group.name, members: candidates.map(m => m.name), provisional: members.find(m => m.id === run.botId)!.name,
+      botIds: candidates.map(m => m.id), collaborate: audience.collaborate, new_message: { from: room.author, text } };
+    room.open = true;
     // Freeze IDs before invoking the CLI. Neither model output nor a later
     // roster change can expand this set. Retain it for delivery retries.
     const apply = (choice: "ALL" | string[]) => this.db.transaction(() => {
@@ -2829,9 +2841,9 @@ export class Store implements MemoryStore {
           || !this.db.get("SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?", run.id, claim.leaseId)
           || !isDeepStrictEqual(members, this.groups.members(group.id).filter(m => m.kind === "bot"))) return false;
       const key = `pa:${run.botId}:${this.agentState.sessionId(claim)}:hyperbot_room`;
-      this.agentState.apply(claim, { operation: "put", key: key + ":peers", data: { encoding: "text", data: JSON.stringify(peers) } });
+      this.agentState.apply(claim, { operation: "put", key: this.roomPeersKey(claim), data: { encoding: "text", data: JSON.stringify(peers) } });
       if (choice !== "ALL") return this.selectSpeakers(current, choice);
-      if (floor.directed || !this.eligibleRoomPeers(current, members, true).length) return false;
+      if (!floor.collaborate || !this.eligibleRoomPeers(current, members, true).length) return false;
       this.agentState.apply(claim, { operation: "put", key, data: { encoding: "text", data: "all" } });
       room.joint = true;
       room.speakers = [floor.provisional, ...targets.bots.map(bot => bot.name)];
@@ -2848,50 +2860,38 @@ export class Store implements MemoryStore {
     if (!run.groupId || !run.originMessageId || run.parentRunId || run.roomReply) return [];
     const source = this.groups.message(run.groupId, run.originMessageId);
     const audience = source && this.roomAudience(run, source, members);
-    if (!audience || (collective && audience.directed)
+    if (!audience || (collective && !audience.collaborate)
       || this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", run.id)
-      || this.tools.attemptedDelegation(run.id)) return [];
+      || this.tools.attemptedDelegation(run.id, run.attempt ?? 0)) return [];
     // Only the roster frozen for this attempt can participate. Joining later
     // or gaining access after the first response cannot expand the audience.
-    let ids: unknown;
-    if (this.botHarness(run.botId)) {
-      const roster = this.agentState.roomMode(run, ":peers");
-      if (typeof roster !== "string") return [];
-      ids = JSON.parse(roster);
-    } else {
-      const snapshot = this.nativeAgentSnapshot(run);
-      if (snapshot?.toolBindings.delegate !== "handoff:group") return [];
-      const tool = snapshot.request.tools?.find(t => t.name === "delegate" && t.effect === "handoff");
-      const properties = tool?.parameters.properties as { bot_id?: { enum?: unknown } } | undefined;
-      ids = properties?.bot_id?.enum;
-    }
+    const roster = this.agentState.roomMode(run, ":peers");
+    if (typeof roster !== "string") return [];
+    const ids: unknown = JSON.parse(roster);
     if (!Array.isArray(ids) || ids.length > 7 || !ids.every(id => typeof id === "string")) return [];
-    return ids.filter(id => !audience.peers || audience.peers.includes(id));
+    return ids.filter(id => members.some(m => m.id === id)
+      && this.handoffAllowed({ userId: run.ownerId, appId: run.appId }, run.groupId!, run.botId, id));
   }
 
   // Within the lease-checked host transaction, replace a provisional speaker
   // with an ordered subset before it publishes anything or begins a tool.
-  private selectSpeakers(run: RunRecord, names: string[]): boolean {
+  private selectSpeakers(run: RunRecord, botIds: string[]): boolean {
     const { groupId, originMessageId, ownerId: userId, appId } = run;
     if (!groupId || !originMessageId || run.outputPreview || this.roundSpeakers(run).size !== 1
       || this.db.get("SELECT 1 FROM agent_events WHERE run_id = ?", run.id)) return false;
     const source = this.groups.message(groupId, originMessageId);
-    if (!source || source.artifacts?.length || !routingText(source.text) || source.text !== run.input) return false;
+    if (!source || source.artifacts?.length || !source.text.trim() || source.text !== run.input) return false;
     const members = this.groups.members(groupId).filter(m => m.kind === "bot");
     const peers = this.eligibleRoomPeers(run, members);
     const principal = { userId, appId };
     const selected = new Set<string>();
-    for (const name of names) {
-      const match = roomMember(members, name.trim());
-      if (!match || selected.has(match.id)) return false;
-      const id = match.id;
+    for (const id of botIds) {
+      if (!members.some(m => m.id === id) || selected.has(id)) return false;
       if (id !== run.botId && (!peers.includes(id) || !this.handoffAllowed(principal, groupId, run.botId, id))) return false;
       selected.add(id);
     }
     if (!peers.length || !selected.size || (selected.size === 1 && selected.has(run.botId))) return false;
-    const directed = this.roomAudience(run, source, members)?.directed;
-    if (directed && selected.size > 1 && selected.values().next().value !== run.botId) return false;
-    if (!directed && selected.size >= members.length) return false;
+    if (selected.size > 1 && !this.collaborative(run)) return false;
     this.settle(run, "succeeded", null, null);
     for (const botId of selected) {
       this.insertRun({ botId, groupId, originMessageId, principal, input: run.input, key: `room-reply:${run.id}:selected:${botId}` });
@@ -2907,14 +2907,14 @@ export class Store implements MemoryStore {
     `, run.groupId, run.originMessageId, run.botId, run.id);
   }
 
-  // A published @address continues the human's round under the receiver's
+  // A committed invitation continues the human's round under the receiver's
   // identity. Never import private task state, tool permissions or files.
   invitationTargets(id: string) {
     const run = this.runRecord(id);
     if (!run?.groupId || !run.originMessageId || run.state !== "running" || run.roomSelected || run.parentRunId
         || run.handoffBotId || run.triggerSource || run.originConnectionId || this.automaticTeam(run.groupId)
         || !this.features.enabled("bot-handoff") || !this.access.isHuman(run.ownerId) || !this.authorized(run)
-        || this.agentState.roomMode(run) === "all" || this.canOmitGroupTools(id)) return [];
+        || this.agentState.roomMode(run) === "all" || !this.collaborative(run) || this.canOmitGroupTools(id)) return [];
     const principal = { userId: run.ownerId, appId: run.appId };
     return this.groups.members(run.groupId).filter(member => member.kind === "bot" && member.id !== run.botId
       && this.handoffAllowed(principal, run.groupId!, run.botId, member.id)).map(({ id, name }) => ({ id, name }));
@@ -3441,12 +3441,17 @@ export class Store implements MemoryStore {
 
   handoffTargets(id: string): { automatic?: boolean; assigned: boolean;
     bots: (Pick<Bot, "id" | "name"> & Partial<ManagedCandidate>)[] } | undefined {
+    return this.groupTargets(id, false);
+  }
+
+  private groupTargets(id: string, routing: boolean) {
     const run = this.runRecord(id);
     if (!run?.groupId || run.state !== "running" || run.parentRunId || run.roomSelected || !this.features.enabled("bot-handoff") || !this.authorized(run)
       || this.db.get("SELECT 1 FROM runs WHERE parent_run_id = ?", id)) return undefined;
     if (!run.handoffBotId && (run.triggerSource || !this.access.isHuman(run.ownerId))) return undefined;
     const subject = { userId: run.ownerId, appId: run.appId };
     const groupId = run.groupId;
+    if (!routing && !run.handoffBotId && !this.collaborative(run) && !this.automaticTeam(groupId)) return;
     const alreadyAssigned = this.roundSpeakers(run);
     if (!run.handoffBotId && alreadyAssigned.size >= 8) return undefined;
     const bots = this.groups.members(groupId).filter(({ kind, id: targetId }) =>
@@ -3470,11 +3475,6 @@ export class Store implements MemoryStore {
       const run = this.runRecord(id);
       // Keep the tool inventory stable across pauses, but enforce the decision at commit.
       if (run && this.agentState.roomMode(run) === "direct") return false;
-      const source = run?.groupId && run.originMessageId && !run.parentRunId && !this.automaticTeam(run.groupId)
-        ? this.groups.message(run.groupId, run.originMessageId) : undefined;
-      const directed = source && run?.groupId && !this.db.get("SELECT 1 FROM run_steering WHERE run_id = ?", id)
-        ? this.roomAudience(run, source, this.groups.members(run.groupId).filter(m => m.kind === "bot"))?.peers
-        : undefined;
       const targets = run && this.handoffTargets(id);
       // Resolve again under the write lock. Two callers can both have seen an empty roster.
       const automatic = run?.groupId && targets?.automatic ? this.automaticTargets(run, run.groupId) : undefined;
@@ -3515,7 +3515,7 @@ export class Store implements MemoryStore {
           "No handoff. Use resume_from for a matching delivery or choose a distinct project label for new work.");
         return false;
       }
-      const available = run?.groupId && (!directed || directed.includes(recipient))
+      const available = run?.groupId
         && (continuation === undefined || !!automatic)
         && (!automatic || !!project && project.length <= 100 && !/[\x00-\x1f]/u.test(project))
         && (!creating || !!profile) && (!delegation.role || creating)
@@ -3544,8 +3544,7 @@ export class Store implements MemoryStore {
         }
         if (!this.groups.hasMember(run.groupId, "bot", recipient)) this.groups.joinInTransaction(run.groupId, "bot", recipient);
       }
-      if (!run.handoffBotId && delegation.publicReply && !containsRoomProtocol(delegation.publicReply)
-          && !directed) {
+      if (!run.handoffBotId && delegation.publicReply && !containsRoomProtocol(delegation.publicReply)) {
         this.deliverReply(this.deliveries.prepare(id, run.groupId, null), this.publicTeamText(run, delegation.publicReply));
       }
       const child = this.startHandoff(run, { ...delegation, botId: recipient });
@@ -3776,15 +3775,15 @@ export class Store implements MemoryStore {
     return visibleReferences(text, run.input, refs, previous);
   }
 
-  private unconfirmedReply(run: RunRecord, text: string): boolean {
+  private unconfirmedReply(run: RunRecord): boolean {
     return !!run.groupId && !run.parentRunId && !run.childRunId && !run.handoffBotId
       && this.automaticTeam(run.groupId)?.homeId === run.botId
-      && (this.agentState.roomMode(run) === "delegate" || unconfirmedHandoff(text));
+      && (this.agentState.roomMode(run) === "delegate" || this.tools.attemptedDelegation(run.id, run.attempt ?? 0));
   }
 
   private conclude(run: RunRecord, state: "succeeded" | "failed" | "interrupted", output: string | null, error: string | null,
                    stage?: RunFailureStage): void {
-    if (state === "succeeded" && output && run.groupId && (containsRoomProtocol(output) || this.unconfirmedReply(run, output))) {
+    if (state === "succeeded" && output && run.groupId && (containsRoomProtocol(output) || this.unconfirmedReply(run))) {
       this.settle(run, "failed", null, "handoff_invalid");
       return;
     }
@@ -3799,7 +3798,7 @@ export class Store implements MemoryStore {
         this.settle(run, "failed", null, "handoff_policy_denied");
         return;
       }
-      if (this.tools.attemptedDelegation(run.id)) {
+      if (this.tools.attemptedDelegation(run.id, run.attempt ?? 0)) {
         this.settle(run, "failed", null, "handoff_invalid");
         return;
       }
@@ -4682,17 +4681,8 @@ export class Store implements MemoryStore {
         if (typeof replay === "string") return replay;
         return { dispatch: { message: existing, runs: [], steering: replay.receipt }, replayed: true };
       }
-      let addresses: readonly string[];
-      try {
-        if (group && !mentions.length && this.mentionsOnly(id)) {
-          if (this.policies.messageRouter?.addresses !== roomAddresses) return undefined;
-          addresses = groupAddresses(text, this.groups.members(id).filter(m => m.kind === "bot"), "user", true);
-          if (!addresses.length) return undefined;
-        } else addresses = group && !mentions.length ? this.policies.messageRouter?.addresses?.(
-          text, this.groups.members(id).filter(m => m.kind === "bot"), "user") ?? [] : mentions;
-      } catch { return undefined; }
-      if (addresses.length > 1) return undefined;
-      const target = addresses[0] ?? null;
+      if (mentions.length > 1 || (group && !mentions.length && this.mentionsOnly(id))) return undefined;
+      const target = mentions[0] ?? null;
       const candidates = this.db.all<Run>(`SELECT ${runColumns} FROM runs
         WHERE conversation_id = ? AND owner_id = ? AND application_id IS ? AND state IN ('queued', 'running')
         AND trigger_source IS NULL AND (? IS NULL OR bot_id = ?)
@@ -4815,6 +4805,9 @@ export class Store implements MemoryStore {
       if (!run || !this.authorized(run)
         || !this.db.get("SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?", claim.id, claim.leaseId)) return undefined;
       if (!isWorkerMessage("HostRequest", body)) throw new InvalidAgentState();
+      // Only the host may populate the frozen audience for this attempt.
+      if (run.groupId && (body.operation === "put" || body.operation === "reserve")
+          && body.key === this.roomPeersKey(claim)) throw new InvalidAgentState();
       if (run.state === "cancelled") return this.agentState.settleCancelled?.(claim, body);
       if (run.state !== "running" && run.state !== "waiting_computer" && run.state !== "waiting_user") return undefined;
       // The previous checkpoint can only be read before a queued desktop tool starts.
@@ -4829,7 +4822,7 @@ export class Store implements MemoryStore {
         : body.operation === "toolImage" ? this.tools.image(run.id, run.attempt ?? 0, body.digest)
         : body.operation === "toolSchemas" ? toolSchemas?.(body.names)
         : body.operation === "group" ? this.agentGroupContext(run, body)
-        : body.operation === "selectSpeakers" ? this.selectSpeakers(run, body.names)
+        : body.operation === "selectSpeakers" ? this.selectSpeakers(run, body.botIds)
         : body.operation === "pause" ? this.recordAgentPause(claim, body, preparePause) : this.agentState.apply(claim, body);
       if (result !== undefined && !isWorkerMessage(agentHostReplySchemas[body.operation], { value: result })) {
         throw new Error("Invalid Agent host callback reply");
@@ -4891,7 +4884,9 @@ export class Store implements MemoryStore {
     const source = run.parentRunId ? { ...message, text: "", artifacts: [], mentionedBotIds }
       : { ...message, ...(collective ? { artifacts: [] } : {}), mentionedBotIds };
     const audience = this.roomAudience(run, entry, members);
-    const openFloor = audience && routingText(entry.text);
+    const peers = audience ? this.eligibleRoomPeers(run, members) : [];
+    const candidates = members.filter(m => m.id === run.botId || peers.includes(m.id));
+    const openFloor = audience && peers.length && entry.text;
     const speakerNames = assigned.flatMap(id => members.filter(m => m.id === id).map(m => m.name));
     // A delegate summary can omit the draft. Only attach text already published
     // by this parent in this group, never its pending delivery or another turn.
@@ -4921,7 +4916,7 @@ export class Store implements MemoryStore {
         deliveredMessageIds: deliveries.map(row => row.id),
         deliveryProjects: Object.fromEntries(deliveries.map(row => [row.id, row.project])),
       } : {}),
-      ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, ...(audience?.directed && { directed: true }), members: members.map(m => m.name) } } : {}),
+      ...(openFloor && openFloor.length <= 8000 ? { openFloor: { text: openFloor, collaborate: audience.collaborate, botIds: candidates.map(m => m.id), members: candidates.map(m => m.name) } } : {}),
       ...(assigned.length && roundReplyIds.length ? { roundReplyIds } : {}),
       ...(speakerNames.length === assigned.length && speakerNames.length ? { speakerNames } : {}),
       ...(published && published.replyTo?.messageId === message.id ? { publicDraft: published.text.slice(0, 12_000).toWellFormed() } : {}) };
@@ -4988,6 +4983,17 @@ export class Store implements MemoryStore {
         VALUES (?, ?, ?, ?, ?, ?, ?)`)
         .run(run.id, run.attempt ?? 0, packSnapshot(JSON.stringify(snapshot.request)), run.leaseId, sessionId, JSON.stringify(snapshot.toolBindings),
           snapshot.memoryIds ? JSON.stringify(snapshot.memoryIds) : null);
+      // Routing authority is independent of permission to call delegate. Freeze
+      // candidates before the model runs, even on a single-speaker turn.
+      if (record?.groupId && record.originMessageId && !this.canOmitGroupTools(run.id)) {
+        const source = this.groups.message(record.groupId, record.originMessageId);
+        const members = this.groups.members(record.groupId).filter(m => m.kind === "bot");
+        if (source && this.roomAudience(record, source, members)) {
+          const peers = this.groupTargets(run.id, true)?.bots.map(bot => bot.id) ?? [];
+          const key = this.roomPeersKey(run);
+          this.agentState.apply(run, { operation: "put", key, data: { encoding: "text", data: JSON.stringify(peers) } });
+        }
+      }
       return snapshot;
     });
   }
@@ -5032,7 +5038,7 @@ export class Store implements MemoryStore {
       const preview = replacing ? "" : run.outputPreview ?? "";
       const delta = text.slice(0, phase === "opening" ? 220 : 64_000 - preview.length).toWellFormed();
       if (!delta) return;
-      if (run.groupId && (containsRoomProtocol(preview + delta) || this.unconfirmedReply(run, preview + delta))) {
+      if (run.groupId && (containsRoomProtocol(preview + delta) || this.unconfirmedReply(run))) {
         this.withheldPreviews.add(claim);
         this.clearRunOutput(run.id);
         return;

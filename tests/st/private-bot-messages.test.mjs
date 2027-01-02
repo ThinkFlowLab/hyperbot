@@ -305,7 +305,10 @@ test("automatic Home can message a delivered teammate without publishing its pri
   assert.equal(denied.reply?.text,"no tool");
   assert.equal(denied.runs.length,1);
   const fake=await ask("Send this privately","fake");
-  assert.equal(fake.done.error,"handoff_invalid");
+  assert.equal(fake.reply.text, "I delegated this to the reviewer.");
+  assert.equal(fake.done.childRunId, null);
+  assert.equal(fake.runs.length, 1);
+  assert.equal((await client.groupChat(group.id)).coordinatorBotId, home.id);
   assert.equal((await client.listConversations(target)).length,1);
 });
 

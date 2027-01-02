@@ -72,6 +72,16 @@ async function open(store, resumable = true, observe = () => {}) {
   return { client, ask, close: () => api.close() };
 }
 
+async function assertHandoffDenied({ client }, group, home, input) {
+  const { runs: [run] } = await client.postGroupMessage(group.id, { input, mentionedBotIds: [home.id] }, randomUUID());
+  const final = await client.waitForRun(run.id, undefined, AbortSignal.timeout(8000));
+  assert.equal(final.state, "failed");
+  assert.equal(final.error, "handoff_invalid");
+  const context = await client.groupRunContext(group.id, run.id);
+  assert.equal(context.runs.length, 1);
+  assert.ok(!context.reply);
+}
+
 test("automatic delegation resolves one persistent Bot on demand across sessions and restart", async t => {
   const path = join(await testDirectory(t, "auto-team-"), "test.sqlite");
   let store = new Store(path);
@@ -113,7 +123,7 @@ test("policy refusal and ordinary groups never create teammates", async t => {
   const group = store.createAutomaticTeam("Owner", home.id, "key", localAdmin);
   const api = await open(store);
   t.after(() => api.close());
-  assert.equal((await api.ask(group, home, "check")).runs.length, 1);
+  await assertHandoffDenied(api, group, home, "check");
   const room = await api.client.createGroup("Ordinary");
   await api.client.addGroupMember(room.id, "bot", home.id);
   assert.equal((await api.ask(room, home, "check")).runs.length, 1);
@@ -194,7 +204,7 @@ test("search and ensure stage a novel role, with role reuse and removal respecte
   assert.equal((await api.ask(group, home, "stage")).runs[1].botId, first.botId);
   assert.equal((await api.ask(group, home, "duplicate")).runs[1].botId, first.botId);
   await api.client.removeGroupMember(group.id, "bot", first.botId);
-  assert.equal((await api.ask(group, home, "duplicate")).runs.length, 1);
+  await assertHandoffDenied(api, group, home, "duplicate");
   assert.equal((await api.client.listBots()).length, 2);
 });
 

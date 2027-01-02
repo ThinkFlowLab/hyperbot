@@ -259,15 +259,14 @@ Pi (`pi`) and GitHub Copilot (`copilot`).
 3. Choose **Test reply** to send a short request to the configured model. This may use
    your quota. **Availability** shows whether the CLI returned the requested text within
    30 seconds and how long a successful check took.
-4. Choose **Create and chat**. To try a group, create a second Bot and mention both by name.
+4. Choose **Create and chat**. To try a group, create a second Bot and select both in the mention picker.
 
-In a group, start a line with `@everyone` for an ordered round or `@Name` to invite a specific Bot. A round can address up to eight Bots. For a larger group, remove the broadcast and choose a smaller set. If you type another address after selecting someone, choose **Include** to add that Bot or remove the extra address. Quoting a reply keeps the source visible when you select a different recipient.
+In a group, choose **Everyone** to broadcast to up to eight Bots, or use the **@** button to pick specific members. Choose **Allow collaboration** to let eligible Bots invite teammates or transfer work. Ordinary text such as `@everyone` never creates a broadcast. Quoting a reply keeps the source visible when you select a different recipient.
 
-With two or more recipients, check **Reply mode** before sending. Selected Bots start **In parallel** by default. Names typed directly in the message start **In sequence** with the standard router. Change the mode in the composer. For a sequence, use the first-speaker menu to move a Bot to the front. During a round, the progress line shows finished tasks. Expand the activity under the request to inspect individual runs.
+With two or more recipients, check **Reply mode** before sending. Selected Bots start **In parallel** by default. Change the mode in the composer. For a sequence, use the first-speaker menu to move a Bot to the front. During a round, the progress line shows finished tasks. Expand the activity under the request to inspect individual runs.
 
-Group owners can turn on **Mentions only** in **Group settings** to keep casual conversation from starting tasks. Pick a Bot, type its @ address or quote its answer to ask a follow-up. Use **Public role in this group** to explain each Bot's responsibility in the member list and mention picker. Everyone in the group can read the label.
-Use the exact spelling when names differ only by case. Local and built-in Bots can invite
-one another. A request without explicit recipients may use an extra CLI call to choose
+Group owners can turn on **Mentions only** in **Group settings** to keep casual conversation from starting tasks. Pick a Bot or quote its answer to ask a follow-up. Use **Public role in this group** to explain each Bot's responsibility in the member list and mention picker. Everyone in the group can read the label.
+Check the selected member when names look alike. In collaboration mode, built-in Bots can invite local speakers. A request without explicit recipients may use an extra CLI call to choose
 the speakers. If the decision takes longer than four seconds, the initial Bot answers.
 
 Codex, Claude Code, Cursor Agent and GitHub Copilot can report sign-in directly.

@@ -525,8 +525,10 @@ delegation passes no files. The host checks each explicitly selected file
 against the current run's grants. Ordinary handoffs and private messages
 still require the list, even when empty.
 
-Unsupported assignment claims and standalone
-invitations detected in a direct Home reply fail with `handoff_invalid`.
+A required or attempted delegation without a child run fails with
+`handoff_invalid`. A direct reply alone cannot establish an assignment, even
+if it claims one. Chat labels replies from `groupChat().coordinatorBotId`
+with the handoff status from the run.
 Use the child run linked to the parent as the assignment receipt. Use the
 recipient's published reply to establish delivery. On a direct turn the
 native coordinator can see up to six recent verified teammate replies from
@@ -616,13 +618,20 @@ await client.postGroupMessage(group.id, {
 }, randomUUID());
 ```
 
-In the standard application profile, choose a recipient with `mentionedBotIds` or write a room address directly in the message. Explicit IDs take precedence. Place `@Name` or `＠Name` at the start of a line, after a supported separator such as a comma or after another address. Each name must identify a single active Bot. Exact spelling takes precedence. If both `Codex` and `codex` belong to the room, `@Codex` addresses the first and `@codex` the second. An ambiguous spelling such as `@CODEX` does not establish a recipient. A standalone `@everyone` can select the entire room even after introductory words. Put examples in quotes or backticks to keep them out of routing. Bare names followed by punctuation do not establish a recipient. In eligible rooms, Agent Core can interpret a request for everyone to share their views, including requests written in Chinese. The standard router rejects a text address to more than eight distinct Bots with `400 too_many_recipients` before storing the message or starting any work. Select a smaller audience and resend. Initial group chat pages report `standardAddresses` so clients can preview this grammar when available.
+The standard application profile accepts `audience` on both group message endpoints. Check `groupChat(groupId).structuredAudience` before using these modes with an older deployment. Update the server and Worker together. Clients that previously relied on text addresses need to send recipient IDs or a broadcast action. The built-in router treats names, `@everyone`, quotes in prose and pasted code as content.
 
-For a sequence of named speakers, start with a direct address and give each additional member a separate instruction. For example, `@Atlas Draft a notice. Ask Reviewer to check the dates, then have Editor write the final version.` Agent Core can select those speakers in one metered routing call before the first reply. The host checks the original roster, names and handoff policy. A directed turn cannot expand to everyone implicitly. Each receives the preceding public work when their turn starts. Omit explicit IDs for model-assisted speaker selection. Supply ordered IDs and `replyMode: "sequential"` for a predetermined sequence. Names in examples and ambiguous names do not establish assignments.
+| Audience | Who can reply |
+| --- | --- |
+| `auto` | One speaker, subject to the room's reply policy. Omit recipient IDs. |
+| `selected` | Supply one to eight distinct member IDs in `mentionedBotIds`. To authorize one specific handoff, supply a single sender and `handoffBotId`. |
+| `all` | All current Bot members, up to eight. Omit recipient IDs. Replaying a successful request reuses the original recipients even after membership changes. |
+| `collaborate` | Allow eligible speakers to invite peers or delegate work. Supply an initial speaker by ID or let the room select speakers. Membership and handoff policies still apply. |
+
+Omitting `audience` with recipient IDs selects those IDs. Without IDs, the room applies its normal routing policy. In **Mentions only** mode a plain message stays quiet unless it quotes an eligible Bot. An explicit broadcast still works. Use a new message for `all` or `collaborate` and omit `steerIfActive`. Automatic teams keep their configured coordinator workflow. The coordinator's prose cannot establish a handoff. Check the linked child run or the invitation receipt.
 
 With automatic replies enabled, the default router chooses one initial speaker for an unaddressed message. It prefers the quoted Bot, then the most recent active Bot that replied, then the first remaining Bot. In Chat, Enter steers a single running group task when available. Choose **Send follow-up** to queue another message. A message addressed to a different Bot goes to that Bot.
 
-In the default application profile, a human can ask for a different speaker, a subset of the room or a contribution from everyone without a direct address. For an unaddressed, unquoted message in a group with two to eight Bots and an eligible handoff roster, the initial speaker can make one additional, metered model call. The decision uses the room name, public Bot names, up to eight recent public messages and the current request with quoted text and code removed. It does not use private Bot instructions or notes. Requests over 8,000 characters after filtering skip the decision.
+For an unquoted message without selected recipients in a group with two to eight Bots, the initial speaker may use one metered model call to select an eligible speaker. The decision uses the public roster with stable IDs, up to eight recent public messages and the original text. It skips requests over 8,000 characters. An automatic turn allows at most one speaker. Only `collaborate` authorizes a model-selected sequence or collective participation. The host checks returned IDs against the frozen roster and current permissions.
 
 Local harness Bots use the same audience rules and host checks as built-in Bots. The initial local speaker uses its configured CLI for the decision in a separate workspace without a saved chat session, Hyperbot tools or attachments. This may consume CLI quota. The routing response stays out of chat. The selected speakers use their own sessions and permissions. A Bot receiving a public invitation answers that invitation with the original human request as background.
 
@@ -638,7 +647,7 @@ A four-second timeout, an invalid decision, low confidence or insufficient model
 
 The initial dispatch does not include subsequent turns. Observe the room to see who actually responded. For turns started by a published Bot reply, entries in `groupChat().runs` and `group.run.state_changed` events can include `invitationMessageId`. Use it to display progress below that reply. Keep `sourceMessageId` for the original request and as a fallback when the reply is unavailable.
 
-The native `invite_speakers` tool publishes a Bot’s contribution and requests a public response from one or more eligible members. It accepts `public_reply` and an array of unique roster IDs in `bot_ids`. A plain message containing `@Name` never schedules a reply. The host verifies the tool receipt, publication, current membership and handoff policy. Use `delegate` to transfer a task or share selected files. Clients that require a fixed order can supply `mentionedBotIds` and `replyMode` up front, including when using a local CLI.
+On collaborative turns, the native `invite_speakers` tool publishes a Bot’s contribution and requests a public response from one or more eligible members. It accepts `public_reply` and an array of unique roster IDs in `bot_ids`. A plain message containing `@Name` never schedules a reply. The host verifies the tool receipt, publication, current membership and handoff policy. Use `delegate` to transfer a task or share selected files. Clients that require a fixed order can supply `mentionedBotIds` and `replyMode` up front, including when using a local CLI.
 
 In a single-speaker exchange a requested speaker can return after completing a turn. The same invitation from the same speaker to the same recipient cannot restart work on that human message. The host stops at 32 runs, including initial assignments. It skips self-invitations and teammates already answering. Broadcasts, parallel assignments and preselected schedules keep their participation limits. Speakers see public replies to that message. An invitation conveys no private notes, file grants or approvals. Observe subsequent runs through `groupChat` or group events. Replaying a submission returns only the initial runs.
 
@@ -648,7 +657,7 @@ For a text exercise, send `replyOptions: { toolMode: "text" }`. Eligible native 
 
 When the human explicitly requests a single teammate to speak without a proxy response, the host can use the authorized handoff path to deliver that turn under the teammate’s identity. Check the child run and its delivery receipt before treating a transfer as complete. A model-generated tool envelope cannot start a task.
 
-A profile extension can replace the policy through `groupServices.router`. Its optional `addresses(text, members, author)` hook returns member IDs for directed steering and public invitations. A router without the hook receives no automatic Bot invitations. Service principals use explicit IDs to request a reply.
+A profile extension can replace the policy through `groupServices.router`. The built-in router advertises `nativeAudience` to enable the constrained speaker decision. Custom policies still control their own automatic routing. The old `addresses` hook has been removed. Service principals use explicit IDs to request a reply.
 
 With Bot handoffs enabled, a personal Bot can use `send_bot_message` to ask another active Bot owned by the same human for help. One accepted message per turn opens or reuses a private project chat for that sender, recipient and origin. Only the request and explicitly selected attachments travel with it. The recipient can consult its own enabled read-only history and memory tools. It cannot forward the request, write notes or run external actions. The original turn waits without holding a worker slot, resumes with the reply or terminal status and answers in the original conversation. No polling or second user message is required.
 
