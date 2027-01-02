@@ -696,6 +696,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worker.visible_text("ok</DS"), "ok")
         for hidden in ("</DSML invoke>", "<｜DSML｜function_calls><｜DSML｜invoke name='x'>secret"
                        "</｜DSML｜invoke></｜DSML｜function_calls>", "<tool_call>secret</tool_call>",
+                       "<tool_call name='delegate'>secret</tool_call >", "<tool_call/>",
+                       "<function_calls >secret</function_calls>",
                        "<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name='lookup'>secret"
                        "</｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>", "<||dsml|| calls>secret</||dsml|| calls>"):
             text = "2 < 3" + hidden + "<div>ok</div>"

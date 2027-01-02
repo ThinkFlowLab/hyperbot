@@ -188,6 +188,7 @@ test("flattened handoffs are not receipts, replies or invitations, including spl
   const { store, post, finish, id } = await room(t);
   for (const marker of ["【本次执行】类型：新任务", "<invoke name=“delegate”>", "<parameter name='public_reply'>",
     "< INVOKE\nname = 'delegate'>", "<parameter name=bot_id>", "</FUNCTION_CALLS>", "<tool_call>",
+    "【本次执行】REQUEST_ID", "<tool_call name='delegate'>", "</tool_calls >", "<tool_call/>", "<function_calls >",
     "<｜｜DSML｜｜ calls>", "<||dsml|| invoke name='lookup'>", "</｜DSML｜function_calls>"]) {
     post("@Atlas " + marker);
     const run = store.claim();
@@ -200,7 +201,7 @@ test("flattened handoffs are not receipts, replies or invitations, including spl
     assert.equal(store.claim(), undefined);
   }
   assert.ok(store.groupChatPage(id).messages.every(m => m.authorKind === "user"));
-  for (const sample of ["<invoke name='delegate_extra'>", "<parameter name='bot_identity'>", "2 < 3", "<DSMLExample>"]) {
+  for (const sample of ["<invoke name='delegate_extra'>", "<parameter name='bot_identity'>", "2 < 3", "<DSMLExample>", "<tool_callout>"]) {
     post(sample);
     const run = store.claim();
     finish(run, sample);

@@ -6,10 +6,10 @@ def _protocol(body):
     name = body.lstrip("|｜")
     if name.startswith("dsml") and len(name) > 4 and (name[4] in "|｜>" or name[4].isspace()):
         return True
-    for token in ("tool_call", "tool_calls"):
+    for token in ("tool_call", "tool_calls", "function_calls"):
         if body.startswith(token) and len(body) > len(token):
             boundary = body[len(token)]
-            if boundary == ">" or boundary.isspace():
+            if boundary == ">" or boundary.isspace() or body.startswith("/>", len(token)):
                 return True
     return False
 
