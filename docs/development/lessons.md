@@ -775,6 +775,23 @@ offsets. Check that changing the page size preserves every authorized hit.
 Import each session in one transaction so a bad transcript cannot leave
 half its turns in the full-text index.
 
+## Verify the tool menu when measuring proactive reports
+
+The Verified profile requested updates but disabled both features that register
+the private progress tool. Replays of Django 11265 and 12273 showed automatic
+check-ins without a milestone. The [repair system test](../../tests/st/execution-benchmark.test.mjs)
+checks the model-visible tools, records an actual milestone and requires a
+separate patch submission. Run `node --test tests/st/execution-benchmark.test.mjs`.
+
+## Align the simulator bridge and host deadlines
+
+A 27.5-second simulator write outlasted the host default of 25 seconds.
+The host correctly stopped with an unknown outcome before the bridge could
+deliver the reply. Give only the simulator action time for the configured
+reply window plus transport overhead. Preserve the command and task budgets
+and never replay a write to hide an unknown outcome. Check the scoped timeout
+with `node --test tests/st/long-horizon-benchmark.test.mjs`.
+
 ## Check the grader before adding an issue to a bank
 
 A runnable source tree can still skip upstream test IDs or fail to build

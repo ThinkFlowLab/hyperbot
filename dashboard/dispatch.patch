@@ -19,7 +19,19 @@
 +    raw_runs = _bench_runs(gh, cfg, workflow, branch, event)
      inspected = {(r["id"], r["attempt"]): r for r in known_runs
                   if r["status"] == "completed" and r["reports_status"] in {"available", "partial"}}
-@@ -708,10 +714,10 @@
+@@ -583,4 +589,11 @@
+             return None
+         out.update(pool=pool, graded=graded)
++        timed = [row for row in rows if type(row.get("progress")) is bool]
++        if timed:
++            out.update(timed=len(timed), progress=sum(row["progress"] for row in timed))
++            for field, key in (("longestVisibleGapMs", "max_visible_gap_ms"), ("longestSilenceMs", "max_silence_ms")):
++                gaps = [row.get(field) for row in timed]
++                if all(type(gap) is int and 0 <= gap <= 10**9 for gap in gaps):
++                    out[key] = max(gaps)
+     elif track == "execution":
+         for key in ("published", "regression", "coding", "challenges", "base", "stretch"):
+@@ -708,10 +721,10 @@
      rows = doc.get("cases")
      if (not all(type(n) is int for n in (pool, total, fixed)) or not 0 <= fixed < total <= pool <= 5000
 -            or (doc["mode"] == "weekly") != (total == pool) or not isinstance(rows, list) or len(rows) > total):
@@ -32,7 +44,7 @@
 +    first_updates, gaps, visible_gaps, first_visible = [], [], [], []
      continued_passes = 0
      search_stats = None
-@@ -757,4 +763,13 @@
+@@ -757,4 +770,13 @@
                  return None
              gaps.append(gap)
 +        if "longestVisibleGapMs" in case or "firstVisibleMs" in case:
@@ -46,7 +58,7 @@
 +            visible_gaps.append(gap)
          if index < fixed:
              controls += 1
-@@ -774,4 +789,7 @@
+@@ -774,4 +796,7 @@
                  mean=round(points / graded, 4) if graded and not withheld else None, calls=calls, tokens=tokens,
                  progress=progress, continued=continued, continued_passes=continued_passes,
 +                visible_timed=len(visible_gaps), visible_updates=len(first_visible),
@@ -54,7 +66,7 @@
 +                max_visible_gap_ms=max(visible_gaps, default=None),
                  timed=len(gaps), timed_updates=len(first_updates),
                  first_ms=median(first_updates) if first_updates else None, max_silence_ms=max(gaps, default=None),
-@@ -779,7 +797,7 @@
+@@ -779,7 +804,7 @@
 
 
 -def collect_execution_bench(gh, cfg, workflow, branch):
@@ -65,14 +77,14 @@
 +        return _bench_history(gh, cfg, workflow, branch, {
              "public-first-pass": (None, parse_public_zip),
              "execution-first-pass": ("execution", lambda data: parse_execution_zip(data, "execution")),
-@@ -787,5 +805,5 @@
+@@ -787,5 +812,5 @@
              "repository-first-pass": ("repository", lambda data: parse_execution_zip(data, "repository")),
              "long-horizon-first-pass": ("long_horizon", parse_long_horizon_zip),
 -        })
 +        }, event=event)
      except GitHubError:
          return {"runs": [], "unavailable": True}
-@@ -816,15 +834,29 @@
+@@ -816,15 +841,29 @@
 
 
 -def collect_longmemeval_bench(gh, cfg, workflow, branch):
@@ -110,7 +122,16 @@
 +    raw_runs = _bench_runs(gh, cfg, workflow, branch, event)
 
      def row(raw):
-@@ -1039,4 +1071,6 @@
+@@ -849,5 +888,7 @@
+             entry["track_status"] = {tracks[j["name"]]: j.get("conclusion") or j.get("status")
+                                      for j in jobs if j.get("name") in tracks}
+-        if run["status"] != "completed":
++        # A first dispatch can still have queued shards while independent jobs
++        # have uploaded their final reports. Wait for retries to settle.
++        if run["status"] != "completed" and (event != "workflow_dispatch" or run["attempt"] != 1):
+             return entry
+         try:
+@@ -1039,4 +1080,6 @@
              if lme_workflow:
                  data["longmemeval"] = collect_longmemeval_bench(gh, cfg, lme_workflow, meta["default_branch"])
 +            if workflow and lme_workflow:
@@ -128,28 +149,41 @@
 +  STATE.benchMode = benchParams.get('mode') === 'manual' ? 'manual' : null;
    STATE.benchRunId = { gaia: null, longmemeval: null };
    STATE.trend = { issues: { range: 30, from: '', to: '', hidden: new Set() }, prs: { range: 30, from: '', to: '', hidden: new Set() } };
-@@ -1126,5 +1128,5 @@
+@@ -1102,4 +1104,12 @@
+       if (track === 'swebench') {
+         tileItems.push({ label: 'Patches graded', value: n(latest.graded), sub: n(latest.pool) + ' eligible issues' });
++        if (latest.timed) {
++          tileItems.push({ label: 'Progress reports', value: n(latest.progress) + ' / ' + n(latest.timed),
++            sub: 'Issues with milestones · ' + n(latest.score.total - latest.timed) + ' without timing evidence' });
++          if (latest.max_visible_gap_ms != null && latest.max_silence_ms != null) {
++            tileItems.push({ label: 'Longest visible gap', value: (latest.max_visible_gap_ms / 1000).toFixed(1) + ' s',
++              sub: (latest.max_silence_ms / 1000).toFixed(1) + ' s excluding check-ins' });
++          }
++        }
+       }
+       if (track === 'repository') {
+@@ -1126,5 +1136,5 @@
        }
        html += tiles(tileItems);
 -    } else if (track === 'long_horizon' && !prev) {
 +    } else if (track === 'long_horizon' && !prev && latest.event === 'schedule') {
        html += `<div class="banner info" style="margin-top:12px">No scheduled long-horizon benchmark report collected yet. Scores for τ²-bench, AppWorld, and Terminal-Bench 2.0 will appear automatically after the next scheduled <code>execution-nightly.yml</code> run.</div>`;
      }
-@@ -1149,5 +1151,5 @@
+@@ -1149,5 +1159,5 @@
      ];
      html += `<div class="grid one" style="margin-top:12px">
 -      ${card(title + ' · Scheduled history', table('bench-' + track, columns, runs), { sub: 'First-pass reports from the latest attempt of each run. A dash indicates missing data.' })}
 +      ${card(title + (latest.event === 'workflow_dispatch' ? ' · Manual run' : ' · Scheduled history'), table('bench-' + track, columns, runs), { sub: 'First-pass reports from the latest attempt of each run. A dash indicates missing data.' })}
        ${card(title + ' · Pass rate', benchTrendSvg(runs, series), { sub: note })}
      </div>`;
-@@ -1176,5 +1178,5 @@
+@@ -1176,5 +1186,5 @@
      const [title, detail, metric] = banks[key];
      const latest = runs.find(r => r.planned);
 -    if (!latest) return card(title, empty('No report for the selected schedule yet'), { sub: detail });
 +    if (!latest) return card(title, empty('No report for this selection yet'), { sub: detail });
      const fractional = ['locomo', 'atlas', 'assistantbench'].includes(key);
      const mean = key === 'locomo' ? 'Mean F1' : key === 'assistantbench' ? 'Mean accuracy' : 'Claim coverage';
-@@ -1202,4 +1204,8 @@
+@@ -1202,4 +1212,8 @@
        { label: 'Longest silence', value: seconds(latest.max_silence_ms), sub: n(latest.timed) + ' timed tasks, check-ins excluded' },
        { label: 'Passed after continuation', value: n(latest.continued_passes) + ' / ' + n(latest.continued), sub: 'Full credit without human input · simulator approvals automatic' },
 +    );
@@ -158,7 +192,7 @@
 +      { label: 'Longest visible gap', value: seconds(latest.max_visible_gap_ms), sub: n(latest.visible_timed) + ' timed tasks, including check-ins' },
      );
      if (fractional) items[2] = { label: mean, value: pct(quality(latest)), sub: n(latest.graded) + ' graded answers' };
-@@ -1225,5 +1231,6 @@
+@@ -1225,5 +1239,6 @@
 
    function renderBench(sec) {
 -    const data = sec.data;
@@ -166,7 +200,7 @@
 +    const data = manual && sec.data ? (sec.data.manual || {}) : sec.data;
      const head = sectionHead('Nightly Bench', 'Fixed controls and rotating questions · Full eligible banks on Sundays');
      let html = head + sectionState(sec, 'Bench');
-@@ -1253,7 +1260,7 @@
+@@ -1253,7 +1268,7 @@
      const active = STATE.benchSuite;
      const selected = STATE.benchMode || cadence(suites[active][1][0] || {}, active) || 'sample';
 -    const matching = key => suites[key][1].filter(r => cadence(r, key) === selected);
@@ -176,7 +210,7 @@
 +      + [['sample', 'Daily sample'], ['weekly', 'Weekly full bank'], ['manual', 'Latest manual']].map(([key, name]) =>
          `<button type="button" data-bench-mode="${key}" aria-pressed="${selected === key}">${name}</button>`).join('') + '</div>';
      html += '<div class="bench-families">' + families.map(([label, keys]) => {
-@@ -1266,4 +1273,13 @@
+@@ -1266,4 +1281,13 @@
      }).join('') + '</div>';
      const runs = matching(active);
 +    if (manual) {
@@ -190,20 +224,34 @@
 +    }
      if (banks[active]) return html + renderBank(runs, active);
      if (['browser', 'synthetic'].includes(active)) {
-@@ -1358,5 +1374,5 @@
+@@ -1358,5 +1382,5 @@
        { label: 'Level 3', color: 'var(--s2)', dash: '4 3', get: (r) => (r.levels?.['3'] ? (100 * r.levels['3'].correct) / r.levels['3'].total : null) },
      ], 50);
 -    html += `<div class="grid one" style="margin-top:12px">${card('GAIA Accuracy trend (last 12 scheduled/manual runs)', trendSvg, { sub: `Scored ${scoredRuns.length} / ${runs.length} runs; hover a point for details` })}</div>`;
 +    html += `<div class="grid one" style="margin-top:12px">${card('GAIA accuracy trend', trendSvg, { sub: `Scored ${scoredRuns.length} / ${runs.length} runs; hover a point for details` })}</div>`;
 
      // Run selector + 4 Deep-Dive Diagnostic Cards
-@@ -1606,5 +1622,5 @@
+@@ -1532,5 +1556,5 @@
+       },
+     ];
+-    html += `<div class="grid one" style="margin-top:12px">${card('GAIA Nightly Run history', table('gaia-bench', columns, runs), { sub: 'Click "Diagnose" to switch the deep-dive panel above' })}</div>`;
++    html += `<div class="grid one" style="margin-top:12px">${card('GAIA run history', table('gaia-bench', columns, runs), { sub: 'Click "Diagnose" to switch the deep-dive panel above' })}</div>`;
+     return html;
+   }
+@@ -1606,5 +1630,5 @@
        { label: 'Preference memory', color: 'var(--s4)', dash: '4 3', get: (r) => (r.categories?.['single-session-preference']?.total ? (100 * r.categories['single-session-preference'].correct) / r.categories['single-session-preference'].total : null) },
      ], 50);
 -    html += `<div class="grid one" style="margin-top:12px">${card('LongMemEval_S Accuracy trend (last 12 scheduled runs)', trendSvg, { sub: `Scored ${scoredRuns.length} / ${runs.length} runs` })}</div>`;
 +    html += `<div class="grid one" style="margin-top:12px">${card('LongMemEval_S accuracy trend', trendSvg, { sub: `Scored ${scoredRuns.length} / ${runs.length} runs` })}</div>`;
 
      // Selector + Deep-Dive Cards
+@@ -1706,5 +1730,5 @@
+       },
+     ];
+-    html += `<div class="grid one" style="margin-top:12px">${card('LongMemEval_S Scheduled run history', table('lme-bench', columns, runs), { sub: 'Click "Diagnose" to switch the category panel above' })}</div>`;
++    html += `<div class="grid one" style="margin-top:12px">${card('LongMemEval_S run history', table('lme-bench', columns, runs), { sub: 'Click "Diagnose" to switch the category panel above' })}</div>`;
+     return html;
+   }
 --- a/single-repo/static/style.css
 +++ b/single-repo/static/style.css
 @@ -1003,4 +1003,5 @@

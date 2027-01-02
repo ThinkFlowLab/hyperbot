@@ -2,6 +2,10 @@ import { createServer } from "node:http";
 import { runHookServices, toolServices } from "../../../packages/core/dist/index.js";
 import { nativeToolIterationsPlugin, nativeFinalizationPlugin, nativeContinuationRoundsPlugin } from "../../../packages/agent-core/dist/index.js";
 
+// The simulator owns the operation deadline. The host needs time to receive
+// the result before classifying a slow write as having an unknown outcome.
+export const simulatorDeadlineMs = 180_000;
+
 // Only this test profile offers the isolated benchmark action. Never forward a
 // credential, workspace path or host tool to a task environment.
 export function adapter(url, token) {
@@ -20,6 +24,7 @@ export function adapter(url, token) {
       }));
       host.contribute(toolServices.scoped, {
         definitions: () => [{ definition, binding: "official-action" }],
+        timeoutMs: () => simulatorDeadlineMs + 5_000,
         async execute(_tool, { command }, { botId, signal }) {
           const response = await fetch(url, { method: "POST", headers: { authorization: token },
             body: JSON.stringify({ botId, command }), signal });

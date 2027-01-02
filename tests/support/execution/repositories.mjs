@@ -63,7 +63,7 @@ export async function repositoryCases(runner, directory) {
       preflight: (patch, signal) => checkPatch(runner, bytes, flags, patch, signal),
       prompt: issue + "\n\nResolve this issue in the attached checkout. " + workspace
         + " Change only " + project + " Python sources, never tests. Preserve unrelated behavior. Verify the failing example and nearby tests. "
-        + "Report meaningful progress as you work. Check the root cause with a focused regression and review the diff for unrelated changes. Reserve five calls for verification and delivery. When ready, use sandbox_bash with intermediate_filename set to fix.patch. "
+        + "Use report_progress to share meaningful milestones as you work. Check the root cause with a focused regression and review the diff for unrelated changes. Reserve five calls for verification and delivery. When ready, use sandbox_bash with intermediate_filename set to fix.patch. "
         + "Use git add -N for any new source files. Check git diff --check HEAD, then write the patch with\n"
         + 'git diff HEAD -- ' + project + '/ > "$HB_OUTPUT_DIR/fix.patch"\n'
         + "The patch must apply to a clean copy. "

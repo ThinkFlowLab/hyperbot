@@ -36,10 +36,12 @@ test("SWE-bench Verified Django subset in one autonomous turn", { timeout: 15_60
       "## SWE-bench Verified · Django · first pass", "",
       "Resolved " + report.passed + "/" + items.length + " · Graded " + report.graded + " · Pool " + all.length,
       "Model admissions " + report.calls + " · Turns " + report.turns + " · Incomplete usage " + report.usageGaps, "",
-      "| Issue | Result | Last stage | Model calls | Sandbox nonzero / calls | Drafts | Draft match | Clean apply | Source files | Delivery match |",
-      "| --- | --- | --- | ---: | ---: | --- | --- | --- | ---: | --- |",
+      "Substantive progress on " + cases.filter(r => r.progress).length + "/" + cases.filter(r => r.progress !== undefined).length
+        + " timed issues · " + cases.filter(r => r.progress === undefined).length + " without timing evidence", "",
+      "| Issue | Result | Last stage | Model calls | Sandbox nonzero / calls | Updates | Check-ins | Drafts | Draft match | Clean apply | Source files | Delivery match |",
+      "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | --- |",
       ...cases.map(r => "| " + [r.id, r.modelFailure ?? r.outcome, r.stage, r.calls,
-        r.nonzeroExits + " / " + r.sandboxCalls, r.drafts, r.draftMatch ?? "-", r.patch?.status ?? "-",
+        r.nonzeroExits + " / " + r.sandboxCalls, r.updates ?? "-", r.checkins ?? "-", r.drafts, r.draftMatch ?? "-", r.patch?.status ?? "-",
         r.patch?.files ?? "-", r.deliveryMatch ?? "-"].join(" | ") + " |"), "",
     ].join("\n"));
   }

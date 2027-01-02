@@ -28,7 +28,7 @@ A GAIA run with search errors and no working searches cannot become a baseline. 
 
 ## Reading progress and completion
 
-The simulator profiles allow the environment bridge, progress reports and result paging. A local shell would change a different filesystem than the one the verifier checks. The harness automatically approves simulator actions only. A blocked request stays in the planned denominator.
+The simulator profiles allow the environment bridge, progress reports and result paging. A local shell would change a different filesystem than the one the verifier checks. The harness automatically approves simulator actions only. A blocked request stays in the planned denominator. The simulator bridge waits up to 180 seconds for a reply. Its scoped host deadline includes five seconds for delivery. Individual command limits and the overall task budget still apply. An unknown write outcome must stop the run without a retry.
 
 The runner samples the SDK every 650 ms. It keeps distinct observed timestamps for substantive updates, including replacements, and excludes check-ins from milestone coverage. The per-case artifact records automatic check-ins separately in `checkins`. Use `firstVisibleMs` and `longestVisibleGapMs` for the user-visible timing including check-ins. A gap between milestones can include several check-ins. Time starts at message submission and ends when the runner observes termination or stops waiting. This includes simulator latency and excludes grading. A silent run contributes its whole observed duration to the longest gap. The median first update uses only tasks that reported. Inspect coverage alongside this median. A progress event may be a blocker and does not imply success.
 
