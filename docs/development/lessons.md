@@ -790,3 +790,20 @@ archives. Validate weekly coverage separately from the reported mode. Run
 `PYTHONPATH=dashboard-upstream/single-repo python tests/support/gaia-bench.test.py`
 after applying the patches in [Dashboard CI](../../.github/workflows/dashboard.yml).
 The [collector tests](../../tests/support/gaia-bench.test.py) cover both banks.
+
+## Verify the tool menu when measuring proactive reports
+
+The Verified profile requested updates but disabled both features that register
+the private progress tool. Replays of Django 11265 and 12273 showed automatic
+check-ins without a milestone. The [repair system test](../../tests/st/execution-benchmark.test.mjs)
+checks the model-visible tools, records an actual milestone and requires a
+separate patch submission. Run `node --test tests/st/execution-benchmark.test.mjs`.
+
+## Align the simulator bridge and host deadlines
+
+A 27.5-second simulator write outlasted the host default of 25 seconds.
+The host correctly stopped with an unknown outcome before the bridge could
+deliver the reply. Give only the simulator action time for the configured
+reply window plus transport overhead. Preserve the command and task budgets
+and never replay a write to hide an unknown outcome. Check the scoped timeout
+with `node --test tests/st/long-horizon-benchmark.test.mjs`.

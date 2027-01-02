@@ -9,7 +9,7 @@ import { writeFileSync, renameSync, appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { seed, createGrader, runFailure } from "../support/long-memory.mjs";
 import { requireLiveSearch, verifyWorkerPages } from "../support/search-preflight.mjs";
-import { progressTiming, simulatorServer } from "../support/official/adapter.mjs";
+import { progressTiming, simulatorDeadlineMs, simulatorServer } from "../support/official/adapter.mjs";
 import { Store } from "../../packages/persistence/dist/store.js";
 import { HyperbotClient } from "../../packages/sdk/dist/index.js";
 import { deepSeekSettings } from "../support/live-dependencies.mjs";
@@ -74,7 +74,7 @@ function environment() {
     let timer;
     try {
       const row = await Promise.race([lines.next(), new Promise((_, reject) => {
-        timer = setTimeout(() => reject(Error("Environment deadline")), 180000);
+        timer = setTimeout(() => reject(Error("Environment deadline")), simulatorDeadlineMs);
       })]);
       if (row.done) throw Error("Environment exited before reply");
       return JSON.parse(row.value);

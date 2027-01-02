@@ -447,6 +447,14 @@ class PackageEvidenceTests(unittest.TestCase):
             return parse_execution_zip(zip_json("swebench-results.json", report), "swebench")
         self.assertEqual(parse()["score"], {"correct": 8, "total": 20})
         self.assertEqual(parse()["graded"], 20)
+        self.assertNotIn("timed", parse())
+        rows[0].update(progress=False, longestSilenceMs=220, longestVisibleGapMs=90)
+        rows[1].update(progress=True, longestSilenceMs=70, longestVisibleGapMs=60)
+        data = parse()
+        self.assertEqual((data["timed"], data["progress"]), (2, 1))
+        self.assertEqual((data["max_silence_ms"], data["max_visible_gap_ms"]), (220, 90))
+        rows[1]["longestVisibleGapMs"] = "private"
+        self.assertNotIn("max_visible_gap_ms", parse())
         self.assertNotIn("cases", parse())
         report["mode"] = "weekly"
         self.assertIsNone(parse())
@@ -521,6 +529,33 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertEqual(actions.downloaded, [208])
         history = collect_gaia_bench(actions, config, "gaia-nightly.yml", "main", [])
         self.assertEqual({row["event"] for row in history["runs"]}, {"schedule"})
+
+    def test_manual_completed_job_is_visible_while_other_shards_queue(self):
+        class Queue:
+            attempt = 1
+
+            def get(self, path, params):
+                run = workflow_run(7, status="queued", conclusion=None, attempt=self.attempt)
+                return {"workflow_runs": [run | {"event": params["event"]}]}
+
+            def paginate(self, path, key, **kwargs):
+                if key == "jobs":
+                    return [{"name": "L5 · execution", "conclusion": "success"}]
+                return [{"id": 123, "name": "execution-first-pass"}]
+
+            def download_artifact(self, repo, artifact_id, **kwargs):
+                return zip_json("execution-results.json", dict(version=1, mode="sample", passed=3, total=4))
+
+        actions = Queue()
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=8000)
+
+        def result(event):
+            return collect_execution_bench(actions, config, "execution-nightly.yml", "main", event=event)["runs"][0]
+
+        self.assertNotIn("execution", result("schedule"))
+        self.assertEqual(result("workflow_dispatch")["execution"]["score"], {"correct": 3, "total": 4})
+        actions.attempt = 2
+        self.assertNotIn("execution", result("workflow_dispatch"))
 
     def test_checkins_and_milestones_use_distinct_clocks(self):
         rows = [dict(index=0, status="passed", progress=True, firstProgressMs=72, longestSilenceMs=75,

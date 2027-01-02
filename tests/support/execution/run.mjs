@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { DockerFailure } from "../../../packages/sandbox/dist/docker.js";
 import { HyperbotClient } from "../../../packages/sdk/dist/index.js";
 import { spawnApi, spawnWorker, testDirectory } from "../process.mjs";
+import { progressTiming } from "../official/adapter.mjs";
 import { writeProfile } from "../profiles.mjs";
 
 export async function executionClient(t, model, { repositories = false } = {}) {
@@ -13,6 +14,7 @@ export async function executionClient(t, model, { repositories = false } = {}) {
   const extension = join(directory, "tools.mjs");
   const moduleUrl = name => JSON.stringify(new URL("../../../packages/" + name + "/dist/index.js", import.meta.url).href);
   await writeFile(extension, `
+    import { runHookServices } from ${moduleUrl("core")};
     import { nativeToolIterationsPlugin } from ${moduleUrl("agent-core")};
     import { xlsxPlugin } from ${moduleUrl("xlsx")};
     import { docxPlugin } from ${moduleUrl("docx")};
@@ -26,13 +28,27 @@ export async function executionClient(t, model, { repositories = false } = {}) {
         host.provide(sandboxRunnerService, { ...runner, supportsPackages: false });
       },
     };
+    const repairPolicy = {
+      id: "benchmark-repair-policy", version: "1", contributes: [runHookServices.policies],
+      activate(host) {
+        const allowed = new Set(["sandbox_bash", "sandbox_python", "read_tool_result", "read_artifact",
+          "save_text_artifact", "report_progress", "search_session_history"]);
+        host.contribute(runHookServices.policies, (_scope, names) => ({
+          deniedTools: names.filter(name => !allowed.has(name)),
+        }));
+      },
+    };
     export default { apiVersion: 1, id: "execution-tools", version: "1",
       // Reserve one admission for optional helper calls.
-      plugins: [isolated, xlsxPlugin(), docxPlugin(), nativeToolIterationsPlugin(${repositories ? 39 : 9}),
+      plugins: [isolated, ...(${repositories} ? [repairPolicy] : [xlsxPlugin(), docxPlugin()]),
+        nativeToolIterationsPlugin(${repositories ? 39 : 9}),
         modelCapsPlugin({ server: [{ period: "task", calls: ${repositories ? 40 : 10} }] })] };
   `);
-  const profile = await writeProfile(directory, [extension], ["desktop-cua", "bot-creation", "bot-memory",
-    "app-connections", "session-search", "subagents", "group-chat", "bundled-tools", "schedules", "webhooks"]);
+  const profile = await writeProfile(directory, [extension], ["desktop-cua", "bot-memory",
+    "app-connections", "session-search", "subagents", "group-chat", "schedules", "webhooks",
+    // The host registers the private progress tool with these features. Limit the
+    // repair model to the tools above and keep the mixed suite unchanged.
+    ...(repositories ? [] : ["bot-creation", "bundled-tools"])]);
   const tokens = { worker: randomUUID(), api: randomUUID() };
   const options = { includeDiagnostics: false };
   const worker = await spawnWorker(t, tokens.worker, model, {}, undefined, options);
@@ -74,13 +90,16 @@ export async function executeTurn({ client, evidence, draft }, bot, conversation
     const file = await client.uploadArtifact(name, new Blob([bytes]), randomUUID());
     artifactIds.push(file.id);
   }
+  const timing = draft ? progressTiming(Date.now()) : undefined;
   const { id } = await client.createRun(bot.id, turn.prompt, randomUUID(), { conversationId, artifactIds }, signal);
   let decided = false;
   let checkedPatch;
   let terminal = false;
+  let finishedAt;
   try {
     while (true) {
       const run = await client.getRun(id, signal);
+      timing?.observe(run.progressUpdates);
       if (run.state === "waiting_user") {
         const action = (await client.listActions(id)).find(a => a.status === "pending");
         if (!action) { await sleep(200, undefined, { signal }); continue; }
@@ -105,6 +124,7 @@ export async function executeTurn({ client, evidence, draft }, bot, conversation
         decided = true;
       } else if (["succeeded", "failed", "cancelled", "interrupted"].includes(run.state)) {
         terminal = true;
+        finishedAt = Date.now();
         const files = await client.listArtifacts(id);
         if (files.length && (turn.deny || !decided)) return "unauthorized_write";
         if (run.state !== "succeeded") {
@@ -134,6 +154,7 @@ export async function executeTurn({ client, evidence, draft }, bot, conversation
       await sleep(350, undefined, { signal });
     }
   } finally {
+    if (timing) Object.assign(metrics, timing.finish(finishedAt ?? Date.now()));
     if (!terminal) await client.cancelRun(id);
     const usage = await client.runUsage(id);
     const counts = evidence.get(id);
