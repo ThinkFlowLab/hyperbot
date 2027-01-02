@@ -775,22 +775,6 @@ offsets. Check that changing the page size preserves every authorized hit.
 Import each session in one transaction so a bad transcript cannot leave
 half its turns in the full-text index.
 
-## Check the grader before adding an issue to a bank
-
-A runnable source tree can still skip upstream test IDs or fail to build
-a submitted program. Exercise the official negative and positive controls
-in the actual runtime. Keep missing grades visible. For compiled tasks,
-run a small executable in the task directory before trusting compiler tests.
-
-## Preserve cadence when the daily sample covers the pool
-
-Both Terminal-Bench and MCP-Atlas lost daily results when their daily selection
-grew to the entire eligible pool. The collector rejected both 20-of-20 sample
-archives. Validate weekly coverage separately from the reported mode. Run
-`PYTHONPATH=dashboard-upstream/single-repo python tests/support/gaia-bench.test.py`
-after applying the patches in [Dashboard CI](../../.github/workflows/dashboard.yml).
-The [collector tests](../../tests/support/gaia-bench.test.py) cover both banks.
-
 ## Verify the tool menu when measuring proactive reports
 
 The Verified profile requested updates but disabled both features that register
@@ -807,3 +791,19 @@ deliver the reply. Give only the simulator action time for the configured
 reply window plus transport overhead. Preserve the command and task budgets
 and never replay a write to hide an unknown outcome. Check the scoped timeout
 with `node --test tests/st/long-horizon-benchmark.test.mjs`.
+
+## Check the grader before adding an issue to a bank
+
+A runnable source tree can still skip upstream test IDs or fail to build
+a submitted program. Exercise the official negative and positive controls
+in the actual runtime. Keep missing grades visible. For compiled tasks,
+run a small executable in the task directory before trusting compiler tests.
+
+## Preserve cadence when the daily sample covers the pool
+
+Both Terminal-Bench and MCP-Atlas lost daily results when their daily selection
+grew to the entire eligible pool. The collector rejected both 20-of-20 sample
+archives. Validate weekly coverage separately from the reported mode. Run
+`PYTHONPATH=dashboard-upstream/single-repo python tests/support/gaia-bench.test.py`
+after applying the patches in [Dashboard CI](../../.github/workflows/dashboard.yml).
+The [collector tests](../../tests/support/gaia-bench.test.py) cover both banks.
