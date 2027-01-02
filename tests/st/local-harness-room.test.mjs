@@ -80,6 +80,19 @@ test("the selector keeps 500 Unicode code points and excludes former Bot IDs", (
   assert.equal(history[1].text, prefix);
 });
 
+test("local routing counts messages since the last visible Bot within the public window", () => {
+  const audience = { room: "Art", members: ["Robin", "Pat"], botIds: ["a", "b"], collaborate: false,
+    provisional: "Robin", new_message: { from: "Lee", text: "What about the second option?" } };
+  const bot = { authorKind: "bot", authorName: "Robin", botId: "a", text: "Ready" };
+  const human = { authorKind: "user", authorName: "Robin", text: "Update" };
+  for (const gap of [0, 1, 7, 8]) {
+    const prompt = roomChoicePrompt(audience, [bot, ...Array(gap).fill(human)]);
+    const state = JSON.parse(prompt.split("\n").at(-1));
+    assert.equal(state.messages_since_bot, gap < 8 ? gap : null);
+    assert.deepEqual(state.new_message, audience.new_message);
+  }
+});
+
 test("local group speakers follow the collective schedule and use isolated public routing", async t => {
   const { ask, turns } = await room(t);
   assert.deepEqual(await ask("你们都回我一下", all, replies, [], "collaborate"), ["One", "Two", "Three"]);

@@ -248,6 +248,8 @@ async def room_choice(snapshot, model, host, current_bot_id):
             entry["botId"] = item["authorId"]
         history.append(entry)
     speakers = [item["authorId"] for item in last_bot_exchange(recent) if item.get("authorId") in ids]
+    # Count only the visible window. None means no Bot speech is visible.
+    since_bot = next((i for i, item in enumerate(reversed(history)) if item["kind"] == "bot"), None)
     # Keep the host's fallback private to avoid suggesting an addressee.
     state = {
         "last_exchange": {"spoke_ids_in_order": speakers,
@@ -257,6 +259,7 @@ async def room_choice(snapshot, model, host, current_bot_id):
                    for name, bot_id in zip(message["members"], ids)],
         "collaborate": message.get("collaborate", False),
         "history": history,
+        "messages_since_bot": since_bot,
         "new_message": {"from": snapshot["source"]["authorName"], "text": message["text"]},
     }
     try:

@@ -32,6 +32,7 @@ export function roomChoicePrompt(audience: RoomAudience, messages: (GroupHistory
   // historical name may now be shared by two Bots or belong to someone else.
   const { room, members, botIds, roles, collaborate, new_message } = audience;
   const recent = messages.slice(-8);
+  const lastBot = recent.findLastIndex(item => item.authorKind === "bot");
   const spoke: string[] = [];
   for (const item of recent.toReversed()) {
     if (item.authorKind !== "bot") break;
@@ -39,7 +40,7 @@ export function roomChoicePrompt(audience: RoomAudience, messages: (GroupHistory
   }
   // The host's fallback is not a recommendation to the selector.
   return policy.ROOM_CHOICE + " Do not use tools.\n" + JSON.stringify({
-    room, members, collaborate, new_message,
+    room, members, collaborate,
     roster: members.map((name, i) => {
       const id = botIds[i];
       return { id, name, ...(roles?.[id] && { label: roles[id] }) };
@@ -49,6 +50,8 @@ export function roomChoicePrompt(audience: RoomAudience, messages: (GroupHistory
       ...(m.authorKind === "bot" && m.botId && botIds.includes(m.botId) && { botId: m.botId }),
       // Match Python's 500 Unicode code points. A code point can take two UTF-16 units.
       text: Array.from(m.text.slice(0, 1000)).slice(0, 500).join("").toWellFormed() })),
+    messages_since_bot: lastBot < 0 ? null : recent.length - 1 - lastBot,
+    new_message,
   });
 }
 

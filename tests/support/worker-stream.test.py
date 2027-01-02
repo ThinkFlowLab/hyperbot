@@ -1445,6 +1445,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["members"], ["One", "Two"])
             self.assertEqual(data["new_message"], {"from": "M", "text": "New request"})
             self.assertEqual(len(data["history"]), 8)
+            self.assertIsNone(data["messages_since_bot"])
             self.assertEqual(data["history"][0], {"from": "One", "kind": "user", "text": "2" * 500})
             for _ in range(7):
                 self.assertFalse(await room_choice(snapshot, model, host, "a"))
@@ -1464,6 +1465,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await room_choice(snapshot, model, host, "a"), ["c", "b"])
             data = json.loads(invoke.call_args.args[0][1]["content"])
             self.assertEqual(data["last_exchange"], {"spoke_ids_in_order": ["a"], "did_not_speak_ids": ["b", "c"]})
+            self.assertEqual(data["messages_since_bot"], 0)
             self.assertNotIn("botId", data["history"][-2])
             self.assertEqual(data["history"][-1]["botId"], "a")
             for _ in range(6):
@@ -1499,6 +1501,15 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             for response in (advice(), advice(decision="intervene", **select)):
                 invoke.return_value = response
                 self.assertIsNone(await room_choice(snapshot, model, host, "a"))
+            # No cooldown gate. An immediate follow-up still gets a routing call.
+            snapshot["openFloor"]["collaborate"] = False
+            invoke.return_value = advice(decision="respond", **select)
+            for gap in (1, 7, 8):
+                snapshot["messages"] = [dict(authorKind="bot", authorId="a", authorName="One", text="Done")] + [
+                    dict(authorKind="user", authorName="Pat", text="Update") for _ in range(gap)]
+                self.assertEqual(await room_choice(snapshot, model, host, "a"), ["b"])
+                data = json.loads(invoke.call_args.args[0][1]["content"])
+                self.assertEqual(data["messages_since_bot"], gap if gap < 8 else None)
             count = invoke.await_count
             snapshot["openFloor"]["text"] = "x" * 8001
             self.assertFalse(await room_choice(snapshot, model, host, "a"))
