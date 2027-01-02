@@ -458,6 +458,11 @@ export class HyperbotClient {
     await this.fetch(`/v1/bots/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}`, { method: "DELETE" });
   }
 
+  async aboutHistory(botId: string) {
+    const response = await this.fetch(`/v1/bots/${encodeURIComponent(botId)}/about-history`, { method: "GET" });
+    return this.readJson<{ version: number; instructions: string; learnedAbout: string | null }[]>(response);
+  }
+
   async updateBot(botId: string, edit: BotEdit): Promise<Bot> {
     const response = await this.fetch(`/v1/bots/${encodeURIComponent(botId)}`, {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(edit),

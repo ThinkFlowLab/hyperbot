@@ -14,7 +14,7 @@ import type { ToolPause } from "@hyperbot/persistence/tool-store";
 import type { ToolRegistry } from "@hyperbot/execution/tools";
 
 const maxAvatarBytes = 40 * 1024;
-const editFields = new Set(["name", "instructions", "avatar", "expectedVersion", "modelId"]);
+const editFields = new Set(["name", "instructions", "avatar", "expectedVersion", "modelId", "autoAbout", "restoreAboutVersion"]);
 const modelIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,127}$/;
 const profileBodyLimit = 90_000;
 const pngEnd = Buffer.from("0000000049454e44ae426082", "hex");
@@ -162,6 +162,10 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     if (!principal.scopes.includes("bots") || !store.canUseBot(params.id, principal)) return issue(reply, 404, "bot_not_found");
     return sendBotAvatar(reply, store.botAvatar(params.id));
   });
+  app.get<BotParams>("/v1/bots/:id/about-history", async ({ principal, params }, reply) => {
+    if (!principal.scopes.includes("bots")) return issue(reply, 403, "scope_required");
+    return store.aboutHistory(params.id, principal.userId) ?? issue(reply, 404, "bot_not_found");
+  });
   app.patch<BotParams>("/v1/bots/:id", { bodyLimit: profileBodyLimit }, async ({ principal, params, body }, reply) => {
     if (!principal.scopes.includes("bots") || !store.ownsBot(params.id, principal.userId)) return issue(reply, 404, "bot_not_found");
     if (!body || typeof body !== "object" || Array.isArray(body)
@@ -172,7 +176,12 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
     const version = value(body, "expectedVersion");
     const modelId = value(body, "modelId");
     const expectedVersion = typeof version === "number" && Number.isSafeInteger(version) && version > 0 ? version : undefined;
-    if ((!name && !instructions && avatar === undefined && modelId === undefined) || (Object.hasOwn(body, "name") && !name)
+    const autoAbout = value(body, "autoAbout");
+    const restoreAboutVersion = value(body, "restoreAboutVersion");
+    if ((autoAbout !== undefined && typeof autoAbout !== "boolean")
+      || (restoreAboutVersion !== undefined && (typeof restoreAboutVersion !== "number" || !Number.isSafeInteger(restoreAboutVersion)
+        || restoreAboutVersion < 1))) return issue(reply, 400, "invalid_bot");
+    if ((!name && !instructions && avatar === undefined && modelId === undefined && autoAbout === undefined && restoreAboutVersion === undefined) || (Object.hasOwn(body, "name") && !name)
       || (Object.hasOwn(body, "instructions") && !instructions) || (Object.hasOwn(body, "avatar") && avatar === undefined)
       || (version !== undefined && expectedVersion === undefined)) return issue(reply, 400, "invalid_bot");
 
@@ -189,7 +198,7 @@ export function registerBotApi(app: FastifyInstance, store: RuntimeStore, tools:
       model = catalog.models.find(({ id }) => id === modelId);
       if (!model) return issue(reply, 400, "invalid_bot_model");
     }
-    const bot = store.updateBot(params.id, principal.userId, { name, instructions, avatar, expectedVersion, model });
+    const bot = store.updateBot(params.id, principal.userId, { name, instructions, avatar, expectedVersion, model, autoAbout, restoreAboutVersion });
     if (!bot) return issue(reply, 404, "bot_not_found");
     return bot === "conflict" ? issue(reply, 409, "bot_version_conflict") : bot;
   });

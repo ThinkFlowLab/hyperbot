@@ -9,7 +9,10 @@ export class AgentCoreMemoryCapture implements MemoryCapture {
   readonly extractGroup?: MemoryCapture["extractGroup"];
   readonly reviewGroup?: MemoryCapture["reviewGroup"];
 
-  constructor(private runtime: Pick<AgentCoreRuntime, "extractMemory" | "reviewMemory" | "extractGroupMemory">) {
+  readonly synthesizeAbout?: MemoryCapture["synthesizeAbout"];
+
+  constructor(private runtime: Pick<AgentCoreRuntime, "synthesizeAbout" | "extractMemory" | "reviewMemory" | "extractGroupMemory">) {
+    this.synthesizeAbout = runtime.synthesizeAbout?.bind(runtime);
     this.review = runtime.reviewMemory?.bind(runtime);
     const group = runtime.extractGroupMemory?.bind(runtime);
     if (group && this.review) {

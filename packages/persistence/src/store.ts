@@ -12,7 +12,7 @@ import type { ContinuationCheckpoint, ContinuationToolReceipt, Subagent, GroupRo
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AccessStore, localAdmin, localOwnerId, subjectManages, type Principal } from "./access.js";
-import { migrateReplyOptions, migrateReceipts, migrateCompactState, migrateGroupReplies, migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
+import { migrateAbout, migrateReplyOptions, migrateReceipts, migrateCompactState, migrateGroupReplies, migrateScheduleApps, Sqlite, chatMatch, migrateChatIndex, migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts } from "./database.js";
 import { automaticTeam, matchesReplySession, parseRole, projectHistory, recentDeliveries, recentProjects, roleKey, sameRole, teammates, type ManagedCandidate } from "./automatic-teams.js";
 import { schema, version as schemaVersion } from "./sqlite-schema.js";
 import { uploadMediaType } from "./artifact-media.js";
@@ -23,7 +23,7 @@ import { agentHostReplySchemas, isWorkerMessage, type AgentHostRequest, type Roo
 import { packSnapshot, readSnapshot } from "./agent-snapshot.js";
 import { AgentStateConflict, InvalidAgentState } from "./agent-state.js";
 import { ConnectionStore } from "./connections.js";
-import { eligibleStatements, groupEvidence, groupStatement } from "./memory-eligibility.js";
+import { safeMemoryReviewText, eligibleStatements, groupEvidence, groupStatement } from "./memory-eligibility.js";
 import { SqliteMemories, backfillMemories } from "@hyperbot/memory-sqlite";
 import { ConnectorTriggerStore } from "./connector-triggers.js";
 import type { VerifiedTriggerEvent } from "@hyperbot/core";
@@ -348,7 +348,7 @@ export class Store implements MemoryStore {
       this.db.exec(process.platform === "linux" ? "PRAGMA cache_size = -12288" : "PRAGMA cache_size = -16000");
       const version = this.db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
       const baseline = 69;
-      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps, migrateGroupReplies, migrateCompactState, migrateReceipts, migrateReplyOptions];
+      const upgrades = [migrateSubagents, migrateMemoryIndex, migrateMemoryExpiry, migrateWebhookConditions, migrateOwnerMemory, migrateLocations, migrateMemoryPolicy, migratePreferenceAudience, migrateHistoryProgress, migrateScheduleChecks, migrateSkippedTools, migrateSpecialistLinks, migrateTimeZones, migrateApprovalRules, migrateChatArchives, migrateLocalHarnesses, migrateHarnessSessions, migrateConnectorCredentials, migrateRunOriginIndex, migrateConnectorIdentity, migrateAutomaticTeams, migrateManagedRoles, migrateProjectSessions, migrateGroupSettings, migrateCaptureBoundaries, migrateChatIndex, migrateOwnerAutoApproval, migratePrivateReplyWaits, migrateSvgArtifacts, migrateScheduleApps, migrateGroupReplies, migrateCompactState, migrateReceipts, migrateReplyOptions, migrateAbout];
       if (version === undefined || version < 0 || version > baseline + upgrades.length) {
         throw new Error("Unsupported Hyperbot database version");
       }
@@ -428,6 +428,8 @@ export class Store implements MemoryStore {
   private insertBot(name: string, instructions: string, ownerId: string, avatar: Uint8Array | null, enabledTools: readonly string[], personalCapture?: boolean, harnessId?: string, id: string = randomUUID()): Bot {
     this.db.cached("INSERT INTO bots (id, name, instructions, owner_id, avatar, harness_id) VALUES (?, ?, ?, ?, ?, ?)")
       .run(id, name, instructions, ownerId, avatar, harnessId ?? null);
+    if (personalCapture === true && !harnessId && instructions === defaultBotInstructions && this.aboutEnabled)
+      this.db.cached("UPDATE bots SET auto_about = 1 WHERE id = ?").run(id);
     if (personalCapture === true) this.db.cached("INSERT INTO bot_memory_policy (bot_id, personal) VALUES (?, 1)").run(id);
     if (personalCapture === false) this.db.cached("INSERT INTO bot_memory_policy (bot_id, capture_override) VALUES (?, 0)").run(id);
     this.saveBotRevision(id);
@@ -441,13 +443,76 @@ export class Store implements MemoryStore {
       const current = this.db.get<BotRow>(`SELECT ${botColumns} FROM bots WHERE id = ? AND archived_at IS NULL AND owner_id = ?`, id, ownerId);
       if (!current) return undefined;
       if (edit.expectedVersion !== undefined && edit.expectedVersion !== current.profileVersion) return "conflict";
+      if (edit.autoAbout !== undefined || edit.restoreAboutVersion !== undefined) {
+        if (!this.aboutEnabled || !this.personalBot(id, ownerId) || current.harnessId || edit.expectedVersion === undefined) return "conflict";
+      }
+      const restore = edit.restoreAboutVersion === undefined ? undefined : this.db.get<{instructions: string; learned: string | null}>(
+        "SELECT instructions, learned_about AS learned FROM bot_profile_revisions WHERE bot_id = ? AND version = ?", id, edit.restoreAboutVersion);
+      if (edit.restoreAboutVersion !== undefined && (!restore || edit.instructions !== undefined)) return "conflict";
+      if (edit.autoAbout !== undefined) this.db.cached("UPDATE bots SET auto_about = ? WHERE id = ?").run(Number(edit.autoAbout), id);
       this.db.cached(`UPDATE bots SET name = ?, instructions = ?, avatar = CASE WHEN ? THEN ? ELSE avatar END,
         model = CASE WHEN ? THEN ? ELSE model END,
         profile_version = profile_version + 1 WHERE id = ?`)
-        .run(edit.name ?? current.name, edit.instructions ?? current.instructions, Number(edit.avatar !== undefined), edit.avatar ?? null,
+        .run(edit.name ?? current.name, restore?.instructions ?? edit.instructions ?? current.instructions, Number(edit.avatar !== undefined), edit.avatar ?? null,
           Number(edit.model !== undefined), edit.model ? JSON.stringify(edit.model) : null, id);
       this.saveBotRevision(id);
-      return this.getBot(id)!;
+      if (restore) this.db.cached("UPDATE bot_profile_revisions SET learned_about = ? WHERE bot_id = ? AND version = ?")
+        .run(restore.learned, id, current.profileVersion + 1);
+      else if (edit.instructions === undefined) this.copyAbout(id, current.profileVersion);
+      return this.ownerAbout(this.getBot(id)!, ownerId);
+    });
+  }
+
+  private aboutEnabled = false;
+
+  enableAbout() { this.aboutEnabled = true; }
+
+  private copyAbout(id: string, prior: number) {
+    this.db.cached(`UPDATE bot_profile_revisions SET learned_about = (SELECT learned_about FROM bot_profile_revisions
+      WHERE bot_id = ? AND version = ?) WHERE bot_id = ? AND version = ?`).run(id, prior, id, prior + 1);
+  }
+
+  private ownerAbout(bot: Bot, owner: string): Bot {
+    if (!this.aboutEnabled || bot.harnessId || !this.personalBot(bot.id, owner)) return bot;
+    const row = this.db.get<{ enabled: number; learned: string | null }>(`SELECT b.auto_about AS enabled, p.learned_about AS learned
+      FROM bots b JOIN bot_profile_revisions p ON p.bot_id=b.id AND p.version=b.profile_version WHERE b.id=?`, bot.id);
+    return row ? { ...bot, autoAbout: !!row.enabled, ...(row.learned && { learnedAbout: row.learned }) } : bot;
+  }
+
+  aboutHistory(id: string, owner: string) {
+    if (!this.aboutEnabled || !this.personalBot(id, owner)) return;
+    return this.db.all<{ version: number; instructions: string; learnedAbout: string | null }>(
+      "SELECT version, instructions, learned_about AS learnedAbout FROM bot_profile_revisions WHERE bot_id = ? ORDER BY version DESC LIMIT 50", id);
+  }
+
+  aboutSource(job: MemoryCaptureJob) {
+    if (!this.aboutEnabled || !this.ownsMemoryCapture(job)) return;
+    const source = this.memoryCaptureSource(job.runId);
+    if (!source || source.groupId || !this.personalBot(source.botId, source.userId)) return;
+    const run = this.runRecord(job.runId);
+    if (!run?.conversationId || !run.originMessageId || run.parentRunId || this.hostExecutionRequest(job.runId)
+      || this.privateBotSender(job.runId) || this.isTeamDraft(job.runId)) return;
+    const message = this.conversations.message(run.conversationId, run.originMessageId);
+    if (!message || message.text !== source.message || !safeMemoryReviewText(message.text)
+      || !eligibleStatements(message.text, true).length) return;
+    const bot = this.ownerAbout(this.getBot(source.botId)!, source.userId);
+    if (!bot.autoAbout || !safeMemoryReviewText(bot.name) || !safeMemoryReviewText(bot.instructions)) return;
+    return { id: bot.id, version: bot.profileVersion!, name: bot.name, base: bot.instructions,
+      current: bot.learnedAbout ?? "", message: message.text };
+  }
+
+  applyAbout(job: MemoryCaptureJob, expected: NonNullable<ReturnType<Store["aboutSource"]>>, text: string) {
+    return this.db.transaction(() => {
+      const current = this.aboutSource(job);
+      if (!current || current.id !== expected.id || current.version !== expected.version || current.message !== expected.message
+        || !text.trim() || text.length > 1500 || !safeMemoryReviewText(text) || current.current === text.trim()) return false;
+      const { id, version } = current;
+      if (!this.db.cached("UPDATE bots SET profile_version=profile_version+1 WHERE id=? AND profile_version=? AND auto_about=1")
+        .run(id, version).changes) return false;
+      this.saveBotRevision(id);
+      this.db.cached("UPDATE bot_profile_revisions SET learned_about=? WHERE bot_id=? AND version=?").run(text.trim(), id, version + 1);
+      this.db.eventChanged("access");
+      return true;
     });
   }
 
@@ -621,7 +686,7 @@ export class Store implements MemoryStore {
   visibleBot(id: string, principal: Principal): Bot | undefined {
     if (!principal.scopes.includes("bots") || !this.canUseBot(id, principal)) return undefined;
     const bot = this.getBot(id);
-    return bot && (this.ownsBot(id, principal.userId) ? bot : { ...bot, instructions: "", shared: true });
+    return bot && (this.ownsBot(id, principal.userId) ? this.ownerAbout(bot, principal.userId) : { ...bot, instructions: "", shared: true });
   }
 
   canOperateBot(id: string, subjectId: string): boolean {
@@ -639,7 +704,7 @@ export class Store implements MemoryStore {
   }
 
   visibleBots({ userId, appId }: Principal): Bot[] {
-    const owned = this.listBots(userId);
+    const owned = this.listBots(userId).map(bot => this.ownerAbout(bot, userId));
     if (!appId) return owned;
     const shared = this.db.all<BotRow>(`SELECT ${botColumns} FROM bots WHERE archived_at IS NULL AND owner_id <> ? AND EXISTS (
       SELECT 1 FROM bot_shares WHERE bot_id = bots.id AND application_id = ? AND user_id = ? AND revoked_at IS NULL
@@ -656,8 +721,16 @@ export class Store implements MemoryStore {
   }
 
   runBot(runId: string): ExecutionRequest["bot"] | undefined {
-    return this.db.get(`SELECT b.bot_id AS id, b.name, b.instructions FROM runs r JOIN bot_profile_revisions b
-      ON b.bot_id = r.bot_id AND b.version = r.bot_profile_version WHERE r.id = ?`, runId);
+    const row = this.db.get<{ id: string; name: string; instructions: string; learned: string | null; owner: string }>(
+      `SELECT b.bot_id AS id, b.name, b.instructions, r.owner_id AS owner,
+       CASE WHEN r.group_id IS NULL AND r.conversation_id IS NOT NULL AND r.trigger_source IS NULL
+        AND r.parent_run_id IS NULL AND bot.auto_about=1 THEN b.learned_about END AS learned
+       FROM runs r JOIN bot_profile_revisions b ON b.bot_id=r.bot_id AND b.version=r.bot_profile_version
+       JOIN bots bot ON bot.id=r.bot_id WHERE r.id=?`, runId);
+    if (!row) return;
+    const { learned, owner, ...bot } = row;
+    return this.aboutEnabled && learned && this.personalBot(bot.id, owner) && !this.privateBotSender(runId)
+      ? { ...bot, learnedAbout: learned } : bot;
   }
 
   runModel(runId: string): BotModel | undefined {

@@ -4,7 +4,7 @@ import { accessServices, agentServices, automationServices, groupServices, hostE
   permissionSources, steeringServices, storageServices, toolServices } from "@hyperbot/core";
 import { localEventTransportPlugin } from "@hyperbot/events";
 import { localHarnessPlugin, localHarnessService, agentStateChannelPlugin, builtinToolPlugins, createExecutionSession, executionPlugin, executionServices,
-  executionToolServices, memoryCaptureRunnerPlugin, retainedMemoryCapturePlugin, runHooksFromPlugins, toolsFromPlugins,
+  executionToolServices, idleMemoryCapturePlugin, memoryCaptureRunnerPlugin, retainedMemoryCapturePlugin, runHooksFromPlugins, toolsFromPlugins,
   type ExecutionReports, type ExecutionSessionOptions } from "@hyperbot/execution";
 import { computerManagerPlugin, computerServices } from "@hyperbot/execution/computers";
 import { connectorServices, defaultGroupRouterPlugin, persistenceServices, runtimePersistencePlugin, sqliteConversationSchedules, sqliteRuntimeStorePlugin, sqliteScheduleCandidates,
@@ -149,7 +149,7 @@ async function assemble({ database, profile, env = {}, plugins: additional = [] 
         webhookSecret: env.HYPERBOT_COMPOSIO_WEBHOOK_SECRET, configured: !!env.HYPERBOT_COMPOSIO_API_KEY, external }));
     }
     if (features.enabled("bot-memory")) replaceable.push(env.HYPERBOT_CAPTURE_RETENTION_DAYS === undefined
-      ? memoryCaptureRunnerPlugin : retainedMemoryCapturePlugin(Number(env.HYPERBOT_CAPTURE_RETENTION_DAYS)));
+      ? (env.HYPERBOT_AUTO_ABOUT === "1" ? idleMemoryCapturePlugin(300_000) : memoryCaptureRunnerPlugin) : retainedMemoryCapturePlugin(Number(env.HYPERBOT_CAPTURE_RETENTION_DAYS)));
     const schedules = features.enabled("schedules");
     const webhooks = features.enabled("webhooks");
     if (schedules || webhooks) {

@@ -9,6 +9,7 @@ const REQUEST_SCHEMA = {
   execute: "ExecutionRequest",
   "history-cost": "ExecutionRequest",
   "compact-context": "CompactContextRequest",
+  "synthesize-about": "AboutRequest",
   "extract-memory": "MemoryExtractionRequest",
   "review-memory": "MemoryReviewRequest",
   "recall-memory": "MemoryRecallRequest",
@@ -167,6 +168,18 @@ export class WorkerRuntime implements AgentCoreRuntime {
 
   readonly extractGroupMemory: AgentCoreRuntime["extractGroupMemory"] = (statements, signal, model, grant, onTags, evidence) =>
     this.extractMemory(statements, signal, model, grant, onTags, true, evidence);
+
+  async synthesizeAbout(input: { name: string; base: string; current: string; message: string }, signal: AbortSignal,
+                        model: BotModel | undefined, usageHost: ModelBudgetGrant) {
+    const runId = randomUUID();
+    const response = await this.send("synthesize-about", { protocol: 1, runId, ...input, usageHost, ...(model && { model }) },
+      undefined, undefined, false, signal);
+    await this.check(response);
+    const result: unknown = await response.json();
+    if (!isWorkerMessage("AboutReply", result) || result.runId !== runId || result.changed !== !!result.text.trim())
+      throw new Error("Invalid About reply");
+    return result.text;
+  }
 
   async extractMemory(statements: string[], signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
     onTags?: (text: string, tags: string[]) => void, group = false, evidence?: GroupMemoryEvidence): Promise<number[]> {
@@ -512,7 +525,7 @@ export class WorkerRuntime implements AgentCoreRuntime {
     const json = JSON.stringify(body);
     const audio = path === "read-attachment" && "format" in body && (body.format === "mp3" || body.format === "wav");
     const startedAt = Date.now();
-    const deadline = isStep ? undefined : AbortSignal.timeout(path === "review-memory" ? 20_000 : path === "extract-memory" ? 27_000 : path === "compact-context" ? 258_000 : path === "read-webpage" ? 24_000 : path === "download-public-file" ? 23_000 : audio ? 124_000 : path === "read-attachment" ? 21_000 : path === "load-skill" ? 7_000
+    const deadline = isStep ? undefined : AbortSignal.timeout(path === "synthesize-about" ? 14_000 : path === "review-memory" ? 20_000 : path === "extract-memory" ? 27_000 : path === "compact-context" ? 258_000 : path === "read-webpage" ? 24_000 : path === "download-public-file" ? 23_000 : audio ? 124_000 : path === "read-attachment" ? 21_000 : path === "load-skill" ? 7_000
         : path === "mcp-call" || path === "mcp-read-resource" ? 23_000
         : path === "mcp-discover" || path === "mcp-discover-resources" ? 13_000
         // Allow the Worker's three-second native shutdown inside the five-second queue deadline.

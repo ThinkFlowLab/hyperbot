@@ -2,6 +2,103 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:hyperbot:worker:v1",
   "$defs": {
+    "AboutReply": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "title": "Protocol",
+          "type": "integer"
+        },
+        "runId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Runid",
+          "type": "string"
+        },
+        "changed": {
+          "title": "Changed",
+          "type": "boolean"
+        },
+        "text": {
+          "maxLength": 1500,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "runId",
+        "changed",
+        "text"
+      ],
+      "title": "AboutReply",
+      "type": "object"
+    },
+    "AboutRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "title": "Protocol",
+          "type": "integer"
+        },
+        "runId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Runid",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "usageHost": {
+          "$ref": "#/$defs/ModelBudgetGrant"
+        },
+        "name": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "base": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Base",
+          "type": "string"
+        },
+        "current": {
+          "maxLength": 1500,
+          "title": "Current",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "runId",
+        "usageHost",
+        "name",
+        "base",
+        "current",
+        "message"
+      ],
+      "title": "AboutRequest",
+      "type": "object"
+    },
     "AgentHostGrant": {
       "additionalProperties": false,
       "properties": {
@@ -382,6 +479,20 @@
     "Bot": {
       "additionalProperties": false,
       "properties": {
+        "learnedAbout": {
+          "anyOf": [
+            {
+              "maxLength": 1500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Learnedabout"
+        },
         "id": {
           "maxLength": 64,
           "minLength": 1,

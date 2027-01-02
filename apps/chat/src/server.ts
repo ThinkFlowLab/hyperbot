@@ -176,6 +176,7 @@ export function createChatApp(options: LocalAppOptions & {
   });
   app.get<Id>("/api/bots/:id", ({ params, localClient: client }) => client.getBot(params.id));
   app.get("/api/models", ({ localClient: client }) => client.listModels());
+  app.get<{ Params: { id: string } }>("/api/bots/:id/about-history", ({ params, localClient }) => localClient.aboutHistory(params.id));
   app.patch<WithBody<BotEdit>>("/api/bots/:id", { bodyLimit: 90_000 }, ({ params, body, localClient: client }) => client.updateBot(params.id, body));
   app.get<Id>("/api/bots/:id/artifacts", ({ params, localClient: client }) => client.listBotArtifacts(params.id));
   app.get<Id>("/api/bots/:id/shares", ({ params, localClient: client }) => client.listBotShares(params.id));

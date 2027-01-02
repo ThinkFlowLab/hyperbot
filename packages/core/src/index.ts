@@ -111,6 +111,7 @@ export interface GroupMemoryEvidence {
 }
 
 export interface AgentCoreRuntime extends AgentRuntime {
+  synthesizeAbout?: MemoryCapture["synthesizeAbout"];
   contextLimits?(model: BotModel, signal: AbortSignal, resolveCatalog?: boolean): Promise<{ capacity: number; output?: number } | undefined>;
   contextWindow?(model: BotModel, signal: AbortSignal, resolveCatalog?: boolean): Promise<number | undefined>;
   historyCost?(frame: ExecutionRequest, signal: AbortSignal): Promise<number>;
@@ -532,6 +533,8 @@ export interface MemoryStore {
 }
 
 export interface MemoryCapture extends ContextStrategy {
+  synthesizeAbout?(input: { name: string; base: string; current: string; message: string }, signal: AbortSignal,
+    model: BotModel | undefined, grant: ModelBudgetGrant): Promise<string>;
   /** Return verbatim statements from the owner's message. The host validates the evidence before saving it. */
   extract(message: string, signal?: AbortSignal, model?: BotModel, usageHost?: ModelBudgetGrant,
     onTags?: (text: string, tags: string[]) => void): readonly string[] | Promise<readonly string[]>;
