@@ -61,9 +61,9 @@ pull request workflows do not run this paid evaluation.
 
 ## LongMemEval_S
 
-Scheduled integration also asks 84 questions from the [cleaned corpus](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned).
+Scheduled integration also asks 168 questions Monday through Saturday and 500 on Sunday (China time) from the [cleaned corpus](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned).
 The runner sorts each of six question types and a separate abstention group
-by SHA-256 of `HB-v1:` plus the question ID, then takes twelve per group.
+by SHA-256 of `HB-v1:` plus the question ID, then takes four fixed and twenty rotating questions per group on sample days.
 Each Bot starts with timestamped historical turns and no precomputed notes.
 A new private conversation answers via the SDK. This measures history use
 and answer quality separately from automatic capture.
@@ -71,7 +71,7 @@ and answer quality separately from automatic capture.
 For a model-only rerun, dispatch `deepseek.yml` on main with `nightly_memory=true`.
 Use the pinned downloads in [deepseek.yml](../.github/workflows/deepseek.yml)
 and run `node tests/live/long-memory.mjs /path/to/inputs` after the setup above.
-Append `full` for all 500 questions. Both modes use four workers. DeepSeek Flash
+Local runs default to twelve per group. Set `BENCH_MODE=sample` to reproduce the daily selection or append `full` for all 500 questions. Both modes use four workers. DeepSeek Flash
 also grades the replies using the [upstream templates](https://github.com/xiaowu0162/LongMemEval).
 These are internal scores, subject to model variation and same-model bias.
 

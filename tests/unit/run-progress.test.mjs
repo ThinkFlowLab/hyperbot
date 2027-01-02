@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseChatCommand } from "../../packages/sdk/dist/index.js";
 import {
 
   detectProgressLocale,
@@ -134,25 +133,6 @@ test("isCheckinDue and localized formatCheckinText cover English and Chinese fri
     lastMilestone: "准备重新核对", activeTool: "unfamiliar_api" }), /已完成|unfamiliar/);
   assert.doesNotMatch(zhCheckin, /长程|续跑|第.*轮|分钟/);
 
-});
-
-test("only explicit whole-message commands control the active run", () => {
-  for (const command of ["/stop", " /cancel "]) assert.equal(parseChatCommand(command), "cancel");
-  assert.equal(parseChatCommand("/status"), "status");
-  for (const normal of [
-    "停下", "停止", "算了", "别做了", "取消", "先停下吧！", "stop", "cancel", "Stop it!", "please cancel",
-    "进展怎么样", "好了吗？", "到哪一步了", "现在进度如何？", "status", "any update?", "how's it going?", "are you done",
-    "暂停", "不用了", "取消？", "/stop?", "/stop now", "/stop\nmore", "`/cancel`", "explain /status",
-    "stop using var and use const instead",
-    "please cancel the meeting tomorrow at 3pm",
-    "帮我取消明天的会议",
-    "别用旧接口了，改用新接口",
-    "write a status report for Q4",
-    "check the server status on prod",
-    "继续排查日志并输出结论",
-  ]) {
-    assert.equal(parseChatCommand(normal), undefined, normal);
-  }
 });
 
 test("formatInstantStatusReply and formatCancelConfirmation speak plainly without internal jargon", () => {

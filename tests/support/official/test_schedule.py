@@ -14,11 +14,10 @@ class ScheduleTest(unittest.TestCase):
                 root = Path(temp)
                 self.assertEqual(merge(spec, root), 1)
                 for job in spec["include"]:
-                    size, fixed = job["pool"], job["fixed"]
-                    ids = [i if i < fixed else fixed + (job["offset"] + i - fixed) % (size - fixed)
-                           for i in range(job["count"])]
+                    ids = job["indices"]
+                    self.assertLessEqual(len(ids), BANKS[job["track"]][2])
                     path = root / f"{job['track']}-{job['offset']}.json"
-                    path.write_text(json.dumps(dict(version=1, track=job["track"], pool=size,
+                    path.write_text(json.dumps(dict(version=1, track=job["track"], pool=job["pool"],
                         selected=len(ids), model="deepseek-flash", cases=[dict(index=i) for i in ids])))
                 self.assertEqual(merge(spec, root), 0)
                 for track, (size, count, _, fixed) in BANKS.items():
@@ -26,18 +25,31 @@ class ScheduleTest(unittest.TestCase):
                     got = {row["index"] for row in result["cases"]}
                     self.assertTrue(set(range(fixed)) <= got)
                     self.assertEqual(len(got), size if full else count)
-                path.write_text(path.read_text().replace('"index": 0', '"index": 1') if not full else
-                                path.read_text().replace(str(ids[-1]), str(ids[-2])))
+                doc = json.loads(path.read_text())
+                doc["cases"][-1] = doc["cases"][0]
+                path.write_text(json.dumps(doc))
                 with self.assertRaises((KeyError, ValueError)):
                     merge(spec, root)
 
     def test_all_rotating_questions_appear(self):
         for track, (size, count, _, fixed) in BANKS.items():
+            width = count - fixed
             covered = set()
-            for day in range(size):
-                job = next(j for j in plan(False, day)["include"] if j["track"] == track)
-                covered.update((job["offset"] + i) % (size - fixed) for i in range(count - fixed))
-            self.assertEqual(len(covered), size - fixed)
+            for day in range((size - fixed + width - 1) // width):
+                jobs = [j for j in plan(False, day)["include"] if j["track"] == track]
+                ids = [i for j in jobs for i in j["indices"]]
+                self.assertEqual(len(set(ids)), count)
+                self.assertEqual(ids[:fixed], list(range(fixed)))
+                self.assertEqual(ids[fixed:], [fixed + i % (size - fixed)
+                                               for i in range(day * width, (day + 1) * width)])
+                covered.update(ids)
+            self.assertEqual(covered, set(range(size)))
+
+    def test_expanded_panel(self):
+        for full, total in [(False, 323), (True, 2238)]:
+            jobs = plan(full, 0)["include"]
+            self.assertEqual(sum(j["count"] for j in jobs), total)
+            self.assertEqual(len({(j["track"], j["offset"]) for j in jobs}), len(jobs))
 
 
 if __name__ == "__main__":

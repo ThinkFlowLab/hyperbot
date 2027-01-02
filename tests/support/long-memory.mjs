@@ -15,12 +15,13 @@ function verified(path, digest) {
 const categories = ["single-session-user", "single-session-assistant", "single-session-preference",
   "knowledge-update", "multi-session", "temporal-reasoning", "abstain"];
 const category = q => q.question_id.endsWith("_abs") ? "abstain" : q.question_type;
+const perGroup = sampling ? 24 : 12;
 export function select(data, full) {
   return categories.flatMap(name => {
     const group = data.filter(q => category(q) === name)
     .map(q => [hash("HB-v1:" + q.question_id), q]).sort(([a],[b]) => a.localeCompare(b))
     .map(([,q]) => q);
-    return full ? group : sampling ? rotate(group, 12, 4) : group.slice(0, 12);
+    return full ? group : sampling ? rotate(group, perGroup, 4) : group.slice(0, perGroup);
   });
 }
 
@@ -59,9 +60,15 @@ export function prompt(templates, q, reply) {
 const failureCodes = new Set([
   "model_http_5xx", "model_timeout", "model_transport", "model_context_overflow",
   "output_truncated", "model_unavailable", "model_budget_exceeded",
+  "continuation_unavailable", "memory_context_unavailable", "input_artifact_context_unavailable",
+  "tool_outcome_unknown", "steering_unavailable", "run_hooks_changed", "worker_unavailable", "host_restarted",
 ]);
 
 export function runFailure(result) {
+  if (result?.state === "cancelled") return "cancelled";
+  if (result?.state === "failed" && result.error === "execution_failed" && !result.lastModelFailure) {
+    return "execution_failed";
+  }
   if (result?.state === "succeeded") return result.output?.trim() ? undefined : "empty";
   if (result?.state === "interrupted" && ["worker_timeout", "worker_disconnected"].includes(result.error)) {
     return result.error;
@@ -162,7 +169,7 @@ export async function evaluate(t, folder, full, model, {
   const source = verified(folder + "/judge.py", "ecce9c4c79dc89d99534ac17b383a5cbb5b9f0c69ee98adaf0684742e3d95251");
   const templates = [...source.matchAll(/^ +template = (".+")/gm)].map(([,p]) => JSON.parse(p));
   const rows = select(data, full);
-  const total = full ? 500 : 84;
+  const total = full ? 500 : categories.length * perGroup;
   if (templates.length !== 5 || rows.length !== total || !model.key) throw new Error("Benchmark prerequisites failed");
   const database = (await testDirectory(t, "hb-long-memory-")) + "/benchmark.db";
   const store = new Store(database);

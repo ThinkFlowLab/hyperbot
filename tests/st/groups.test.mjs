@@ -531,3 +531,46 @@ test("conversation, group and run message inputs accept up to the shared 64k hos
   await assert.rejects(owner.postMessage(group.id, { input: overLimit, mentionedBotIds: [bot.id] }, "group-over-limit"),
     { status: 400, code: "invalid_message_or_idempotency_key" });
 });
+
+test("structured audiences validate before dispatch and replay the original group across membership changes", async t => {
+  const store = new Store(":memory:");
+  const token = "structured-audience-fixture";
+  const app = createApi({ store, token, memories: store, compressor: new RecentTurns(), retriever: new KeywordMemories(),
+    runtime: { async execute(request) { return { protocol: 1, runId: request.runId, output: "@everyone" }; } } });
+  t.after(() => app.close());
+  const client = new HyperbotClient(await app.listen({ port: 0, host: "127.0.0.1" }), token);
+  const a = await client.createBot("Atlas", "Write");
+  const b = await client.createBot("Quill", "Read");
+  const c = await client.createBot("Later", "Check");
+  const group = await client.createGroup("Recipients");
+  for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
+  const input = "/stop @everyone ＠所有人 @Later";
+  const send = options => client.postGroupMessage(group.id, { input, ...options }, "broadcast");
+  assert.equal((await client.groupChat(group.id)).structuredAudience, true);
+  for (const options of [{ audience: null }, { audience: "invalid" }, { audience: "selected" },
+    { audience: "selected", mentionedBotIds: [a.id, a.id] }, { audience: "auto", mentionedBotIds: [a.id] },
+    { audience: "all", mentionedBotIds: [b.id] }, { audience: "all", steerIfActive: true },
+    { audience: "collaborate", steerIfActive: true }, { audience: "auto", replyMode: "sequential" }]) {
+    await assert.rejects(send(options), { status: 400 });
+  }
+  await assert.rejects(send({ audience: "selected", mentionedBotIds: [c.id] }), { status: 404 });
+  const privateChat = await client.createConversation(a.id);
+  await assert.rejects(client.postMessage(privateChat.id, { input, audience: "all" }, "private"), { status: 400 });
+  assert.equal((await client.groupChat(group.id)).messages.length, 0);
+  const broadcast = { audience: "all", replyMode: "sequential" };
+  const initial = await send(broadcast);
+  assert.deepEqual(initial.message.mentionedBotIds, [a.id, b.id]);
+  assert.deepEqual(initial.runs.map(r => r.botId), [a.id, b.id]);
+  for (const run of initial.runs) await client.waitForRun(run.id, undefined, AbortSignal.timeout(8000));
+  await client.removeGroupMember(group.id, "bot", b.id);
+  await client.addGroupMember(group.id, "bot", c.id);
+  const replay = await client.postMessage(group.id, { input, ...broadcast }, "broadcast");
+  assert.deepEqual(replay.runs.map(r => r.id), initial.runs.map(r => r.id));
+  assert.deepEqual(replay.message.mentionedBotIds, [a.id, b.id]);
+  await assert.rejects(send({ audience: "all" }), { status: 409 });
+  await assert.rejects(send({ audience: "selected", mentionedBotIds: [a.id, b.id], replyMode: "sequential" }), { status: 409 });
+  const selected = { input, audience: "selected", mentionedBotIds: [c.id] };
+  const one = await client.postMessage(group.id, selected, "one");
+  assert.deepEqual(one.runs.map(r => r.botId), [c.id]);
+  await assert.rejects(client.postGroupMessage(group.id, { ...selected, audience: "collaborate" }, "one"), { status: 409 });
+});

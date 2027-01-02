@@ -20,9 +20,10 @@ export interface RoomTurn {
 export interface RoomAudience {
   room: string;
   members: string[];
-  roles?: { name: string; label: string }[];
   provisional: string;
-  directed: boolean;
+  botIds: string[];
+  roles?: Record<string, string>;
+  collaborate: boolean;
   new_message: { from: string; text: string };
 }
 
@@ -33,32 +34,31 @@ export function roomChoicePrompt(audience: RoomAudience, messages: GroupHistoryM
     if (item.authorKind !== "bot") break;
     spoke.unshift(item.authorName);
   }
+  const { roles, ...state } = audience;
   return policy.ROOM_CHOICE + " Do not use tools.\n" + JSON.stringify({
-    ...audience,
+    ...state,
+    roster: audience.members.map((name, i) => {
+      const id = audience.botIds[i];
+      return { id, name, ...(roles?.[id] && { label: roles[id] }) };
+    }),
     last_exchange: { spoke_in_order: spoke, did_not_speak: audience.members.filter(m => !spoke.includes(m)) },
     history: recent.map(m => ({ from: m.authorName, text: m.text.slice(0, 500).toWellFormed() })),
   });
 }
 
-export function roomChoice(answer: string, audience: RoomAudience): "ALL" | "NONE" | "SOLO" | string[] | undefined {
+export function roomChoice(answer: string, audience: RoomAudience): "ALL" | "NONE" | string[] | undefined {
   let choice;
   try { choice = JSON.parse(answer); } catch { return; }
   if (choice?.confidence !== "high" || typeof choice.intent !== "string" || !choice.intent.trim()) return;
-  const { members, directed, provisional } = audience;
-  const { names = [] } = choice;
-  if (!Array.isArray(names)) return;
-  if (choice.audience === "NONE") {
-    return !directed && choice.participation === "silent" && choice.names?.length === 0 ? "NONE" : undefined;
-  }
-  if (choice.audience === "SOLO") {
-    return directed && choice.participation === "individual" && choice.names?.length === 0 ? "SOLO" : undefined;
-  }
-  const all = !directed && choice.participation === "collective" ? "ALL" : undefined;
-  if (choice.audience === "ALL" && !names.length) return all;
-  if (choice.audience !== "SELECT" || !names.length || new Set(names).size !== names.length
-      || names.some(name => members.filter(m => m === name).length !== 1)) return;
-  if (names.length === 1 && names[0] === provisional || directed && names.length > 1 && names[0] !== provisional) return;
-  return !directed && names.length === members.length ? all : names;
+  const ids = choice.botIds;
+  if (!Array.isArray(ids)) return;
+  if (choice.audience === "NONE" && choice.participation === "silent" && !ids.length && !audience.collaborate) return "NONE";
+  if (choice.audience === "ALL" && !ids.length && audience.collaborate && choice.participation === "collective") return "ALL";
+  if (choice.audience !== "SELECT" || !ids.length
+      || (choice.participation !== "collective" && (choice.participation !== "individual" || ids.length > 1))
+      || (!audience.collaborate && ids.length !== 1)
+      || new Set(ids).size !== ids.length || !ids.every(id => audience.botIds.includes(id))) return;
+  return ids;
 }
 
 export function roomVoice(room: RoomTurn) {

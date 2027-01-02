@@ -145,6 +145,9 @@ test("LongMemEval distinguishes timeouts and run failures without exposing provi
   for (const reason of ["model_http_429", "model_http_5xx", "model_transport", "output_truncated", "model_context_overflow"]) {
     assert.equal(runFailure({ ...failed, lastModelFailure: reason }), reason);
   }
+  assert.equal(runFailure(failed), "execution_failed");
+  assert.equal(runFailure({ state: "cancelled" }), "cancelled");
+  assert.equal(runFailure({ state: "failed", error: "continuation_unavailable" }), "continuation_unavailable");
   assert.equal(runFailure({ ...failed, lastModelFailure: "model_http_429 private" }), "failed");
   assert.equal(runFailure({ state: "failed", error: "private token", lastModelFailure: "model_http_429" }), "failed");
   assert.equal(runFailure({ state: "interrupted", error: "worker_timeout" }), "worker_timeout");
@@ -345,4 +348,21 @@ test("a rejected LongMemEval grade releases the queue for the next answer", asyn
   t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ message: { content: "Yes" } }] }));
   await assert.rejects(grade(1n), TypeError);
   assert.deepEqual(await grade("next"), { correct: true });
+});
+
+test("scheduled LongMemEval doubles each category and retains weekly coverage", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const source = `
+    import { select } from "./tests/support/long-memory.mjs";
+    import assert from "node:assert/strict";
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      question_id: String(i), question_type: "multi-session"
+    }));
+    const all = rows.concat(rows.map(q => ({ ...q, question_id: q.question_id + "_abs" })));
+    assert.equal(new Set(select(all, false)).size, 48);
+    assert.equal(new Set(select(all, true)).size, 60);
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "-e", source], {
+    env: { ...process.env, BENCH_MODE: "sample" },
+  });
 });

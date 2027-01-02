@@ -59,6 +59,7 @@ export class Queue {
   private scheduled?: Promise<void>;
   private wakeRequested = false;
   private stopping = false;
+  private checkinTimer?: ReturnType<typeof setTimeout>;
   private wakeTimer?: ReturnType<typeof setInterval>;
   private draining?: Promise<void>;
   private workerRetry?: ReturnType<typeof setTimeout>;
@@ -178,6 +179,7 @@ export class Queue {
   private async drain(drainMs: number): Promise<void> {
     this.stopping = true;
     clearInterval(this.wakeTimer);
+    clearTimeout(this.checkinTimer);
     clearTimeout(this.workerRetry);
     clearTimeout(this.computerRetry);
     await this.scheduled;
@@ -251,12 +253,19 @@ export class Queue {
     const nowMs = this.clock();
     const intervalMs = this.progressPolicy?.checkinIntervalMs ?? defaultProgressCheckinMs;
     if (intervalMs <= 0) return;
+    clearTimeout(this.checkinTimer);
+    let nextMs = Infinity;
     for (const candidate of this.store.activeProgressCandidates()) {
       const progress = this.store.replyOptions?.(candidate.id)?.progress;
       if (progress?.mode === "off") continue;
       const checkinIntervalMs = progress?.checkinIntervalMs ?? (progress?.mode === "detailed" ? Math.min(30_000, intervalMs) : intervalMs);
+      if (checkinIntervalMs <= 0) continue;
       const startedAtMs = Date.parse(candidate.startedAt);
       const lastVisibleUpdateAtMs = candidate.lastVisibleAt ? Date.parse(candidate.lastVisibleAt) : null;
+      // A per-message interval can be as short as the idle queue poll.
+      // Wake on the actual deadline instead of waiting another full poll.
+      const dueIn = Math.max(startedAtMs, lastVisibleUpdateAtMs ?? 0) + checkinIntervalMs - nowMs;
+      if (dueIn > 0) nextMs = Math.min(nextMs, dueIn);
       if (!isCheckinDue({
         state: candidate.state,
         startedAtMs,
@@ -283,6 +292,7 @@ export class Queue {
         nowMs,
       }, this.progressPolicy);
     }
+    if (nextMs < 5_000) this.checkinTimer = setTimeout(() => this.wake(), Math.max(10, nextMs)).unref();
   }
 
   private async dispatch(): Promise<void> {
@@ -420,7 +430,7 @@ export class Queue {
             timeout, verifyRoute).catch(() => undefined);
           verifyRoute();
           const choice = !timeout.aborted && advice && roomChoice(advice, floor);
-          if (choice && group.apply(choice) && (choice === "NONE" || Array.isArray(choice))) return;
+          if (choice && group.apply(choice) && choice !== "ALL") return;
         }
         const files = await readHarnessFiles(this.registry, scope, inputArtifacts ?? [], signal);
         const input = delegatedInput ?? run.input;

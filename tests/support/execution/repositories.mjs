@@ -58,13 +58,18 @@ export async function repositoryCases(runner, directory) {
       : "python -m pytest -q -p no:cacheprovider --disable-warnings --tb=no " + suite;
     const flags = "--exclude='*/tests/*' --exclude='*/conftest.py' --include='" + project + "/*.py' --recount";
     async function judgePatch(patch, signal, control = false) {
+      // The unpatched Arcsin CDF can spend the entire sandbox budget integrating.
+      // Laplace exercises the same upstream CDF patch and fails by assertion.
+      // Every submitted and reference patch still runs the complete suite.
+      const probe = control && !patch.length && project === "sympy";
+      const expected = probe ? "test_laplace" : regression;
       if (!patch.length && !control) return "invalid_patch";
       const code = [
         "set -eu", "unzip -qo inputs/src.zip", "git apply inputs/tests.diff",
         "if test -s inputs/fix.patch; then",
         "  git apply " + flags + " inputs/fix.patch || exit 42",
         "fi", "export PYTHONPATH=/work HOME=/tmp OPENBLAS_NUM_THREADS=1",
-        (control && project === "sympy" ? command + " -k test_arcsin" : command) + " > results.log 2>&1 || { grep -F '" + regression + "' results.log >/dev/null && exit 43; exit 44; }",
+        (probe ? command + " -k " + expected : command) + " > results.log 2>&1 || { grep -F '" + expected + "' results.log >/dev/null && exit 43; exit 44; }",
         "tail -n 8 results.log",
       ].join("\n");
       const result = await runner.run({ language: "bash", code, inputs: [

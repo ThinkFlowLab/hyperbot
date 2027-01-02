@@ -163,22 +163,16 @@ For **Steer**, pass `steerIfActive: true` on a text message. The service checks 
 
 ### Controls in a custom client
 
-Keep controls separate from the message body. A status button can call `controlConversation` directly. The SDK also exports `parseChatCommand` for an optional command composer. An ordinary `input` such as `/stop` remains chat content unless the client translates it.
+Bind a status button to `client.controlConversation(chat.id, "status", key)`. Use a separate button for cancellation. To cancel a particular run, use its run ID. Send every message from your text field as `input`, including `/stop`. The SDK no longer exports `parseChatCommand`.
 
-```ts
-import { parseChatCommand } from "@hyperbot/sdk"
-
-const control = parseChatCommand(input)
-const dispatch = control
-  ? await client.controlConversation(chat.id, control, key)
-  : await client.postMessage(chat.id, { input, steerIfActive: true }, key)
-```
+For groups, check `(await client.groupChat(group.id)).structuredAudience` before enabling the new controls. Map the selected users to Bot member IDs. A typed or pasted name grants no authority. The standard profile defaults to one speaker when automatic replies are enabled. Choose `audience: "all"` for a broadcast or `audience: "collaborate"` for model-led invitations and delegation. Use a fresh key when changing recipients. See [group turns](api.md#group-turns) for replay and membership rules.
 
 For a new request, use [reply options](api.md) to set reasoning effort and progress. The same fields work in a group. To choose the public speakers yourself, supply IDs and the reply order. A Bot’s text alone never invites another speaker.
 
 ```ts
 await client.postGroupMessage(group.id, {
   input: "Draft the note, then review it.",
+  audience: "selected",
   mentionedBotIds: [writer.id, reviewer.id],
   replyMode: "sequential",
   replyOptions: { toolMode: "text", progress: { mode: "off" } },

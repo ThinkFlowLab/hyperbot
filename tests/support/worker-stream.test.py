@@ -1345,14 +1345,14 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
         from persistent_group import room_choice
-        snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], text="New request"),
+        snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], botIds=["a", "b"], collaborate=True, text="New request"),
                         source=dict(authorName="M", text="New request"),
                         messages=[dict(authorName="One", text=str(i) * 700, hidden="private") for i in range(10)])
         model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
         host = SimpleNamespace(auxiliary_models=SimpleNamespace(roomRouting="route-light"))
         with patch("model_budget.MeteredModel") as factory:
             def result(audience, confidence="high", tools=None):
-                return SimpleNamespace(content=json.dumps(dict(intent="test", participation="collective", audience=audience, confidence=confidence)),
+                return SimpleNamespace(content=json.dumps(dict(intent="test", participation="collective", audience=audience, botIds=[], confidence=confidence)),
                                        tool_calls=tools)
             invoke = factory.return_value.invoke = AsyncMock(side_effect=[
                 result("ALL"), result("ONE"), result("ALL", "low"), SimpleNamespace(content="ALL because"),
@@ -1369,26 +1369,42 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             for _ in range(6):
                 self.assertFalse(await room_choice(snapshot, model, host, "One"))
             snapshot["openFloor"]["members"].append("Three")
+            snapshot["openFloor"]["botIds"].append("c")
             snapshot["messages"][-1]["authorKind"] = "bot"
             def selection(names):
                 return SimpleNamespace(content=json.dumps(dict(intent="change", audience="SELECT",
-                                                               confidence="high", names=names)))
-            invoke.side_effect = [selection(["Three", "Two"]), selection(["One"]), selection(["Other"]),
-                                  selection(["Two", "Two"]), selection([{}]),
+                                                               confidence="high", participation="collective", botIds=names)))
+            invoke.side_effect = [selection(["c", "b"]), selection(["One"]), selection(["Other"]),
+                                  selection(["b", "b"]), selection([{}]),
                                   SimpleNamespace(content=json.dumps(dict(intent="resume", audience="ONE",
                                                                           confidence="high", accepts_offer=True))),
                                   SimpleNamespace(content=json.dumps(dict(intent="courtesy", audience="ALL",
                                                                           participation="individual", confidence="high")))]
-            self.assertEqual(await room_choice(snapshot, model, host, "One"), ["Three", "Two"])
+            self.assertEqual(await room_choice(snapshot, model, host, "One"), ["c", "b"])
             exchange = json.loads(invoke.call_args.args[0][1]["content"])["last_exchange"]
             self.assertEqual(exchange, {"spoke_in_order": ["One"], "did_not_speak": ["Two", "Three"]})
             for _ in range(4):
                 self.assertIsNone(await room_choice(snapshot, model, host, "One"))
             self.assertIsNone(await room_choice(snapshot, model, host, "One"))
             self.assertIsNone(await room_choice(snapshot, model, host, "One"))
+            snapshot["openFloor"]["collaborate"] = False
+            invoke.side_effect = [result("ALL"), selection(["c", "b"]), selection(["c"])]
+            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
+            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
+            self.assertEqual(await room_choice(snapshot, model, host, "One"), ["c"])
+            def silent(**changes):
+                decision = dict(intent="log", confidence="high", audience="NONE", participation="silent", botIds=[])
+                return SimpleNamespace(content=json.dumps({**decision, **changes}))
+            invoke.side_effect = [silent(), silent(confidence="low"), silent(botIds=["b"]),
+                                  silent(participation="individual"), silent()]
+            self.assertEqual(await room_choice(snapshot, model, host, "One"), "NONE")
+            for _ in range(3):
+                self.assertIsNone(await room_choice(snapshot, model, host, "One"))
+            snapshot["openFloor"]["collaborate"] = True
+            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
             snapshot["openFloor"]["text"] = "x" * 8001
             self.assertFalse(await room_choice(snapshot, model, host, "One"))
-            self.assertEqual(invoke.await_count, 14)
+            self.assertEqual(invoke.await_count, 22)
 
     def test_verified_deliveries_only_include_scoped_visible_teammates(self):
         import json
@@ -1558,7 +1574,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
         from persistent_group import room_choice
-        snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], text="ok"),
+        snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], botIds=["a", "b"], text="ok"),
                         source=dict(authorName="M"), messages=[dict(authorName="One", authorKind="bot",
                                                                     text="Should I send it?")])
         model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
@@ -1568,20 +1584,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await room_choice(snapshot, model, object(), "One"))
             system, query = invoke.call_args.args[0]
             self.assertNotIn("accepts_offer", system["content"])
-            self.assertIn("private transfer", system["content"])
-            self.assertIn("public handoff", system["content"])
+            self.assertIn("use the appropriate tool", system["content"])
             data = json.loads(query["content"])
             self.assertEqual(data["history"][-1]["text"], "Should I send it?")
             self.assertEqual(data["new_message"]["text"], "ok")
-            self.assertIsNone(invoke.call_args.kwargs["tools"])
-            snapshot["openFloor"].update(directed=True, text="@One draft, then Two review in the room.")
-            invoke.return_value.content = json.dumps(dict(
-                intent="public review", confidence="high", audience="SELECT", names=["One", "Two"]))
-            self.assertEqual(await room_choice(snapshot, model, object(), "One"), ["One", "Two"])
-            snapshot["openFloor"]["text"] = "@One draft, then privately transfer to Two."
-            invoke.return_value.content = json.dumps(dict(
-                intent="private transfer", confidence="high", audience="ONE", names=[]))
-            self.assertIsNone(await room_choice(snapshot, model, object(), "One"))
 
     def test_native_group_drops_old_summaries_and_keeps_previous_publication(self):
         from types import SimpleNamespace

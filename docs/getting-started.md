@@ -71,15 +71,15 @@ Open **Needs attention** for approvals, questions, and computer requests. In the
 
 With one active task, use the square stop button in the empty message box. Start typing to adjust the task or send a follow-up. If several tasks are active, open **Task details** on the one you want to stop.
 
-In a private chat, send `/status` with **Steer** for an immediate progress report. Use `/stop` or `/cancel` the same way to stop the current task and leave queued messages alone. Send each command by itself, without files or a quote. Ordinary messages such as “never mind” follow your delivery setting and can also answer an open question. Custom clients can set `replyOptions.progress.mode` to `"off"` on a new message to suppress progress notices.
+In a private chat, clear the composer to see **Status** and **Stop task** for the current task. Stopping leaves queued messages alone. Text such as `/stop` or `/status` follows your normal delivery setting and can answer an open question. Custom clients can set `replyOptions.progress.mode` to `"off"` on a new message to suppress progress notices.
 
 Open **Task details** (•••) beside a task for its trajectory, computer, instructions and files when available. Files generated in a group appear with the matching Bot reply. If the reply is missing or hidden, look on the original task card. To let the group use a private file in follow-ups, choose **Not shared ▾** next to the file, then **Share with the group**.
 
 With context history enabled, you can ask for changes to an earlier file in the same chat. Quote the original message or include the filename to select a specific version. The Bot can inspect up to eight earlier files, including uploads and generated files. In a group with several people, only shared files are available for follow-ups.
 
-While a reply streams, Chat switches to plain text after 6,000 characters. Markdown and group mentions appear when the reply finishes.
+While a reply streams, Chat switches to plain text after 6,000 characters. Markdown appears when the reply finishes.
 
-In group chat, Chat highlights `@Name` for member Bots. When a Bot uses the public invitation tool, the teammate’s progress appears below the inviting reply. A highlighted name alone has no effect. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
+In a group, Chat shows the selected recipients beside the message. When a Bot uses the public invitation tool, the teammate’s progress appears below the inviting reply. A name in the message alone creates no invitation. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
 
 ### Permissions and usage
 
@@ -89,7 +89,7 @@ In **Chat settings**, **Model usage** shows calls, reported tokens and cached in
 
 ### Attachments and mentions
 
-Use **+** beside the message to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Enter or Tab to select, or Escape to keep your draft. When a group message mentions one Bot and another can take over, **+** opens a menu. Choose **Handoff Bot** to focus the teammate selector or **Attach files** to upload a file when uploads are available.
+Use **+** beside the message to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Tab or click a Bot to select, or Escape to keep your draft. When a group message mentions one Bot and another can take over, **+** opens a menu. Choose **Handoff Bot** to focus the teammate selector or **Attach files** to upload a file when uploads are available.
 
 In an empty private chat, choose a prompt to start an editable draft. Review it before sending. In a group, type **@** or select **Mention a Bot** in an empty group. Repeat to select up to eight Bots. With one Bot selected, use **Handoff Bot** beside its name when handoff is available. Select a name above the message to remove that mention. Use **Group files** to attach a file to a new message or reference an existing file.
 
@@ -259,19 +259,17 @@ Pi (`pi`) and GitHub Copilot (`copilot`).
 3. Choose **Test reply** to send a short request to the configured model. This may use
    your quota. **Availability** shows whether the CLI returned the requested text within
    30 seconds and how long a successful check took.
-4. Choose **Create and chat**. To try a group, create a second Bot and mention both by name.
+4. Choose **Create and chat**. To try a group, create a second Bot and select both in the mention picker.
 
-In a group, start a line with `@everyone` for an ordered round or `@Name` to invite a specific Bot. A round can address up to eight Bots. For a larger group, remove the broadcast and choose a smaller set. If you type another address after selecting someone, choose **Include** to add that Bot or remove the extra address. Quoting a reply keeps the source visible when you select a different recipient.
+In a group, choose **Everyone** to broadcast to up to eight Bots, or use the **@** button to pick specific members. Choose **Allow collaboration** to let eligible Bots invite teammates or transfer work. Ordinary text such as `@everyone` never creates a broadcast. Quoting a reply keeps the source visible when you select a different recipient.
 
-With two or more recipients, check **Reply mode** before sending. Chat defaults to **In sequence** whether you type addresses or choose Bots from the picker. Use this for work where the writer needs a draft or the reviewer needs the writer’s result. Choose **In parallel** for independent answers. For a sequence, use the first-speaker menu to move a Bot to the front. During a round, the progress line shows finished tasks. Expand the activity under the request to inspect individual runs.
+When you pick two or more Bots, Chat starts them **In sequence** so each can build on earlier public replies. The first-speaker menu lets you move a Bot to the front. Choose **In parallel** for independent answers. **Everyone** defaults to parallel replies. During a round, the progress line shows finished tasks. Expand the activity under the request to inspect individual runs.
 
-For predictable delivery, put the names together at the start, such as `@Writer @Reviewer`. Completing a name in the middle of a sentence keeps it in the text. With the standard router, the selector can distinguish a reference from a request to participate. If a leading @name has no unique match, select a Bot to correct it or send without a reply.
+Group owners can turn on **Mentions only** in **Group settings** to keep casual conversation from starting tasks. Pick a Bot or quote its answer to ask a follow-up. Use **Public role in this group** to explain each Bot's responsibility in the member list and mention picker. Everyone in the group can read the label. When you ask for a role, such as the copy editor, the selector can use that group's current labels to choose an eligible speaker. A Bot can have different roles in different groups.
 
-For ordinary messages in an eligible group, the selector can leave an explicit request for silence unanswered. This uses one routing call. Direct addresses, recipients you select and replies to a Bot take priority. Check the recipient preview before sending.
+On an automatic turn, a clear request to leave a message unanswered can end the turn after one routing call. Selecting a recipient, quoting a Bot's reply or choosing collaboration takes priority. Use **Mentions only** for consistent silence on unaddressed messages.
 
-Group owners can turn on **Mentions only** in **Group settings** to keep casual conversation from starting tasks. Pick a Bot, type its @ address or quote its answer to ask a follow-up. Use **Public role in this group** to explain each Bot's responsibility in the member list and mention picker. Everyone in the group can read the label. The speaker selector can use it when someone asks for a role by name. Each Bot also receives its own current label when answering in that group. Changing the label leaves its roles in other groups alone. For example, give one Bot the label **Copy editor** and ask the copy editor to check a draft.
-Use the exact spelling when names differ only by case. Local and built-in Bots can invite
-one another. A request without explicit recipients may use an extra CLI call to choose
+Check the selected member when names look alike. In collaboration mode, built-in Bots can invite local speakers. A request without explicit recipients may use an extra CLI call to choose
 the speakers. If the decision takes longer than four seconds, the initial Bot answers.
 
 Codex, Claude Code, Cursor Agent and GitHub Copilot can report sign-in directly.

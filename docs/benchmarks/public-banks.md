@@ -4,14 +4,14 @@
 
 | Bank | Daily fixed + rotating | Full | Environment and score |
 | --- | ---: | ---: | --- |
-| [τ²-bench](https://github.com/sierra-research/tau2-bench) | 2 + 4 | 40 | Telecom test split, solo ticket, policy and simulator tools, upstream Gym reward of 1 |
-| [AppWorld](https://github.com/StonyBrookNLP/appworld) | 3 + 9 | 168 | test_normal, persistent offline Python, all AppWorld evaluator tests must pass |
-| [Terminal-Bench 2.0](https://github.com/laude-institute/terminal-bench-2) | 1 + 1 | 4 | Portable Python tasks from the allowlist, upstream pytest checks in Python 3.12 slim with offline dependencies in place of per-task images |
-| [MCP-Atlas](https://huggingface.co/datasets/ScaleAI/MCP-Atlas) | 1 + 2 | 7 | Local filesystem and code tasks, pinned MCP filesystem server, isolated Python standard library. DeepSeek Flash judges each published claim using binary coverage. All claims must pass. |
-| [AssistantBench](https://huggingface.co/datasets/AssistantBench/AssistantBench) | 1 + 3 | 33 | Public development split, native Hyperbot web search and page reader, [BrowserGym question scorer](https://github.com/ServiceNow/BrowserGym/tree/2706238abbbb9793cd55193b3417aae207979128/browsergym/assistantbench). Report mean accuracy on graded answers and full credit separately. |
-| [LoCoMo](https://github.com/snap-research/locomo) | 8 + 24 | 1,986 | All five QA categories, named text turns and available image captions in private histories, upstream token F1 including abstention. Report mean F1 separately from perfect scores. |
+| [τ²-bench](https://github.com/sierra-research/tau2-bench) | 2 + 24 | 40 | Telecom test split, solo ticket, policy and simulator tools, upstream Gym reward of 1 |
+| [AppWorld](https://github.com/StonyBrookNLP/appworld) | 3 + 69 | 168 | test_normal, persistent offline Python, all AppWorld evaluator tests must pass |
+| [Terminal-Bench 2.0](https://github.com/laude-institute/terminal-bench-2) | 1 + 2 | 4 | Portable Python tasks from the allowlist, upstream pytest checks in Python 3.12 slim with offline dependencies in place of per-task images |
+| [MCP-Atlas](https://huggingface.co/datasets/ScaleAI/MCP-Atlas) | 1 + 5 | 7 | Local filesystem and code tasks, pinned MCP filesystem server, isolated Python standard library. DeepSeek Flash judges each published claim using binary coverage. All claims must pass. |
+| [AssistantBench](https://huggingface.co/datasets/AssistantBench/AssistantBench) | 1 + 15 | 33 | Public development split, native Hyperbot web search and page reader, [BrowserGym question scorer](https://github.com/ServiceNow/BrowserGym/tree/2706238abbbb9793cd55193b3417aae207979128/browsergym/assistantbench). Report mean accuracy on graded answers and full credit separately. |
+| [LoCoMo](https://github.com/snap-research/locomo) | 8 + 192 | 1,986 | All five QA categories, named text turns and available image captions in private histories, upstream token F1 including abstention. Report mean F1 separately from perfect scores. |
 
-The schedule fixes the first IDs for regression checks and advances a circular window over the remainder. LoCoMo orders question IDs by SHA-256. The weekly plan partitions the entire bank into disjoint shards. Up to four jobs run concurrently. A missing shard fails publication checks while preserving partial counts. Retry the entire workflow to regenerate a complete report in the new attempt.
+The schedule fixes the first IDs for regression checks and advances a circular window over the remainder. LoCoMo orders question IDs by SHA-256. Both plans split the selected IDs into disjoint shards after rotation. The daily plan runs 323 questions, including the 16 fixed checks once each. The weekly plan runs all 2,238. Up to four jobs run concurrently. A missing shard fails publication checks while preserving partial counts. Retry the entire workflow to regenerate a complete report in the new attempt.
 
 ## Search availability
 

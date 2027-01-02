@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import { writeFileSync, renameSync, appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { seed, createGrader } from "../support/long-memory.mjs";
+import { seed, createGrader, runFailure } from "../support/long-memory.mjs";
 import { requireLiveSearch, verifyWorkerPages } from "../support/search-preflight.mjs";
 import { progressTiming } from "../support/official/adapter.mjs";
 import { Store } from "../../packages/persistence/dist/store.js";
@@ -38,8 +38,10 @@ if (!pool.length || new Set(pool).size !== pool.length || !Number.isSafeInteger(
 const count = Math.min(limit, pool.length);
 const fixed = Number(process.env.FIXED ?? 0);
 if (!Number.isSafeInteger(fixed) || fixed < 0 || fixed >= count) throw Error("Invalid control panel");
-const jobs = Array.from({ length: count }, (_, i) =>
+const jobs = process.env.BANK_INDICES ? JSON.parse(process.env.BANK_INDICES) : Array.from({ length: count }, (_, i) =>
   i < fixed ? i : fixed + (offset + i - fixed) % (pool.length - fixed));
+if (!Array.isArray(jobs) || jobs.length !== count || new Set(jobs).size !== count ||
+    jobs.some(i => !Number.isSafeInteger(i) || i < 0 || i >= pool.length)) throw Error("Invalid bank indices");
 const results = [];
 function publish() {
   const aggregate = { version: 1, track, model: name, pool: pool.length, selected: count, cases: results };
@@ -146,7 +148,10 @@ async function lane(client, db) {
         const usage = (await client.runUsage(run.id)).totals;
         entry.calls = usage.calls;
         entry.tokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
-        if (!done || failed) throw Error("Session incomplete");
+        if (!done || failed) {
+          entry.reason = failed ? "environment_unavailable" : "timeout";
+          throw Error("Session incomplete");
+        }
         if (web) {
           const { evidence } = collectToolEvidence(db, { runId: run.id });
           const s = evidence.searchOutcomes;
@@ -185,6 +190,7 @@ async function lane(client, db) {
           if (Number.isInteger(grade.category)) entry.category = grade.category;
           if (Number.isFinite(grade.score)) entry.score = grade.score;
         } else {
+          entry.reason = runFailure(done);
           if (done.lastModelFailure) entry.status = "provider";
           // A terminated run never sent grade. Discard its active simulator.
           world.close();
@@ -208,7 +214,7 @@ async function lane(client, db) {
         entry.ms = Date.now() - start;
         results.push(entry);
         publish();
-        console.log(track, index, entry.status, entry.rounds, entry.calls, entry.ms);
+        console.log(track, index, entry.status, entry.rounds, entry.calls, entry.ms, entry.reason ?? "");
       }
     }
   } finally { world?.close(); }

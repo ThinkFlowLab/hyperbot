@@ -19,7 +19,7 @@ class OfficialGaiaScoringTest(unittest.TestCase):
         pool = [dict(id=str(n), level=level) for level, size in module["LEVEL_COUNTS"].items()
                 for n in range(size)]
         panels = [{(q["level"], q["id"]) for q in module["daily_questions"](pool, d)} for d in range(10)]
-        self.assertTrue(all(len(p) == 33 for p in panels))
+        self.assertTrue(all(len(p) == 99 for p in panels))
         self.assertEqual(len(set.intersection(*panels)), 10)
         self.assertEqual(len(set.union(*panels)), 165)
 

@@ -2,7 +2,6 @@ import type { ModelBudgetGrant, McpConnection, McpCatalogTool, McpCatalogResourc
 import type { BotModel, BotModelCatalog, ExecutionRequest, GroupMessage, NativeToolResume, ToolCatalogEntry, ToolDefinition, WorkerToolCall, WorkerToolReply } from "@hyperbot/contracts";
 import schema from "@hyperbot/contracts/worker-protocol-v1.json" with { type: "json" };
 import { Ajv2020 } from "ajv/dist/2020.js";
-import type { RoomAudience } from "./room.js";
 
 const validators = new Ajv2020().addSchema(schema);
 
@@ -46,7 +45,7 @@ export type AgentHostRequest =
       | { status: "known"; prefix?: { system: string; tools: string } | null; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
       | { status: "unknown"; input_tokens?: null; output_tokens?: null; reason: string } }
   | { operation: "group"; includeDeliveries?: boolean; includeProjectRefs?: boolean; includeMessageContext?: boolean; includeResponsibility?: boolean }
-  | { operation: "selectSpeakers"; names: string[] }
+  | { operation: "selectSpeakers"; botIds: string[] }
   | { operation: "quietRoom" }
   | { operation: "toolImage"; digest: string }
   | { operation: "toolSchemas"; names: string[] }
@@ -131,10 +130,10 @@ export interface WorkerMessages {
   HostScanReply: { value: Record<string, AgentHostWindowData> };
   HostHistoryReply: { value: AgentHostEvent[] };
   HostGroupReply: { value: { groupId: string; name: string; source: HostGroupMessage; messages: HostGroupMessage[];
-    responsibility?: string | null;
     deliveredMessageIds?: string[]; deliveryProjects?: Record<string, string>;
     projectRefs?: {botId: string; name: string; messageId: string; project: string}[];
-    openFloor?: Pick<RoomAudience, "members" | "roles"> & { text: string; directed?: boolean } | null;
+    responsibility?: string | null;
+    openFloor?: { members: string[]; botIds: string[]; roles?: Record<string, string>; text: string; collaborate?: boolean } | null;
     roundReplyIds?: string[]; speakerNames?: string[]; publicDraft?: string | null } };
   HostError: { error: "not_found" | "invalid_execution_grant" | "invalid_agent_state" | "agent_state_conflict" };
 }

@@ -623,14 +623,14 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   assert.equal(await page.locator(".mention-preview").count(), 0);
   await field.pressSequentially("@at");
   await list.waitFor();
-  await field.press("Enter");
+  await field.press("Tab");
   await page.getByLabel("Handoff Bot").selectOption({ label: "Quill" });
   await select(page, "Atlas");
   await select(page, "Editorial team");
   await button(page, "Remove mention of Atlas").waitFor();
   assert.equal(await page.getByLabel("Handoff Bot").locator("option:checked").textContent(), "Quill");
   await field.pressSequentially("@qu");
-  await field.press("Enter");
+  await field.press("Tab");
   await button(page, "Remove mention of Atlas").waitFor();
   assert.equal(await page.getByLabel("Handoff Bot").count(), 0);
   await button(page, "Remove mention of Quill").click();
@@ -659,9 +659,13 @@ scenario("50b-group-recipients", "Eight explicit recipients keep the draft and s
   const limit = page.getByRole("status").filter({ hasText: "This group has 9 Bots" });
   for (const input of ["@everyone Review", "＠所有人，请确认", "注意，＠全体成员！", "Please @everyone review"]) {
     await message(page).fill(input);
-    await limit.waitFor();
-    assert(await sendButton(page).isDisabled());
+    assert(await sendButton(page).isEnabled());
+    assert(await limit.isHidden());
   }
+  await page.locator("#group-audience").selectOption("all");
+  await limit.waitFor();
+  assert(await sendButton(page).isDisabled());
+  await page.locator("#group-audience").selectOption("auto");
   await message(page).fill("Discuss `@everyone`");
   await limit.waitFor({ state: "hidden" });
   assert(await sendButton(page).isEnabled());
@@ -838,29 +842,18 @@ scenario("50e-group-inflight", "Changing recipients during a slow send keeps the
   assert.deepEqual(messages.filter(m => m.authorKind === "user").map(m => m.mentionedBotIds), [[atlas.id], [quill.id]]);
 }, members);
 
-scenario("50f-reply-plan", "Mixed addresses require confirmation and preserve the chosen order across drafts", async (page, { sdk, group, atlas, quill }) => {
+scenario("50f-reply-plan", "Only selected recipients affect delivery and their order survives draft restoration", async (page, { sdk, group, atlas, quill }) => {
   await select(page, "Editorial team");
   await page.setViewportSize({ width: 320, height: 568 });
   const field = message(page);
-  await field.fill("@Atals check");
-  await page.locator("#reply-plan").filter({ hasText: "No matching Bot" }).waitFor();
-  await field.fill("@Atlas 只要你回答，不要 @everyone 。");
-  await page.locator("#reply-plan").filter({ hasText: "Replies · Atlas" }).waitFor();
-  assert.equal(await page.locator("#reply-mode").count(), 0);
-  await field.fill("");
   await field.pressSequentially("@Atlas");
   await field.press("Tab");
-  await field.fill("Please don't invite ");
-  await field.pressSequentially("@Qui");
-  await field.press("Tab");
-  assert.equal((await field.inputValue()).trim(), "Please don't invite @Quill");
-  assert.equal(await page.locator("[data-unmention]").count(), 1);
-  assert(await sendButton(page).isEnabled());
-  await field.fill("");
   await field.pressSequentially("@Quill Review");
-  assert(await sendButton(page).isDisabled());
+  assert(await sendButton(page).isEnabled());
+  assert.equal(await page.locator("[data-unmention]").count(), 1);
   assert.equal((await sdk.groupChat(group.id)).messages.length, 0);
-  await button(page, "Include Quill").click();
+  await button(page, "Add a Bot mention").click();
+  await page.getByRole("listbox").getByRole("option", { name: "Quill", exact: true }).click();
   const mode = page.getByLabel("Reply mode");
   assert.equal(await mode.inputValue(), "sequential");
   await page.getByLabel("Move Bot to start").selectOption(quill.id);
@@ -879,22 +872,43 @@ scenario("50f-reply-plan", "Mixed addresses require confirmation and preserve th
   assert.deepEqual(chat.messages[0].routing.botIds, [quill.id, atlas.id]);
   assert.deepEqual(chat.messages.slice(1).map(m => m.authorId), [quill.id, atlas.id]);
   await field.fill("@Atlas @Quill Second check");
+  assert.equal(await mode.count(), 0);
+  for (const name of ["Atlas", "Quill"]) {
+    await button(page, "Add a Bot mention").click();
+    await page.getByRole("listbox").getByRole("option", { name, exact: true }).click();
+  }
   assert.equal(await mode.inputValue(), "sequential");
   await mode.selectOption("parallel");
   await sendButton(page).click();
   await page.locator(".room-activity > summary").nth(1).filter({ hasText: /Atlas \+ Quill|Quill \+ Atlas/ }).waitFor();
-  await field.fill("@Atals check");
-  await page.locator("#reply-plan").filter({ hasText: "No matching Bot" }).waitFor();
-  await field.press("Enter");
-  await text(page, "No Bot assigned").waitFor();
-  const quiet = (await sdk.groupChat(group.id)).messages.find(m => m.text === "@Atals check");
-  assert.deepEqual(quiet.routing, { kind: "quiet", botIds: [] });
   await sdk.updateGroupSettings(group.id, { mentionsOnly: true });
   await page.locator("#reply-plan").filter({ hasText: "Mentions only" }).waitFor();
   await send(page, "Thanks");
-  await text(page, "No Bot assigned").nth(1).waitFor();
+  await text(page, "No Bot assigned").waitFor();
   assert.equal((await sdk.groupChat(group.id)).runs.length, 4);
+  await page.locator("#group-audience").selectOption("all");
+  assert.equal(await mode.inputValue(), "parallel");
+  await mode.selectOption("sequential");
+  await send(page, "Explicit broadcast");
+  await page.locator(".room-activity > summary").nth(2).filter({ hasText: "Atlas → Quill" }).waitFor();
+  const after = await sdk.groupChat(group.id);
+  assert.equal(after.runs.length, 6);
+  assert.deepEqual(after.messages.find(m => m.text === "Explicit broadcast").mentionedBotIds, [atlas.id, quill.id]);
+  assert.equal(await page.locator("#group-audience").inputValue(), "auto");
 }, { ...members, routing: true });
+
+scenario("50g-coordinator-receipt", "Coordinator text alone has no confirmed handoff after reload", async (page, { sdk, atlas }) => {
+  const team = await sdk.createAutomaticTeam("Owner", atlas.id, randomUUID());
+  const { runs: [run] } = await sdk.postGroupMessage(team.id, {
+    input: "I have delegated this to the reviewer.", mentionedBotIds: [atlas.id],
+  }, randomUUID());
+  const result = await sdk.waitForRun(run.id, undefined, AbortSignal.timeout(6000));
+  assert.equal(result.childRunId, null);
+  await page.reload();
+  await select(page, "Owner");
+  await text(page, "No confirmed handoff").waitFor();
+  assert.equal(await page.locator(".relay-receipt").count(), 0);
+}, { routing: true });
 
 scenario("51-group-files-empty", "The empty group files panel displays a useful empty state", async (page) => {
   await select(page, "Editorial team");
@@ -1862,7 +1876,7 @@ scenario("96-group-collage", "Visible rows use member faces and stable Bot shape
 scenario("97-composer-actions", "The mobile composer offers uploads and eligible handoffs above the plus button", async (page, { atlas }) => {
   await button(page, "Open navigation").click();
   await select(page, "Editorial team");
-  await message(page).fill("@Atl");
+  await message(page).pressSequentially("@Atl");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
   const plus = button(page, "Message actions");
   const menu = page.getByRole("menu", { name: "Message actions" });
@@ -1887,7 +1901,7 @@ scenario("97-composer-actions", "The mobile composer offers uploads and eligible
   await button(page, "Remove mention of Atlas").click();
   await button(page, "Attach files").waitFor();
   assert.equal(await plus.count(), 0);
-  await message(page).fill("@Atl");
+  await message(page).pressSequentially("@Atl");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
   await plus.click();
   await menu.waitFor();

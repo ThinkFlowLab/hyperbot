@@ -127,7 +127,9 @@ test("host-assigned group replies skip redundant participation calls", { timeout
     return calls.splice(0);
   }
 
-  const addressed = await ask({ input: "@Atlas report" }, [a]);
+  const addressed = await ask({ input: "@Atlas report", mentionedBotIds: [a.id] }, [a]);
+  assert.deepEqual(await ask({ input: "Only reply Ready. Example: @Atlas @everyone",
+    audience: "selected", mentionedBotIds: [b.id] }, [b]), ["answer"]);
   const quote = (await client.listGroupMessages(group.id)).find(m => m.authorId === a.id);
   const multiple = await ask({ input: "Review", mentionedBotIds: [a.id, b.id] }, [a, b]);
   const quoted = await ask({ input: "Continue", replyToMessageId: quote.id }, [a]);
@@ -146,7 +148,7 @@ test("Agent Core resolves natural assignments before any Bot publishes and never
       const turn = JSON.parse(body.messages.findLast(m => m.role === "user").content);
       calls.push(turn);
       return answer(JSON.stringify({ intent: "three independent parts", participation: "collective",
-        audience: "SELECT", names: ["Atlas", "Editor", "Reviewer"], confidence: "high" }));
+        audience: "SELECT", botIds: [bots[0], bots[2], bots[1]], confidence: "high" }));
     }
     if (system.startsWith("Write a brief opening line")) return answer("");
     return answer("Ready.");
@@ -160,13 +162,13 @@ test("Agent Core resolves natural assignments before any Bot publishes and never
   }
   const input = "@Atlas inicia el informe. Editor lo adapta. Reviewer cierra con su valoración.";
   const key = randomUUID();
-  const post = () => client.postGroupMessage(group.id, { input }, key);
+  const post = () => client.postGroupMessage(group.id, { input, audience: "collaborate" }, key);
   const initial = await post();
   assert.equal(initial.runs.length, 1);
   const run = await client.waitForRun(initial.runs[0].id, undefined, t.signal);
   assert.equal(run.state, "succeeded", run.error);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].directed, true);
+  assert.equal(calls[0].collaborate, true);
   let speakers = [];
   for (let i = 0; i < 160 && speakers.length < 3; i++) {
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -206,7 +208,7 @@ test("the answering Bot sees its own current room label and the requester's mess
     [client, owner, 'Day "A"', "red", "blue"], [peer, guest, "Dispatch", "blue", "red"], [peer, guest, "", "blue", "red"],
   ]) {
     await set(group, label);
-    const { runs: [run] } = await sender.postGroupMessage(group.id, { input }, randomUUID());
+    const { runs: [run] } = await sender.postGroupMessage(group.id, { input, audience: "selected", mentionedBotIds: [bot.id] }, randomUUID());
     assert.equal((await client.waitForRun(run.id, undefined, t.signal)).output, "Done");
     const messages = turns.at(-1);
     assert.equal(messages.at(-1).content, input);
@@ -232,11 +234,11 @@ test("the selector uses current public roles and can end a turn without a respon
     const state = JSON.parse(body.messages.at(-1).content);
     choices.push(state);
     if (choices.length === 1) return answer(JSON.stringify({
-      intent: "archive", confidence: "high", participation: "silent", audience: "NONE", names: [],
+      intent: "archive", confidence: "high", participation: "silent", audience: "NONE", botIds: [],
     }));
-    const reviewer = state.roles?.find(role => role.label === "审稿人");
+    const reviewer = state.roster.find(role => role.label === "审稿人");
     return answer(JSON.stringify({ intent: "review", confidence: "high", participation: "individual",
-      audience: reviewer ? "SELECT" : "ONE", names: reviewer ? [reviewer.name] : [] }));
+      audience: reviewer ? "SELECT" : "ONE", botIds: reviewer ? [reviewer.id] : [] }));
   });
   const { id } = await client.createGroup("Launch");
   const other = await client.createGroup("Other");
@@ -248,8 +250,6 @@ test("the selector uses current public roles and can end a turn without a respon
   await set(other.id, "Other room label");
   await set(id, "审稿人");
   const post = input => client.postGroupMessage(id, { input }, randomUUID());
-  assert.deepEqual((await post("@小酥 请帮我写个标题。")).runs, []);
-  assert.equal(requests, 0);
   const archive = await post("谢谢，已解决。请不用回复。");
   const closed = await client.waitForRun(archive.runs[0].id, undefined, t.signal);
   assert.equal(closed.state, "succeeded", closed.error);
@@ -258,8 +258,8 @@ test("the selector uses current public roles and can end a turn without a respon
   const turn = await post("请审稿人复核 10/40 并回复百分数。其他人不用回复。");
   const initial = await client.waitForRun(turn.runs[0].id, undefined, t.signal);
   assert.equal(initial.state, "succeeded", initial.error);
-  assert.deepEqual(choices[0]?.roles, [{ name: "小苏", label: "审稿人" }]);
-  assert.doesNotMatch(JSON.stringify(choices), /private|Other room label/);
+  assert.deepEqual(choices[0].roster.find(m => m.id === second.id), { id: second.id, name: "小苏", label: "审稿人" });
+  for (const hidden of ["private", "Other room label"]) assert(!JSON.stringify(choices).includes(hidden));
   const selected = (await client.groupChat(id)).runs.find(r => r.run.botId === second.id);
   assert(selected);
   assert.equal((await client.waitForRun(selected.run.id, undefined, t.signal)).output, "25%");
@@ -268,44 +268,7 @@ test("the selector uses current public roles and can end a turn without a respon
   const next = await post("What next?");
   await client.waitForRun(next.runs[0].id, undefined, t.signal);
   assert.equal(choices.length, 3);
-  assert.equal(choices[2].roles, undefined);
-});
-
-test("a solo answer cannot invite an inline reference, but a requested public relay can", { timeout: 45000 }, async t => {
-  const choices = ["SOLO", "ONE"];
-  let reviewer;
-  const tools = [];
-  const { client } = await nativeProduct(t, body => {
-    const system = body.messages[0].content;
-    if (system.startsWith("Choose the audience")) {
-      return answer(JSON.stringify({ intent: "review", confidence: "high", participation: "individual",
-        audience: choices.shift(), names: [] }));
-    }
-    if (system.startsWith("Write a brief opening line")) return answer("");
-    tools.push((body.tools ?? []).map(tool => tool.function.name));
-    if (tools.length === 2) {
-      assert(tools.at(-1).includes("invite_speakers"));
-      return modelTurn(body).call("invite", "invite_speakers", { bot_ids: [reviewer], public_reply: "Review requested." });
-    }
-    return answer("Done.\n@Vega review");
-  });
-  const group = await client.createGroup("Review");
-  for (const name of ["Orion", "Vega"]) {
-    const bot = await client.createBot(name, "Help");
-    if (name === "Vega") reviewer = bot.id;
-    await client.addGroupMember(group.id, "bot", bot.id);
-  }
-  for (const [index, input] of ["@Orion work alone, leave @Vega out.", "@Orion publish, then invite @Vega."].entries()) {
-    const { runs, message } = await client.postGroupMessage(group.id, { input }, randomUUID());
-    assert.equal(runs.length, 1);
-    const run = await client.waitForRun(runs[0].id, undefined, t.signal);
-    assert.equal(run.state, "succeeded", run.error);
-    const related = (await client.groupChat(group.id)).runs.filter(r => r.sourceMessageId === message.id);
-    assert.equal(related.length, index + 1);
-    if (index === 0) assert(!tools[0].includes("delegate") && !tools[0].includes("invite_speakers"));
-    for (const item of related) await client.waitForRun(item.run.id, undefined, t.signal);
-  }
-  assert.deepEqual(choices, []);
+  assert(choices[2].roster.every(m => !("label" in m)));
 });
 
 test("text-only room turns omit host tools and bind short upstream results to the current assignment", { timeout: 45000 }, async t => {
@@ -324,9 +287,9 @@ test("text-only room turns omit host tools and bind short upstream results to th
     const { runs } = await client.postGroupMessage(group.id, message, randomUUID());
     for (const r of runs) assert.equal((await client.waitForRun(r.id, undefined, t.signal)).state, "succeeded");
   };
-  await post({ input: "Discuss the example “No tools.”", mentionedBotIds: [a.id] });
+  await post({ input: "Discuss the example “No tools.”", audience: "collaborate", mentionedBotIds: [a.id] });
   await post({ input: "Write then check. No tools.", replyOptions: { toolMode: "text" }, mentionedBotIds: [a.id, b.id], replyMode: "sequential" });
-  await post({ input: "Continue", mentionedBotIds: [a.id] });
+  await post({ input: "Continue", audience: "collaborate", mentionedBotIds: [a.id] });
   assert.equal(calls.length, 4);
   assert(calls.every(call => !call.tools.includes("search_group_messages")));
   assert(calls[0].tools.includes("delegate"));
@@ -356,7 +319,7 @@ test("a persisted public relay uses one model call per speaker", { timeout: 4500
   const group = await client.createGroup("Relay");
   for (const bot of [a, b]) await client.addGroupMember(group.id, "bot", bot.id);
   const { runs: [first] } = await client.postGroupMessage(group.id, {
-    input: "Publish the total and request a review.", mentionedBotIds: [a.id],
+    input: "Publish the total and request a review.", audience: "collaborate", mentionedBotIds: [a.id],
   }, randomUUID());
   await client.waitForRun(first.id, undefined, t.signal);
   const invited = (await client.groupChat(group.id)).runs.find(r => r.invitationMessageId);

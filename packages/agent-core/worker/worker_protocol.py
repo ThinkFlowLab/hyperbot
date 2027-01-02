@@ -617,7 +617,7 @@ class HostReport(ProtocolModel):
 
 class HostSelectSpeakers(ProtocolModel):
     operation: Literal["selectSpeakers"]
-    names: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=7)
+    botIds: list[HostIdentifier] = Field(min_length=1, max_length=8)
 
 
 class HostQuietRoom(ProtocolModel):
@@ -740,15 +740,11 @@ class HostGroupMessage(ProtocolModel):
     runId: HostIdentifier | None
 
 
-class HostRoomRole(ProtocolModel):
-    name: str = Field(min_length=1, max_length=100)
-    label: str = Field(min_length=1, max_length=60)
-
-
 class HostOpenFloor(ProtocolModel):
-    directed: bool = False
+    collaborate: bool = False
+    roles: dict[HostIdentifier, Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=dict, max_length=8)
+    botIds: list[HostIdentifier] = Field(min_length=2, max_length=8)
     members: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=2, max_length=8)
-    roles: list[HostRoomRole] = Field(default_factory=list, max_length=8)
     text: str = Field(min_length=1, max_length=8000)
 
 

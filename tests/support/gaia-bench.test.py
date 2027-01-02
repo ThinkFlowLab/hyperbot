@@ -1,5 +1,6 @@
 """Check Bench history (GAIA, memory and execution) and report attribution with the patched dashboard collector."""
 
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +11,7 @@ from zipfile import ZipFile
 
 from gsb.project import (
     collect_execution_bench,
+    lane_history, latest_gates, release_validation,
     collect_gaia_bench,
     collect_longmemeval_bench,
     parse_gaia_aggregate_zip,
@@ -21,6 +23,7 @@ from gsb.project import (
     slim_run,
     scenario_results,
 )
+from gsb.collectors import Context, collect_ci
 from gsb.public_sections import test_history
 from gsb.ci_lanes import lane_of
 from gsb.testparse import layer_of, link_test_files, parse_coverage_file, summarize_catalog, summarize_tree
@@ -128,6 +131,16 @@ class Actions:
 
 
 class GaiaBenchTest(unittest.TestCase):
+    def test_daily_gaia_history_keeps_both_sample_sizes(self):
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=8000)
+        for size in (33, 99, 98):
+            actions = Actions()
+            actions.download_artifact = lambda *a, **kw: report_zip(
+                dict(tests=size, passed=size - 1, failed=1, skipped=0, flaky=0))
+            run = collect_gaia_bench(actions, config, "gaia-nightly.yml", "main", [])["runs"][1]
+            self.assertEqual(run["score"], None if size == 98 else
+                             dict(correct=size - 1, finished=size, total=size))
+
     def test_scored_unscored_retry_and_in_progress_runs(self):
         actions = Actions()
         config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=8000)
@@ -158,6 +171,57 @@ class GaiaBenchTest(unittest.TestCase):
         self.assertEqual(parsed["provenance"]["model"], "deepseek-flash")
         self.assertNotIn("task_id", json.dumps(parsed))
 
+    def test_lane_pagination_and_release_lookup_beyond_recent_runs(self):
+        class History:
+            def get(self, path, params):
+                if "head_sha" in params:
+                    assert path.endswith("/release.yml/runs")
+                    return {"workflow_runs": [workflow_run(1, name="Hyperbot release candidate", conclusion="success")]}
+                if path.endswith("/ci.yml/runs"):
+                    ids = range(102, 2, -1) if params["page"] == 1 else [2]
+                    return {"workflow_runs": [workflow_run(i, name="Hyperbot CI") for i in ids]}
+                return {"workflow_runs": []}
+
+        now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+        runs, partial = lane_history(History(), "Test/hyperbot", {}, now, [])
+        self.assertFalse(partial)
+        self.assertEqual(len(runs), 101)
+        self.assertEqual(runs[-1]["id"], 2)
+        validation = release_validation(History(), "Test/hyperbot", "sha-1", {}, runs)
+        self.assertEqual(validation["conclusion"], "success")
+        self.assertIsNone(release_validation(History(), "Test/hyperbot", "sha-3", {}, runs))
+
+    def test_main_skips_maintenance_and_inverted_job_timestamps(self):
+        class Actions:
+            def get(self, path, params=None):
+                if path.endswith("/workflows"):
+                    return {"workflows": []}
+                assert path.endswith("/runs/1/jobs")
+                return {"jobs": [{"name": "check", "started_at": "2026-12-03T11:24:30Z",
+                                  "completed_at": "2026-12-03T11:24:29Z", "conclusion": "skipped"}]}
+
+            def paginate(self, path, params, **kwargs):
+                return [workflow_run(2, name="Track scheduled failures", conclusion="skipped"),
+                        dict(workflow_run(1, name="Hyperbot CI", conclusion="success"), event="push")]
+
+        cfg = SimpleNamespace(repo="Test/hyperbot", run_pages=2, job_history_runs=12)
+        ci = collect_ci(Context(Actions(), cfg, datetime(2026, 12, 4, tzinfo=timezone.utc)))
+        self.assertEqual(ci["latest_main"]["run"]["id"], 1)
+        self.assertIsNone(ci["latest_main"]["jobs"][0]["duration_s"])
+
+    def test_daily_gate_keeps_both_sources_and_missing_evidence(self):
+        runs = []
+        for i, (name, verdict) in enumerate([("GAIA nightly", "pass"), ("trusted integration", "fail")]):
+            run = slim_run(workflow_run(i, name="Hyperbot " + name), {})
+            run.update(sha="shared", reports_status="available",
+                       gates={"verdict": verdict, "lanes": [{"lane": "daily", "verdict": verdict}]})
+            runs.append(run)
+        gates = latest_gates(None, None, runs, "main")
+        self.assertEqual(gates["verdict"], "fail")
+        self.assertEqual({lane["source"]["id"] for lane in gates["lanes"]}, {0, 1})
+        del runs[1]["gates"]
+        self.assertEqual(latest_gates(None, None, runs, "main")["verdict"], "unknown")
+
     def test_execution_history_keeps_independent_scores_and_excludes_stale_reports(self):
         class ExecutionActions:
             def get(self, path, params):
@@ -171,6 +235,9 @@ class GaiaBenchTest(unittest.TestCase):
                 ]}
 
             def paginate(self, path, key, **_):
+                if key == "jobs":
+                    return [{"name": "L5 · repository", "conclusion": "failure"},
+                            {"name": "L5 · long-horizon", "conclusion": "success"}]
                 run = int(path.split("/")[-2])
                 assert run != 4
                 return [
@@ -202,6 +269,7 @@ class GaiaBenchTest(unittest.TestCase):
         data = collect_execution_bench(ExecutionActions(), config, "execution-nightly.yml", "main")
         pending, retry, latest, earlier = data["runs"]
         self.assertNotIn("execution", pending)
+        self.assertEqual(retry["track_status"], {"repository": "failure", "long_horizon": "success"})
         self.assertNotIn("execution", retry)
         self.assertEqual(retry["repository"]["score"], {"correct": 0, "total": 1})
         self.assertEqual(retry["attempt"], 2)

@@ -21,7 +21,7 @@ def check(summary, floor):
         raise ValueError("Incomplete web search or page retrieval in this GAIA run")
     if summary.get("attempt", 1) != 1:
         raise ValueError("The GAIA gate requires the first pass")
-    expected = 33 if os.getenv("BENCH_MODE") == "sample" else 165
+    expected = 99 if os.getenv("BENCH_MODE") == "sample" else 165
     if summary["total"] != expected or summary["finished"] != expected:
         raise ValueError(f"GAIA did not finish all {expected} questions")
     if summary["with_model_calls"] != expected:

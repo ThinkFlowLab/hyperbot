@@ -210,9 +210,15 @@ export function submitGroupMessage(store: RuntimeStore, wake: () => void, id: st
   if (!Array.isArray(mentions) || mentions.length > 8 || !mentions.every(isConversationResourceId)) {
     return issue(reply, 400, "invalid_mentions");
   }
+  const audience = value(request.body, "audience");
+  if (audience !== undefined && audience !== "auto" && audience !== "selected" && audience !== "all"
+    && audience !== "collaborate") return issue(reply, 400, "invalid_mentions");
   const mentionedBotIds = [...new Set(mentions)];
+  if ((audience === "all" || audience === "auto") && mentionedBotIds.length
+    || audience === "selected" && !mentionedBotIds.length
+    || (audience !== undefined && mentions.length !== mentionedBotIds.length)) return issue(reply, 400, "invalid_mentions");
   const mode = value(request.body, "replyMode");
-  if (mode !== undefined && ((mode !== "parallel" && mode !== "sequential") || mentionedBotIds.length < 2)) {
+  if (mode !== undefined && ((mode !== "parallel" && mode !== "sequential") || (audience !== "all" && mentionedBotIds.length < 2))) {
     return issue(reply, 400, "invalid_mentions");
   }
   if (mode !== "sequential") mentionedBotIds.sort();
@@ -229,11 +235,12 @@ export function submitGroupMessage(store: RuntimeStore, wake: () => void, id: st
   if (value(request.body, "control") !== undefined) return issue(reply, 400, "invalid_request");
   const replyOptions = readReplyOptions(value(request.body, "replyOptions"), true);
   if (replyOptions === null || (replyOptions && steerIfActive)) return issue(reply, 400, "invalid_reply_options");
+  if (steerIfActive && (audience === "all" || audience === "collaborate")) return issue(reply, 400, "invalid_request");
   if (steerIfActive && canSteer && !handoff && !quote && files.length === 0) {
     const steered = steerMessage(store, canSteer, request, reply, id, key, input, true, mentionedBotIds, canonical);
     if (steered) return steered;
   }
-  const result = store.postGroup(id, input, mentionedBotIds, handoff ?? null, key, request.principal, files, quote, mode, replyOptions);
+  const result = store.postGroup(id, input, mentionedBotIds, handoff ?? null, key, request.principal, files, quote, mode, replyOptions, audience);
   if ("error" in result && (result.error === "too_many_recipients" || result.error === "invalid_mentions")) return issue(reply, 400, result.error);
   if ("error" in result && result.error === "group_routing_unavailable") return issue(reply, 503, result.error);
   if ("error" in result && result.error === "handoff_policy_denied") return issue(reply, 403, result.error);

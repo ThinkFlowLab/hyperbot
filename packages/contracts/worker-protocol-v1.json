@@ -1966,10 +1966,32 @@
     "HostOpenFloor": {
       "additionalProperties": false,
       "properties": {
-        "directed": {
+        "collaborate": {
           "default": false,
-          "title": "Directed",
+          "title": "Collaborate",
           "type": "boolean"
+        },
+        "roles": {
+          "maxProperties": 8,
+          "patternProperties": {
+            "^[A-Za-z0-9_.:\\-]{1,128}$": {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "title": "Roles",
+          "type": "object"
+        },
+        "botIds": {
+          "items": {
+            "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Botids",
+          "type": "array"
         },
         "members": {
           "items": {
@@ -1982,14 +2004,6 @@
           "title": "Members",
           "type": "array"
         },
-        "roles": {
-          "items": {
-            "$ref": "#/$defs/HostRoomRole"
-          },
-          "maxItems": 8,
-          "title": "Roles",
-          "type": "array"
-        },
         "text": {
           "maxLength": 8000,
           "minLength": 1,
@@ -1998,6 +2012,7 @@
         }
       },
       "required": [
+        "botIds",
         "members",
         "text"
       ],
@@ -2674,29 +2689,6 @@
       ],
       "title": "HostRequest"
     },
-    "HostRoomRole": {
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "maxLength": 100,
-          "minLength": 1,
-          "title": "Name",
-          "type": "string"
-        },
-        "label": {
-          "maxLength": 60,
-          "minLength": 1,
-          "title": "Label",
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "label"
-      ],
-      "title": "HostRoomRole",
-      "type": "object"
-    },
     "HostScanReply": {
       "additionalProperties": false,
       "properties": {
@@ -2729,21 +2721,20 @@
           "title": "Operation",
           "type": "string"
         },
-        "names": {
+        "botIds": {
           "items": {
-            "maxLength": 100,
-            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
             "type": "string"
           },
-          "maxItems": 7,
+          "maxItems": 8,
           "minItems": 1,
-          "title": "Names",
+          "title": "Botids",
           "type": "array"
         }
       },
       "required": [
         "operation",
-        "names"
+        "botIds"
       ],
       "title": "HostSelectSpeakers",
       "type": "object"

@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseChatCommand } from "../../packages/sdk/dist/index.js";
 import { Store } from "../../packages/persistence/dist/store.js";
 import { localAdmin } from "../../packages/persistence/dist/access.js";
 import { startFakeModel, modelReply } from "../support/openai.mjs";
@@ -50,8 +49,6 @@ test("headless controls, private reasoning and group reply options reach the act
   await assert.rejects(send("Hello", undefined, { control: "cancel" }), { status: 400 });
   await assert.rejects(send("", { progress: {} }, { control: "status" }), { status: 400 });
   assert.equal(calls.length, 0);
-  assert.equal(parseChatCommand("/stop"), "cancel");
-  assert.equal(parseChatCommand("please /stop"), undefined);
   const first = await send("/stop", { progress: { opening: false, mode: "auto" }, reasoningEffort: "high" });
   const replay = await send("/stop", { reasoningEffort: "high", progress: { mode: "auto", opening: false } });
   assert.equal(replay.runs[0].id, first.runs[0].id);
@@ -94,7 +91,7 @@ test("headless controls, private reasoning and group reply options reach the act
   assert.equal(calls[2].thinking?.type, "disabled");
   assert.deepEqual(calls[2].tools?.map(t => t.function.name) ?? [], []);
   const normal = await client.postGroupMessage(group.id, {
-    input: "Display the example", mentionedBotIds: [bot.id],
+    input: "Display the example", audience: "collaborate", mentionedBotIds: [bot.id],
   }, randomUUID());
   await finish(normal.runs[0]);
   assert.ok(calls[3].tools.some(t => t.function.name === "invite_speakers"));
