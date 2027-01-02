@@ -396,3 +396,32 @@ test("text approval freezes the validated bytes of one task draft and rejects am
   const [delivered] = await client.listArtifacts(run.id);
   assert.deepEqual(Buffer.from(await (await client.downloadArtifact(delivered.id)).arrayBuffer()), original);
 });
+
+test("denials distinguish missing grants from malformed arguments without retaining either payload", async t => {
+  const store = new Store(":memory:");
+  const app = createApi({
+    store, token: ownerToken, memories: store, compressor: new RecentTurns(), retriever: new KeywordMemories(),
+    tools: new ToolRegistry([{
+      definitions: () => [{ name: "inspect_item", version: "1", description: "Inspect", effect: "read",
+        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"], additionalProperties: false } }],
+      execute: async () => assert.fail("Denied calls must not execute"),
+    }]),
+    runtime: {
+      execute: async ({ runId }) => ({ protocol: 1, runId, continuation: "fixture", tools:
+        ["inspect_item", "unknown_item"].map(name => ({ name, interruptId: name, callId: name,
+          parameters: { id: "private-fixture-value" } })) }),
+      resume: async (runId, _, replies) => ({ protocol: 1, runId, output: JSON.stringify(replies) }),
+    },
+  });
+  t.after(() => app.close());
+  const client = new HyperbotClient(await app.listen({ port: 0, host: "127.0.0.1" }), ownerToken);
+  const bot = await client.createBot("Reader", "Read items.");
+  await client.setBotTool(bot.id, "inspect_item", true);
+  const run = await client.createRun(bot.id, "Check items", randomUUID());
+  const result = await client.waitForRun(run.id, undefined, AbortSignal.timeout(5000));
+  assert.ok(!result.output.includes("private-fixture-value"));
+  assert.deepEqual(JSON.parse(result.output).map(r => [r.ok, JSON.parse(r.content).error]),
+    [[false, "invalid_arguments"], [false, "tool_unavailable"]]);
+  const rows = store.db.all("SELECT status, parameters FROM tool_calls WHERE run_id = ?", run.id);
+  assert.deepEqual(rows.map(r => [r.status, r.parameters]), [["denied", "{}"], ["denied", "{}"]]);
+});

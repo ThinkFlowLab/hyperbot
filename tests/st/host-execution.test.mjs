@@ -639,8 +639,8 @@ test("HTTP and embedded hosts share an idempotent execution with versioned conte
   assert.deepEqual([...new Set(schemaLoads)], [catalogName]);
 
   const invalidCall = await client.submitHostExecution({ ...publishRequest, externalId: "catalog-invalid", input: "catalog publish invalid" });
-  assert.equal((await client.waitForRun(invalidCall.run.id, undefined, AbortSignal.timeout(8_000))).output,
-    "Tool unavailable or arguments invalid.");
+  assert.equal(JSON.parse((await client.waitForRun(invalidCall.run.id, undefined, AbortSignal.timeout(8_000))).output).error,
+    "invalid_arguments");
   assert.equal(catalogApprovals.length, 1);
   const staleCatalog = await client.submitHostExecution({ ...publishRequest, externalId: "stale-catalog" });
   const staleWait = await waiting(client, staleCatalog.externalId);

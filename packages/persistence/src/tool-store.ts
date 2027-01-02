@@ -30,6 +30,7 @@ export interface PreparedCall extends WorkerToolCall {
   connectorSource?: "hyperbot" | "hyperbot_mcp";
   hostApproval?: boolean;
   preflightDenied?: boolean;
+  denial?: "invalid_arguments" | "tool_unavailable";
 }
 
 const artifactSelect = `SELECT a.id, a.run_id AS runId, a.name, a.media_type AS mediaType, a.size,
@@ -105,7 +106,9 @@ export class ToolStore {
       `).run(id, runId, continuation, call.interruptId, call.callId, call.name, call.definition?.version ?? "",
         JSON.stringify(effect ? call.parameters : {}), status, receipt ?? (effect ? null : call.preflightDenied
           ? JSON.stringify({ error: "tool_not_dispatched", next: "Look up the exact tool schema and check the arguments before requesting approval." })
-          : "Tool unavailable or arguments invalid."),
+          : call.denial === "invalid_arguments"
+          ? JSON.stringify({ error: "invalid_arguments", next: "Check required fields and argument types against the current tool schema." })
+          : JSON.stringify({ error: "tool_unavailable", message: "Tool unavailable.", next: "Check the current tool list or choose an available alternative." })),
         call.binding ?? null, attempt, effect ?? null, Number(call.hostApproval === true), call.connectorSource ?? null);
       if (status === "pending") {
         actions.push({ id, kind: effect === "write" ? "approval" : "clarification" });

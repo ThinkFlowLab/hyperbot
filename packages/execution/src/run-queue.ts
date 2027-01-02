@@ -665,6 +665,7 @@ export class Queue {
       const offer = prepared?.hooks?.deniedTools.includes(call.name) ? undefined
         : eager ? (current.some((tool) => sameToolContract(eager.definition, tool.definition) && eager.binding === tool.binding) ? eager : undefined)
         : this.resolveCatalogTool(scope, prepared?.catalog, call.name);
+      if (!offer) return { ...call, definition: undefined, denial: "tool_unavailable" as const };
       // Bind the saved zone before validation and approval. A later settings
       // change must not reinterpret a pending schedule's wall clock.
       if (offer?.kind === "scoped" && (offer.originalBinding ?? offer.binding) === "conversation-schedule-v1"
@@ -674,19 +675,21 @@ export class Queue {
         const timeZone = this.store.timeZone(scope.userId, scope.appId, scope.botId) ?? "UTC";
         call = { ...call, parameters: { ...call.parameters, timeZone } };
       }
+      if (!this.registry.valid(offer, call.parameters)) {
+        return { ...call, definition: undefined, denial: "invalid_arguments" as const };
+      }
       if (call.name === "save_text_artifact" && offer?.provider instanceof LocalTextTools) {
-        const parameters = this.registry.valid(offer, call.parameters) && offer.provider.prepareText(call.parameters,
+        const parameters = offer.provider.prepareText(call.parameters,
           (id, maxBytes) => this.store.tools.readIntermediate(this.artifacts, run.id, id, maxBytes));
         if (!parameters) return { ...call, definition: undefined, preflightDenied: true };
         call = { ...call, parameters };
       }
       if (call.name === "computer_browser_fill_secret" && offer && offer.provider === this.desktopTools) {
-        const parameters = scope && this.registry.valid(offer, call.parameters)
-          && this.desktopTools?.loginApproval?.(call.parameters, scope);
+        const parameters = scope && this.desktopTools?.loginApproval?.(call.parameters, scope);
         if (!parameters) return { ...call, definition: undefined };
         call = { ...call, parameters };
       }
-      const definition = offer && this.registry.valid(offer, call.parameters) ? invocationDefinition(offer, call.parameters, run.id) : undefined;
+      const definition = this.registry.valid(offer, call.parameters) ? invocationDefinition(offer, call.parameters, run.id) : undefined;
       if (definition && offer?.provider === this.desktopTools) this.desktopTools?.bindRun(run.id);
       if (offer?.kind === "scoped" && offer.definition.effect === "write" && offer.provider.validateWrite) {
         const tool = { definition: offer.definition, binding: offer.originalBinding ?? offer.binding };
