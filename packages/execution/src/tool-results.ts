@@ -61,7 +61,8 @@ function page(id: string, text: string, offset: number, limits?: ToolResultLimit
   function encode(boundary: number) {
     const end = endAt(text, boundary);
     return JSON.stringify({ ...first, result_id: id,
-      text: text.slice(offset, end).toWellFormed(), next_offset: end < text.length ? end : null });
+      // Continuation receipts retain only a bounded prefix. Keep the cursor before the excerpt.
+      next_offset: end < text.length ? end : null, text: text.slice(offset, end).toWellFormed() });
   }
   // A continuation passes through toolReply again as a native read_tool_result
   // reply. Fit the complete JSON envelope within inlineLimit or it would be
@@ -140,6 +141,11 @@ export class ToolResultPages implements ScopedToolProvider {
       // Even with JSON control escapes, the prefix and match must fit a 1 KiB reply.
       offset = endAt(result, offset + Math.max(0, hit - 64));
     }
-    return { content: page(id, result, offset, limits) };
+    // A formerly inline result may need several model calls to reconstruct after
+    // a handoff. Recover a larger sequential slice within the original inline
+    // budget. Keep targeted searches, explicit limits and large results unchanged.
+    const recover = !limits && !completed?.hostWait && result.length <= inlineLimit &&
+      parameters.find === undefined && !prefersPages(result, completed?.name);
+    return { content: page(id, result, offset, recover ? { pageSize: inlineLimit / 4 } : limits) };
   }
 }

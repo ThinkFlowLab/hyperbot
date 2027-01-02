@@ -43,6 +43,7 @@ class HostToolSearchTool(ToolSearchTool):
     def __init__(self, rail):
         super().__init__(rail.search, language="en", agent_id=rail.run_id)
         self.catalog = rail.catalog
+        self.compact = rail.compact
 
     async def invoke(self, inputs, **kwargs):
         query = (inputs or {}).get("query")
@@ -61,6 +62,10 @@ class HostToolSearchTool(ToolSearchTool):
             return ('No tools matched the query. Use an exact name from the deferred tool catalog, '
                     'browse with "list:all", or retry with keywords for one specific action.')
         # Matching schemas are already sent as native tool declarations on the next turn.
+        # In a compact window the duplicate descriptions can displace the very
+        # tool call being requested. Keep the native declarations authoritative.
+        if self.compact:
+            return "Loaded tools: " + ", ".join(item["name"] for item in data["results"])
         matches = "\n".join(f"- {item['name']}: {item['description']}" for item in data["results"])
         return f'{data["count"]} tool(s) matched "{data["query"]}". Use their schemas from the tool list.\n\n{matches}'
 
