@@ -623,14 +623,14 @@ scenario("50-mention-bot", "A selected group mention reaches the run dispatch", 
   assert.equal(await page.locator(".mention-preview").count(), 0);
   await field.pressSequentially("@at");
   await list.waitFor();
-  await field.press("Enter");
+  await field.press("Tab");
   await page.getByLabel("Handoff Bot").selectOption({ label: "Quill" });
   await select(page, "Atlas");
   await select(page, "Editorial team");
   await button(page, "Remove mention of Atlas").waitFor();
   assert.equal(await page.getByLabel("Handoff Bot").locator("option:checked").textContent(), "Quill");
   await field.pressSequentially("@qu");
-  await field.press("Enter");
+  await field.press("Tab");
   await button(page, "Remove mention of Atlas").waitFor();
   assert.equal(await page.getByLabel("Handoff Bot").count(), 0);
   await button(page, "Remove mention of Quill").click();
@@ -1841,7 +1841,7 @@ scenario("96-group-collage", "Visible rows use member faces and stable Bot shape
 scenario("97-composer-actions", "The mobile composer offers uploads and eligible handoffs above the plus button", async (page, { atlas }) => {
   await button(page, "Open navigation").click();
   await select(page, "Editorial team");
-  await message(page).fill("@Atl");
+  await message(page).pressSequentially("@Atl");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
   const plus = button(page, "Message actions");
   const menu = page.getByRole("menu", { name: "Message actions" });
@@ -1866,7 +1866,7 @@ scenario("97-composer-actions", "The mobile composer offers uploads and eligible
   await button(page, "Remove mention of Atlas").click();
   await button(page, "Attach files").waitFor();
   assert.equal(await plus.count(), 0);
-  await message(page).fill("@Atl");
+  await message(page).pressSequentially("@Atl");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
   await plus.click();
   await menu.waitFor();

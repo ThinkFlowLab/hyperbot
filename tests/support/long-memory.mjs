@@ -60,9 +60,15 @@ export function prompt(templates, q, reply) {
 const failureCodes = new Set([
   "model_http_5xx", "model_timeout", "model_transport", "model_context_overflow",
   "output_truncated", "model_unavailable", "model_budget_exceeded",
+  "continuation_unavailable", "memory_context_unavailable", "input_artifact_context_unavailable",
+  "tool_outcome_unknown", "steering_unavailable", "run_hooks_changed", "worker_unavailable", "host_restarted",
 ]);
 
 export function runFailure(result) {
+  if (result?.state === "cancelled") return "cancelled";
+  if (result?.state === "failed" && result.error === "execution_failed" && !result.lastModelFailure) {
+    return "execution_failed";
+  }
   if (result?.state === "succeeded") return result.output?.trim() ? undefined : "empty";
   if (result?.state === "interrupted" && ["worker_timeout", "worker_disconnected"].includes(result.error)) {
     return result.error;

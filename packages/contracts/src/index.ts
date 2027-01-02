@@ -468,16 +468,6 @@ export interface MessageEvent {
 export interface GroupDispatch { message: GroupMessage; runs: Run[]; steering?: RunSteeringReceipt }
 export type ConversationControl = "status" | "cancel";
 
-/** Optional client-side shortcuts. The message API treats plain input as data. */
-export function parseChatCommand(text: string): ConversationControl | undefined {
-  switch (text.trim()) {
-    case "/status": return "status";
-    case "/stop":
-    case "/cancel": return "cancel";
-    default: return undefined;
-  }
-}
-
 export interface ReplyOptions {
   reasoningEffort?: "auto" | "off" | "low" | "medium" | "high";
   progress?: { mode?: "off" | "auto" | "detailed"; opening?: boolean; checkinIntervalMs?: number };

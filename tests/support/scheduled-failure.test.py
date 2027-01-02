@@ -11,6 +11,12 @@ SCRIPT = dedent(SOURCE.read_text().split("        run: |\n", 1)[1])
 
 
 class ScheduledFailure(unittest.TestCase):
+    def test_scheduled_coverage(self):
+        workflows = SOURCE.read_text().split("workflows: [", 1)[1].split("]", 1)[0].split(", ")
+        for file in ("dashboard", "gaia-nightly", "integration", "execution-nightly"):
+            name = (SOURCE.parent / (file + ".yml")).read_text().splitlines()[0].removeprefix("name: ")
+            self.assertIn(name, workflows)
+
     def replay(self, issues):
         run = {"workflow_id": 12, "id": 34, "name": "Hyperbot Dashboard"}
         with TemporaryDirectory() as temporary:

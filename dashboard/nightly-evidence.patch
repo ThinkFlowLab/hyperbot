@@ -1,0 +1,350 @@
+diff --git a/single-repo/gsb/collectors.py b/single-repo/gsb/collectors.py
+index 74e7718..e84b825 100644
+--- a/single-repo/gsb/collectors.py
++++ b/single-repo/gsb/collectors.py
+@@ -463,5 +463,7 @@ def collect_ci(ctx: Context) -> dict:
+         })
+
+-    main_timeline = [r for r in runs if r["branch"] == default and r["event"] != "pull_request"][:40]
++    main_ci = [r for r in runs if r["name"] == "Hyperbot CI" and r["branch"] == default
++               and r["event"] in ("push", "workflow_dispatch") and r["conclusion"] != "skipped"]
++    main_timeline = main_ci[:40]
+     streak = 0
+     for r in main_timeline:
+@@ -491,5 +493,5 @@ def collect_ci(ctx: Context) -> dict:
+         for j in jobs:
+             s, e = parse_ts(j.get("started_at")), parse_ts(j.get("completed_at"))
+-            dur = round((e - s).total_seconds()) if s and e else None
++            dur = round((e - s).total_seconds()) if s and e and e >= s else None
+             failed_steps = [st.get("name") for st in j.get("steps", []) if st.get("conclusion") == "failure"]
+             slim_jobs.append({"name": j.get("name"), "conclusion": j.get("conclusion"), "status": j.get("status"),
+@@ -530,5 +532,5 @@ def collect_ci(ctx: Context) -> dict:
+         "runs_sampled": len(runs),
+         "overall": rate(runs),
+-        "main": rate([r for r in runs if r["branch"] == default and r["event"] != "pull_request"]),
++        "main": rate(main_ci),
+         "pull_request": rate([r for r in runs if r["event"] == "pull_request"]),
+         "failures_7d": sum(1 for r in runs if r["conclusion"] == "failure" and (parse_ts(r["created_at"]) or week_ago) >= week_ago),
+diff --git a/single-repo/gsb/project.py b/single-repo/gsb/project.py
+index d7d6c3b..a69419c 100644
+--- a/single-repo/gsb/project.py
++++ b/single-repo/gsb/project.py
+@@ -12,5 +12,5 @@ from statistics import median
+ from urllib.parse import quote
+
+-from .ci_lanes import build_lanes, duration
++from .ci_lanes import build_lanes, duration, window_start
+ from .ci_gates import parse_artifact as parse_gate_artifact, summary as gate_summary
+ from .tagged import TaggedStore
+@@ -312,4 +312,8 @@ def run_details(gh, cfg, run, *, cache=None, parser_version=None, only_artifact=
+             continue
+         if GATE_REPORT.search(name):
++            if (artifact.get("workflow_run") or {}).get("head_sha") not in (None, run["sha"]):
++                continue
++            if run["attempt"] > 1 and artifact.get("created_at", "") < (run.get("started_at") or ""):
++                continue
+             if artifact.get("expired") or artifact.get("size_in_bytes", 0) > cfg.artifact_max_bytes:
+                 continue
+@@ -819,4 +823,14 @@ def _scheduled_bench(gh, cfg, workflow, branch, parsers, *, scenarios_since=None
+         }
+         entry["number"] = raw.get("run_number", run["id"])
++        if "repository-first-pass" in parsers:
++            try:
++                jobs = gh.paginate(f"/repos/{cfg.repo}/actions/runs/{run['id']}/attempts/{run['attempt']}/jobs",
++                                   key="jobs", max_pages=2)
++            except GitHubError:
++                jobs = []
++            tracks = {"L5 · execution": "execution", "L5 · repository": "repository",
++                      "L5 · long-horizon": "long_horizon"}
++            entry["track_status"] = {tracks[j["name"]]: j.get("conclusion") or j.get("status")
++                                     for j in jobs if j.get("name") in tracks}
+         if run["status"] != "completed":
+             return entry
+@@ -858,4 +872,65 @@ def _scheduled_bench(gh, cfg, workflow, branch, parsers, *, scenarios_since=None
+
+
++def lane_history(gh, repo, rules, now, recent):
++    # Keep the exported detailed sample small. Page only the workflows shown
++    # on the chart, without a created filter (GitHub caps filtered searches).
++    cutoff = window_start(now).strftime("%Y-%m-%dT%H:%M:%SZ")
++    history = {r["id"]: r for r in recent}
++    partial = False
++    for workflow in ("ci", "integration", "execution-nightly", "gaia-nightly", "release"):
++        path = f"/repos/{repo}/actions/workflows/{workflow}.yml/runs"
++        try:
++            for page in range(1, 41):
++                rows = gh.get(path, {"per_page": 100, "page": page})["workflow_runs"]
++                for row in rows:
++                    if row["created_at"] >= cutoff:
++                        history.setdefault(row["id"], slim_run(row, rules))
++                if len(rows) < 100 or rows[-1]["created_at"] < cutoff:
++                    break
++            else:
++                partial = True
++        except GitHubError:
++            partial = True
++    return sorted(history.values(), key=lambda r: r["created_at"], reverse=True), partial
++
++
++def release_validation(gh, repo, sha, rules, history):
++    if not sha:
++        return None
++    for run in history:
++        if run["sha"] == sha and run["name"] == "Hyperbot release candidate":
++            return run
++    try:
++        rows = gh.get(f"/repos/{repo}/actions/workflows/release.yml/runs", {"head_sha": sha, "per_page": 10})
++    except GitHubError:
++        return None
++    return next((slim_run(r, rules) for r in rows["workflow_runs"] if r["head_sha"] == sha), None)
++
++
++def latest_gates(gh, cfg, runs, branch):
++    # GAIA and integration each upload daily.json. Keep their source links
++    # and verdicts separate, even when both validated the same commit.
++    reports = []
++    for name in ("Hyperbot trusted integration", "Hyperbot GAIA nightly"):
++        run = next((r for r in runs if r["name"] == name and r["branch"] == branch
++                    and r["event"] == "schedule" and r["status"] == "completed"), None)
++        if not run:
++            continue
++        if run["reports_status"] == "not_inspected":
++            run_details(gh, cfg, run, only_artifact="ci-gates-reports")
++        report = gate_summary([run])
++        if not report:
++            report = {"lanes": [{"lane": "daily", "verdict": "unknown", "event": "schedule"}],
++                      "verdict": "unknown", "run": {k: run[k] for k in ("id", "url", "sha", "event")}}
++        for lane in report["lanes"]:
++            lane.update(workflow=name, source=report["run"])
++        reports.append(report)
++    if not reports:
++        return gate_summary(runs)
++    verdicts = {r["verdict"] for r in reports}
++    verdict = next(v for v in ("fail", "unknown", "observe_fail", "pass") if v in verdicts)
++    return {"lanes": [lane for r in reports for lane in r["lanes"]], "verdict": verdict}
++
++
+ def build_project(gh, repo, settings=None):
+     if not REPO_RE.fullmatch(repo):
+@@ -920,4 +995,5 @@ def build_project(gh, repo, settings=None):
+     except GitHubError:
+         pass
++    history, partial = lane_history(gh, repo, rules, now, doc["quality"]["runs"])
+     try:
+         for release in gh.get(f"/repos/{repo}/releases", {"per_page": 15}):
+@@ -929,8 +1005,9 @@ def build_project(gh, repo, settings=None):
+             except GitHubError:
+                 sha = None
+-            matched = [r for r in doc["quality"]["runs"] if sha and r["sha"] == sha and r["channel"] == "release"]
++            validation = release_validation(gh, repo, sha, rules, history)
+             doc["releases"].append({"tag": tag, "name": release.get("name") or tag, "prerelease": release.get("prerelease"),
+                                     "published_at": release.get("published_at"), "url": release["html_url"], "sha": sha,
+-                                    "validation_run_ids": [r["id"] for r in matched]})
++                                    "validation_run_ids": [validation["id"]] if validation else [],
++                                    "validation": {k: validation[k] for k in ("id", "status", "conclusion", "url")} if validation else None})
+     except GitHubError:
+         doc["notices"].append({"section": "releases", "message": "Failed to read the release list."})
+@@ -950,10 +1027,9 @@ def build_project(gh, repo, settings=None):
+     ci = doc["sections"]["ci"].get("data")
+     if ci is not None:
+-        runs = doc["quality"]["runs"]
+-        # This export reads a single page of runs; earlier days are marked uncollected.
+-        ci["lanes"] = build_lanes(runs, default_branch=meta["default_branch"], now=now, rules=rules,
++        ci["lanes"] = build_lanes(history, default_branch=meta["default_branch"], now=now, rules=rules,
+                                   prs=[pr for key in ("items", "recent_merged", "recent_closed_unmerged") for pr in (doc["prs"] or {}).get(key, [])],
+-                                  collected_since=runs[-1]["created_at"] if len(runs) >= 100 else None)
+-        ci["gates"] = gate_summary(runs)
++                                  collected_since=None)
++        ci["lanes"]["partial"] = partial
++        ci["gates"] = latest_gates(gh, cfg, history, meta["default_branch"])
+     try:
+         # The vocabulary only fills defaults; an unreadable copy must not hide Actions data.
+diff --git a/single-repo/static/app.js b/single-repo/static/app.js
+index 052c23a..6a6be5c 100644
+--- a/single-repo/static/app.js
++++ b/single-repo/static/app.js
+@@ -408,5 +408,5 @@
+     const cov = tests?.coverage, lines = cov?.current?.totals?.lines?.percentage ?? cov?.value?.lines_pct;
+     const releases = snap.releases || [], runsById = new Map((snap.quality?.runs || []).map((r) => [r.id, r]));
+-    const validation = (release) => (release.validation_run_ids || []).map((id) => runsById.get(id)).filter(Boolean)[0] || null;
++    const validation = (release) => release.validation || (release.validation_run_ids || []).map((id) => runsById.get(id)).filter(Boolean)[0] || null;
+     const hoursSince = (iso) => (iso ? (Date.now() - new Date(iso).getTime()) / 3600000 : Infinity);
+
+@@ -419,4 +419,11 @@
+     if (ci?.red_streak_main) items.push(['critical', `Main CI failed ${ci.red_streak_main} times in a row; failed jobs:${esc((ci.latest_main?.jobs || []).filter((j) => j.conclusion === 'failure').map((j) => j.name).join(',') || '—')}`, '#ci']);
+     else if (main?.outcome === 'failure') items.push(['critical', `Latest Main CI run failed (${esc(main.time)},<code>${esc(main.sha)}</code>)${runLink(main)}`, '#ci']);
++    if (L?.partial) items.push(['warn', 'Some workflow history is unavailable. Rates cover collected runs only.', '#ci']);
++    for (const lane of ci?.gates?.lanes || []) {
++      if (lane.source && lane.source.id !== daily?.id && lane.verdict !== 'pass') {
++        items.push([lane.verdict === 'fail' ? 'critical' : 'warn',
++          esc(lane.workflow) + ' · ' + esc(lane.verdict) + runLink(lane.source), '#ci']);
++      }
++    }
+     if (daily?.outcome === 'failure') items.push(['critical', `Latest daily build failed (${shortDate(daily.created_at)} ${esc(daily.time)})${runLink(daily)}`, '#ci']);
+     else if (lanes.daily && hoursSince(daily?.created_at) > 36) items.push(['warn', daily ? `Daily build has not run for ${Math.floor(hoursSince(daily.created_at))} hours` : 'No daily build runs in the last 30 days', '#ci']);
+@@ -447,5 +454,5 @@
+       const lane = lanes[key], run = latestInLane(lane), [text, tone] = run ? OUTCOME_TEXT[run.outcome] || ['Unknown', ''] : ['No runs', ''];
+       const rate = lane?.summary?.success_rate;
+-      return { label, value: text, tone, href, sub: run ? `${shortDate(run.created_at)} ${esc(run.time)} · ${esc(run.workflow)}${run.pr ? ` · PR #${run.pr}` : ''}${run.duration_s != null ? ` · Duration ${dur(run.duration_s)}` : ''}<br>${L.window_days}-day success rate ${pct(rate)} (${n(lane.summary.total)} runs)` : lane ? `No runs in the last ${L.window_days} days` : 'Lane history not generated yet' };
++      return { label, value: text, tone, href, sub: run ? `${shortDate(run.created_at)} ${esc(run.time)} · ${esc(run.workflow)}${run.pr ? ` · PR #${run.pr}` : ''}${run.duration_s != null ? ` · Duration ${dur(run.duration_s)}` : ''}<br>${L.partial || L.collected_since ? 'Sample' : L.window_days + '-day'} success rate ${pct(rate)} (${n(lane.summary.total)} runs)` : lane ? `No runs collected` : 'Lane history not generated yet' };
+     };
+     html += sectionHead('Pipelines', L ? `Outcome of the latest run; success rate = Success ÷(success + failure)${(snap.lines || []).length > 1 ? `; showing the ${esc(snap.lines[0].ref)} branch line, switch branch lines on the CI tab` : ''}` : '');
+@@ -712,13 +719,13 @@
+     const rateTone = (r) => (r == null ? '' : r >= 80 ? 'good' : r >= 50 ? 'warn' : 'bad');
+     html += tiles([
+-      { label: line.default ? `Main (${d.default_branch}) Success rate` : `${trunk.trim()} success rate`, value: pct(d.main.success_rate), tone: rateTone(d.main.success_rate), sub: `${d.main.success} Success / ${d.main.failure} Failed / ${d.main.cancelled} Cancelled` },
+-      { label: 'PR Trigger success rate', value: pct(d.pull_request.success_rate), tone: rateTone(d.pull_request.success_rate), sub: `${d.pull_request.success} Success / ${d.pull_request.failure} Failed` },
++      { label: line.default ? `Main CI · sample` : `${trunk.trim()} success rate`, value: pct(d.main.success_rate), tone: rateTone(d.main.success_rate), sub: `${d.main.success} Success / ${d.main.failure} Failed / ${d.main.cancelled} Cancelled` },
++      { label: 'PR triggers · sample', value: pct(d.pull_request.success_rate), tone: rateTone(d.pull_request.success_rate), sub: `${d.pull_request.success} Success / ${d.pull_request.failure} Failed` },
+       { label: `${trunk.trim()} consecutive failures`, value: n(d.red_streak_main), tone: d.red_streak_main ? 'bad' : 'good', unit: 'runs' },
+-      { label: '7 d failures', value: n(d.failures_7d), tone: d.failures_7d ? 'warn' : '' },
++      { label: '7 d failures in sample', value: n(d.failures_7d), tone: d.failures_7d ? 'warn' : '' },
+       { label: `${trunk.trim()} median duration`, value: dur(d.main.median_duration_s) },
+       { label: 'Sampled run', value: n(d.runs_sampled), sub: `Job details from the latest ${d.job_history_runs} ${trunk.trim()} runs` },
+     ]);
+     const L = d.lanes;
+-    const range = L ? `Last ${L.window_days} days (${laneDay(L.days[0])}–${laneDay(L.days[L.days.length - 1])},${esc(L.zone)})` : '';
++    const range = L ? `${L.partial ? 'Partial history · ' : ''}Last ${L.window_days} days (${laneDay(L.days[0])}–${laneDay(L.days[L.days.length - 1])},${esc(L.zone)})` : '';
+     html += `<div class="grid one" style="margin-top:12px">
+       ${card('CI Lane history', ciLanes(L), { sub: `${range} · Lanes share a date axis; each cell is one run, ordered top to bottom by time within a day (earliest first)· Click to open run` })}
+@@ -739,9 +746,13 @@
+         const coverage = (lane.results || []).filter(r => ['model','connector','live_group','reference_e2e','advanced_e2e','desktops'].includes(r.id))
+           .map(r => `<div>${esc(r.name)} · ${esc(r.status === 'not_run' ? 'Not verified this run' : (GATE_STATE[r.status] || [r.status])[0])}</div>`).join('');
+-        return `<tr><td><code>${esc(lane.lane)}</code>${lane.level ? ` <span class="muted">${esc(lane.level)}</span>` : ''}</td><td>${badge(name, tone)}</td><td>${passed}/${total}${coverage}</td>${hasCaseCounts ? `<td>${caseCounts || '—'}</td>` : ''}<td>${esc(lane.event || '—')}</td></tr>`;
++        const source = lane.source;
++        const origin = source ? link(source.url, esc(lane.workflow)) + ' · ' + esc((source.sha || '').slice(0, 7)) + '<br>' : '';
++        return `<tr><td>${origin}<code>${esc(lane.lane)}</code>${lane.level ? ` <span class="muted">${esc(lane.level)}</span>` : ''}</td><td>${badge(name, tone)}</td><td>${passed}/${total}${coverage}</td>${hasCaseCounts ? `<td>${caseCounts || '—'}</td>` : ''}<td>${esc(lane.event || '—')}</td></tr>`;
+       }).join('');
+       const run = gates.run || {};
+       const catalog = c.total == null ? '' : ` · Total tests ${n(c.total)} (ready ${n(c.ready)} / todo ${n(c.todo)} / skipped ${n(c.skipped)})`;
+-      const head = `<div class="muted">Latest gate run ${run.url ? link(run.url, `#${run.id}`) : '—'} · ${esc(run.event || '—')}${run.sha ? ` · <code>${esc(run.sha.slice(0, 7))}</code>` : ''}${catalog}${gates.stage ? ` · ${esc(STAGE[gates.stage] || gates.stage)}` : ''}</div>`;
++      const head = lanes.some(lane => lane.source)
++        ? 'Latest completed report per scheduled workflow · ' + badge(...(GATE_STATE[gates.verdict] || ['Unknown', 'warn']))
++        : `<div class="muted">Latest gate run ${run.url ? link(run.url, `#${run.id}`) : '—'} · ${esc(run.event || '—')}${run.sha ? ` · <code>${esc(run.sha.slice(0, 7))}</code>` : ''}${catalog}${gates.stage ? ` · ${esc(STAGE[gates.stage] || gates.stage)}` : ''}</div>`;
+       html += `<div class="grid one" style="margin-top:12px">${card('Quality gate', `${head}<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Lane</th><th>Conclusion</th><th>Commands passed</th>${hasCaseCounts ? '<th>Tests passed</th>' : ''}<th>Event</th></tr></thead><tbody>${gateRows}</tbody></table></div>`, { sub: 'From ci-gates-reports; command output is not included in the public snapshot' })}</div>`;
+     }
+@@ -1016,30 +1027,23 @@
+   };
+   const scoreRatio = (s) => s ? `${n(s.correct)} / ${n(s.total)}` : '—';
+-  const trackRuns = (data, track) => data.runs.map((r) => ({ ...r, ...r[track] }));
++  const trackRuns = (data, track) => data.runs.map(r => ({
++    ...r, ...r[track],
++    job: r.track_status?.[track],
++    mode: r[track]?.mode || r.execution?.mode || r.repository?.mode || r.long_horizon?.mode
++      || (r[track]?.score ? 'weekly' : new Date(Date.parse(r.created_at) + 8 * 3600000).getUTCDay() === 0 ? 'weekly' : 'sample'),
++  }));
++  const trackBadge = r => r.job ? conclusionBadge(r.job)
++    : r.status !== 'completed' ? conclusionBadge(r.status) : badge('Job unknown', '');
+
+   function executionOverview(data, track) {
+     const { title, groups, unit } = executionTracks[track];
+-    const [latest, ...older] = trackRuns(data, track).filter((r) => r.score);
+-    const prev = older.find(r => cadence(r, track) === cadence(latest, track));
+-    if (!latest) {
+-      if (track !== 'long_horizon') return '';
+-      return `<div class="bench-ov-card">
+-        <div class="bench-ov-top">
+-          <div class="bench-ov-title">${title} ${badge('Pending', 'muted')}</div>
+-          <span class="muted small">Scheduled nightly</span>
+-        </div>
+-        <div class="bench-ov-score">
+-          <span class="bench-ov-big">—</span>
+-          <span class="bench-ov-sub">Awaiting first scheduled long-horizon run</span>
+-        </div>
+-        <div class="bench-pills">
+-          ${Object.values(groups).map((label) => `<span class="bench-pill">${label}</span>`).join('')}
+-        </div>
+-        <div class="bench-ov-meta">
+-          <span>τ²-bench · AppWorld · Terminal-Bench 2.0</span>
+-          <a href="#bench" data-bench-jump="${track}">View ${title.toLowerCase()} →</a>
+-        </div>
+-      </div>`;
+-    }
++    const [latest, ...older] = trackRuns(data, track);
++    if (!latest) return '';
++    if (!latest.score) return `<div class="bench-ov-card">
++      <div class="bench-ov-title">${title} ${trackBadge(latest)}</div>
++      <div class="bench-ov-score">Score unavailable · ${link(latest.url, '#' + n(latest.number))}</div>
++      <span class="muted small">${shortDate(latest.created_at)} · ${benchSha(latest)}</span>
++      <a href="#bench" data-bench-jump="${track}">View diagnostics →</a></div>`;
++    const prev = older.find(r => r.score && r.mode === latest.mode);
+     const pills = Object.entries(groups).filter(([key]) => latest[key]).map(([key, label]) =>
+       `<span class="bench-pill">${label} <strong>${scoreRatio(latest[key])}</strong></span>`);
+@@ -1056,5 +1060,5 @@
+     return `<div class="bench-ov-card">
+       <div class="bench-ov-top">
+-        <div class="bench-ov-title">${title} ${conclusionBadge(latest.conclusion)}</div>
++        <div class="bench-ov-title">${title} ${trackBadge(latest)}</div>
+         <span class="muted small">${shortDate(latest.created_at)} · ${benchSha(latest)}</span>
+       </div>
+@@ -1074,15 +1078,16 @@
+   function renderExecutionBench(data, track) {
+     const { title, groups, unit, note } = executionTracks[track];
+-    const runs = trackRuns(data, track);
++    const runs = data.runs;
+     if (!runs.length) return card(title, empty(data.unavailable ? 'Run history unavailable' : 'No scheduled runs yet'));
+-    const [latest, prev] = runs.filter((r) => r.score);
++    const [latest, ...older] = runs;
++    const prev = older.find(r => r.score);
+     const first = runs[0];
+-    const status = (r) => conclusionBadge(r.status === 'completed' ? r.conclusion : r.status);
++    const status = trackBadge;
+     let html = `<div class="bench-meta-strip"><div class="bench-meta-items">
+       <span>Latest run ${link(first.url, '#' + n(first.number))} ${status(first)}</span>
+       ${!first.score ? '<span>Score unavailable</span>' : ''}
+-      ${latest ? `<span>Latest score · ${shortDateTime(latest.created_at)} · ${esc(latest.model || '')} · ${benchSha(latest)}</span>` : ''}
++      ${latest.score ? `<span>Latest score · ${shortDateTime(latest.created_at)} · ${esc(latest.model || '')} · ${benchSha(latest)}</span>` : ''}
+       </div>${link(data.workflow_url, 'Execution nightly ↗')}</div>`;
+-    if (latest) {
++    if (latest.score) {
+       const tileItems = [
+         { label: unit, value: scoreRatio(latest.score), sub: `${pct(benchAcc(latest.score))} ${benchDeltaHtml(benchAcc(latest.score), benchAcc(prev?.score))}` },
+@@ -1114,5 +1119,5 @@
+       }
+       html += tiles(tileItems);
+-    } else if (track === 'long_horizon') {
++    } else if (track === 'long_horizon' && !prev) {
+       html += `<div class="banner info" style="margin-top:12px">No scheduled long-horizon benchmark report collected yet. Scores for τ²-bench, AppWorld, and Terminal-Bench 2.0 will appear automatically after the next scheduled <code>execution-nightly.yml</code> run.</div>`;
+     }
+@@ -1129,5 +1134,5 @@
+       { key: 'number', label: 'Run', render: (r) => link(r.url, `#${n(r.number)}${r.attempt > 1 ? ' · Attempt ' + n(r.attempt) : ''}`) },
+       { key: 'created_at', label: 'Local time', render: (r) => shortDateTime(r.created_at) },
+-      { key: 'status', label: 'Workflow', render: status },
++      { key: 'status', label: 'Job', render: status },
+       { key: 'score', label: unit, num: true, render: (r) => r.score ? `<strong>${scoreRatio(r.score)}</strong> · ${pct(benchAcc(r.score))}` : '—', sort: (r) => benchAcc(r.score) },
+       ...Object.entries(groups).map(([key, label]) => ({ key, label, num: true, render: (r) => scoreRatio(r[key]), sort: (r) => benchAcc(r[key]) })),
+@@ -1240,5 +1245,5 @@
+     if (!Object.hasOwn(suites, STATE.benchSuite)) STATE.benchSuite = 'gaia';
+     const active = STATE.benchSuite;
+-    const selected = STATE.benchMode || cadence(suites[active][1].find(r => r.planned || r.score) || {}, active) || 'sample';
++    const selected = STATE.benchMode || cadence(suites[active][1][0] || {}, active) || 'sample';
+     const matching = key => suites[key][1].filter(r => cadence(r, key) === selected);
+     html += '<div class="bench-switcher" role="group" aria-label="Schedule">'
+@@ -1247,7 +1252,7 @@
+     html += '<div class="bench-families">' + families.map(([label, keys]) => {
+       const buttons = keys.filter(key => suites[key]).map(key => {
+-        const latest = matching(key).find(r => r.score);
++        const latest = matching(key)[0];
+         return `<button type="button" data-bench-suite="${key}" aria-pressed="${active === key}">${suites[key][0]}
+-          ${latest ? `<span class="bench-sw-score">${pct(benchAcc(latest.score))}</span>` : ''}</button>`;
++          ${latest?.score ? `<span class="bench-sw-score">${pct(benchAcc(latest.score))}</span>` : ''}</button>`;
+       });
+       return buttons.length ? `<div><strong>${label}</strong><div class="bench-switcher">${buttons.join('')}</div></div>` : '';
+diff --git a/single-repo/static/index.html b/single-repo/static/index.html
+index 0026fba..c99e0be 100644
+--- a/single-repo/static/index.html
++++ b/single-repo/static/index.html
+@@ -6,5 +6,5 @@
+ <title>GitHub Status Dashboard</title>
+ <!-- Keep the UI bundle on one cache version so GitHub Pages cannot mix old CSS with new JS. -->
+-<link rel="stylesheet" href="./style.css?v=20270101.3">
++<link rel="stylesheet" href="./style.css?v=20270102.1">
+ </head>
+ <body>
+@@ -55,5 +55,5 @@
+ <dialog id="board-settings" class="settings"></dialog>
+ <div id="tooltip" class="tooltip hidden"></div>
+-<script src="./board-local.js?v=20270101.3"></script><script src="./app.js?v=20270101.3"></script>
++<script src="./board-local.js?v=20270102.1"></script><script src="./app.js?v=20270102.1"></script>
+ <script src="./board.js?v=20261203.10"></script>
+ <script src="./gitcode-sync.js?v=20261203.10"></script>

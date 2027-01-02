@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { rgbPng } from "../../../tests/support/png.mjs";
-import { approvalCard, browserHarness, steer } from "./advanced-product-fixture.mjs";
+import { approvalCard, browserHarness, steer, useExplicitSteering } from "./advanced-product-fixture.mjs";
 import { answer, modelTurn, postFiles } from "./advanced-product-native-fixture.mjs";
 import { officeApproval, officeProduct, pdfPageHash, renderOffice, runOffice } from "./advanced-product-office-fixture.mjs";
 import { finish, pendingAction } from "./advanced-sdk-fixture.mjs";
@@ -311,6 +311,7 @@ test("HX-39 failed workbook generation leaves successful files accessible and on
         charges: [{ category: "Supplies", amount: 80 }, { category: "People", amount: 120 }] }) },
     ]);
     const { page } = await open(`HX-39-${byCategory ? "detail" : "total"}`, `/#bot/${setup.bot.id}/${task.conversation.id}`);
+    await useExplicitSteering(page);
     const approve = (name) => approvalCard(page).filter({ hasText: name }).getByRole("button", { name: "Allow once" }).click();
     for (const name of ["briefing-v1.pptx", "manager-note.md", "workbook.xlsx"]) await approve(name);
     const choice = page.getByRole("region", { name: "Your answer is needed" }).getByRole("button", { name: "Retry workbook", exact: true });

@@ -1,4 +1,4 @@
-export { parseChatCommand, type ConversationControl, type ReplyOptions } from "@hyperbot/contracts";
+export type { ConversationControl, ReplyOptions } from "@hyperbot/contracts";
 import type { LocalHarness, LocalHarnessCheck, ChatArchive, McpCalls, LocationInput, SavedLocation } from "@hyperbot/contracts";
 import type { VaultInput, VaultMetadata, VaultRevision, OwnerMemory, OwnerMemoryEdit } from "@hyperbot/contracts";
 import { isTerminal, parseApplicationOrigin, type Bot, type BotEdit, type Conversation, type HyperbotHealth, type Memory, type MemoryEdit, type MemoryRevision,

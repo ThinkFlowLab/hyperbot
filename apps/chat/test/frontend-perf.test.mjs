@@ -427,7 +427,7 @@ test("initial load defers modal/sheet JS modules until opened and thread switche
   assert.equal(loadedJs.has("/settings.js"), true, "expected /settings.js to load on demand when opening Bot settings");
 });
 
-test("group chat incrementally patches .room-turn nodes, highlights new mentions, and caches completed group artifacts & inspector data", { timeout: 45_000 }, async (t) => {
+test("group chat incrementally patches .room-turn nodes, keeps prose separate from recipients, and caches completed group artifacts & inspector data", { timeout: 45_000 }, async (t) => {
   const finish = Promise.withResolvers();
   const report = "**报告** @Beta " + "证据".repeat(6100);
   const token = "perf-r3-token";
@@ -513,8 +513,8 @@ test("group chat incrementally patches .room-turn nodes, highlights new mentions
     };
   });
   assert.equal(groupCheck.preserved, true, "expected unchanged .room-turn DOM node to be preserved during group streaming/updates");
-  assert.equal(groupCheck.delivery, "mention");
-  assert.equal(groupCheck.mentionText, "@Beta", "expected @Beta mention to be highlighted in newly added group reply");
+  assert.equal(groupCheck.delivery, undefined);
+  assert.equal(groupCheck.mentionText, null, "plain text must not produce a recipient badge");
 
   // Completing a handoff must not force a full redraw for every subsequent message.
   const handoff = await sdk.postGroupMessage(group.id, {

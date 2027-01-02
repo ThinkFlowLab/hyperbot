@@ -241,21 +241,31 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse(job.get("continue-on-error"))
         step, *evidence = gate["steps"]
         self.assertIn("verify_l2_skips.py", evidence[-1]["run"])
+        report = jobs["base-report"]
+        upload, = [s for s in report["steps"] if s.get("id") == "report"]
+        self.assertTrue(upload["with"]["overwrite"])
+        self.assertEqual(report["outputs"]["report-id"], "${{ steps.report.outputs.artifact-id }}")
+        download, = [s["with"] for s in evidence if s.get("with", {}).get("path") == "evidence/base-test-results"]
+        self.assertEqual(download["artifact-ids"], "${{ needs.base-report.outputs.report-id }}")
+        self.assertTrue(download["merge-multiple"])
         for check in evidence:
             self.assertEqual(check["if"], "needs.base-report.result == 'success'")
             self.assertFalse(check.get("continue-on-error"))
+        env = dict.fromkeys(("STATIC", "REDLINES", "BASE", "REPORT", "DESKTOPS", "REFERENCE", "SANDBOX"), "success")
+        env.update(FULL_CI="true", GITHUB_STEP_SUMMARY="/dev/null", REPORT_ID="")
+        self.assertNotEqual(subprocess.run(["bash", "-ec", step["run"]], env=env).returncode, 0)
         result_keys = ("STATIC", "REDLINES", "BASE", "REPORT", "DESKTOPS", "REFERENCE", "SANDBOX")
         # Full mode (merge_group, push, workflow_call, or PR with full-ci label): every L0-L3 job must succeed.
         for status in ("success", "failure", "skipped", "cancelled"):
             for key in result_keys:
                 env = dict.fromkeys(result_keys, "success")
-                env.update({"EVENT_NAME": "merge_group", "FULL_CI": "true", key: status, "GITHUB_STEP_SUMMARY": "/dev/null"})
+                env.update({"EVENT_NAME": "merge_group", "FULL_CI": "true", "REPORT_ID": "42", key: status, "GITHUB_STEP_SUMMARY": "/dev/null"})
                 result = subprocess.run(["bash", "-ec", step["run"]], env=env)
                 self.assertEqual(result.returncode == 0, status == "success", ("full", key, status))
         # Fast PR mode (pull_request without full-ci label): L0-L1 must succeed; L2-L3 may be skipped but never failed/cancelled.
         for status in ("success", "failure", "skipped", "cancelled"):
             for key in result_keys:
-                env = {"EVENT_NAME": "pull_request", "FULL_CI": "false", "STATIC": "success", "REDLINES": "success",
+                env = {"EVENT_NAME": "pull_request", "FULL_CI": "false", "REPORT_ID": "42", "STATIC": "success", "REDLINES": "success",
                        "BASE": "skipped", "REPORT": "skipped", "DESKTOPS": "skipped", "REFERENCE": "skipped", "SANDBOX": "skipped",
                        "GITHUB_STEP_SUMMARY": "/dev/null"}
                 env[key] = status

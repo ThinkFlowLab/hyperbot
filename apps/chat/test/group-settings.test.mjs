@@ -76,6 +76,8 @@ test("group settings sync renames, restrict edits to the owner and isolate decis
   const updated = "Design & Research";
   await name.fill("  " + updated + " ");
   await name.press("Enter");
+  // The rename event can update both headings before the PATCH response normalizes the owner's input.
+  await page.locator("#group-profile output").filter({ hasText: "Saved" }).waitFor();
   for (const p of [page, viewer]) {
     await p.locator(".workspace-name h1").filter({ hasText: updated }).waitFor();
     await p.locator("#nav-items").getByText(updated, { exact: true }).first().waitFor();

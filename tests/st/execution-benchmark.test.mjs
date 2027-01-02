@@ -103,6 +103,16 @@ test("repository preflight uses only public inputs and distinguishes Git failure
     }
     assert.match(turns[1].prompt, /intermediate_filename[\s\S]*source_artifact_id/);
   }
+  const commands = [];
+  const controls = await repositoryCases({ async run({ code }) {
+    commands.push(code);
+    return commands.length === 1 ? { exitCode: 43 } : { exitCode: 0, stdout: "59 passed" };
+  } }, directory);
+  const sympy = controls.find(c => c.id === "sympy-13878").turns[1];
+  assert.equal(await sympy.judgePatch(Buffer.alloc(0), undefined, true), "regression_failed");
+  assert.match(commands[0], /-k test_laplace/);
+  assert.equal(await sympy.judgePatch(Buffer.from("patch")), "pass");
+  assert.doesNotMatch(commands[1], / -k /);
   const { preflight, judgePatch } = cases[0].turns[1];
   assert.deepEqual(await preflight(Buffer.alloc(0)), { status: "empty" });
   const patch = Buffer.from("patch");
