@@ -3,7 +3,7 @@ import { dismissNavigationMenu, navigationMenu, showNavigationMenu } from "./nav
 import type { AppConnection, ActionInboxEvent, ActionInboxSnapshot, ActionRequest, Artifact, ArtifactReference, Bot, ExpiredApprovalSummary, Conversation, ConversationPage, ConversationRunSnapshot, ConversationSearchHit, Group, GroupChatPage, GroupDispatch,
   GroupDeliveryEvent, GroupEvent, GroupMember, GroupMembershipEvent, GroupSettings, GroupSettingsEvent, GroupMessage, GroupRunContext, LocalHarness, LocalUser, Message, MessageDispatch, MessageQuote, ResultDelivery, Run,
   RunSummary, ScheduleOccurrence, TrajectoryRun, WebhookCreation } from "@hyperbot/contracts";
-import { parseChatCommand, groupAddresses, roomMember, hostExecutionInputLimit } from "@hyperbot/contracts";
+import { groupAddresses, hostExecutionInputLimit } from "@hyperbot/contracts";
 import { actionCard, artifactLink, artifactPreviewButton, artifactThumbnail, expiredApprovalCard, failure, failureStageName, openArtifactPreview,
   uploadAttachments } from "@hyperbot/local-app/actions";
 import { groupPreview, navIcon } from "./navigation.js";
@@ -66,7 +66,6 @@ type Thread = Selection & {
   lastPreviewFlush: number;
   lastRenderedPreview: Map<string, string>;
   renderedTurns: Map<string, string>;
-  renderedMentionKey?: string;
 };
 
 const root = $("#app");
@@ -114,7 +113,6 @@ function invalidateRunArtifactsCache(runId: string) {
     if (key.includes(`:${runId}:`)) runArtifactsCache.delete(key);
   }
 }
-let mentionRegexCache: { key: string; pattern: RegExp } | undefined;
 let pendingOldEvents: EventFeed | undefined;
 let inboxVersion = 0;
 let generation = 0;
@@ -1130,6 +1128,7 @@ function drawWorkspace(current: Thread) {
         <div id="mention-controls"></div></div>
         <div class="actions">
           <button type="submit" id="steer-message" hidden title="Adjust the current task at its next step">Steer</button>
+          <button type="button" id="task-status" data-cmd="task-status" hidden>Status</button>
           <button type="button" id="stop-message" data-cmd="cancel" aria-label="Stop task" title="Stop task" hidden></button>
           <button class="primary" id="send-message" type="submit" disabled><span>Send</span> <span aria-hidden="true">↑</span></button>
         </div>
@@ -1508,11 +1507,14 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
     highlight(0);
   }
   function refresh(event: Event) {
-    if (event instanceof InputEvent && event.isComposing) return close();
-    const prefix = field.value.slice(0, field.selectionStart);
-    const token = /(?:^|[\s，、,：:。！？])[@＠]([^\s@＠]*)$/u.exec(prefix);
-    if (!token) return close();
-    show(token[1]!.toLowerCase(), prefix.length - token[1]!.length - 1);
+    if (!(event instanceof InputEvent) || event.isComposing || event.inputType !== "insertText") return close();
+    const end = field.selectionStart;
+    if (event.data === "@" || event.data === "＠") {
+      if (end === 1 || !field.value.charAt(end - 2).trim()) return show("", end - 1);
+      return close();
+    }
+    if (!current.refreshMentionChoices || start === undefined || end <= start || !event.data?.trim()) return close();
+    show(field.value.slice(start + 1, end).toLowerCase(), start);
   }
   trigger.onmousedown = e => e.preventDefault();
   trigger.onclick = () => {
@@ -1536,7 +1538,7 @@ function mentionPicker(current: Thread, field: HTMLTextAreaElement) {
       return false;
     }
     if (key === "ArrowDown" || key === "ArrowUp") highlight(active + (key === "ArrowDown" ? 1 : -1));
-    else if (key === "Enter" || key === "Tab") select(active);
+    else if (key === "Tab" || (key === "Enter" && start === undefined)) select(active);
     else if (key === "Escape") close();
     else {
       if (["Home", "End", "ArrowLeft", "ArrowRight"].includes(key)) close();
@@ -1647,6 +1649,10 @@ function updateSendButton(current: Thread) {
   const plan = current.kind === "group" ? previewGroupPlan(current, trimmed) : undefined;
   const empty = !trimmed && !current.references.size && !current.quote && !current.handoff;
   const target = empty && !field.disabled ? composerStopTarget(current) : undefined;
+  const status = $<HTMLButtonElement>("#task-status", composer);
+  const statusHidden = !target || current.kind !== "bot";
+  if (status.hidden !== statusHidden) status.hidden = statusHidden;
+  if (target && status.dataset.id !== target.id) status.dataset.id = target.id;
   const stopHidden = !target;
   if (stop.hidden !== stopHidden) stop.hidden = stopHidden;
   if (target) {
@@ -1664,9 +1670,9 @@ function updateSendButton(current: Thread) {
   const steerBaseHidden = !!groupBlocked || !active || hasHarnessTarget || !has("run-steering") || !has("message-quotes") || !!current.quote
     || !!current.references.size || !!current.handoff || current.mentions.size > 1;
   const answering = current.kind === "bot" && sendsImmediately() && !steerBaseHidden && composerQuestion(current);
-  const placeholder = answering ? "Answer the question · /status · /stop" : steerBaseHidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
-    : singleGroupSpeaker(current) ? "Enter to steer · @ another Bot to switch" : current.kind === "bot"
-      ? "Steer this task · /status · /stop" : "Steer this task or send a follow-up";
+  const placeholder = answering ? "Answer the question" : steerBaseHidden ? current.kind === "bot" ? "Message " + current.name : "Message the group"
+    : singleGroupSpeaker(current) ? "Enter to steer · Select another Bot to switch" : current.kind === "bot"
+      ? "Steer this task" : "Steer this task or send a follow-up";
   if (field.placeholder !== placeholder) field.placeholder = placeholder;
   const sendDisabled = !!plan?.blocked || field.disabled
     || composer.getAttribute("aria-busy") === "true" || (!trimmed && !current.references.size);
@@ -1748,18 +1754,14 @@ async function send(current: Thread, steerIfActive: boolean, answerToActionId?: 
   // The composer stays editable during a POST. Only clear the audience we sent.
   const sentAudience = (mentions: string[], handoff: string, mode?: ReplyMode) => mode === draftMode && handoff === (handoffBotId ?? "")
     && mentions.length === selected.length && mentions.every((id, i) => selected[i] === id);
-  const control = current.kind === "bot" && steerIfActive && !replyToMessageId && !artifactIds.length
-    ? parseChatCommand(input) : undefined;
-  const pending = await pendingDispatches.prepare([overview.user.id, draftId(current), input, ...(control ? [control] : []),
+  const pending = await pendingDispatches.prepare([overview.user.id, draftId(current), input,
     mentionedBotIds, handoffBotId, replyToMessageId, ...(replyMode ? [replyMode] : []), [...artifactIds].sort(), ...(steerIfActive ? ["steer"] : []), ...(answerToActionId !== undefined ? [answerToActionId] : [])]);
   if (current !== thread) return;
   const { key } = pending;
   if (current.kind === "bot" && current.conversationId) {
     const path = `/api/conversations/${segment(current.conversationId)}`;
     if (has("message-quotes")) {
-      const { message, runs, steering, reply } = await api<MessageDispatch>(`${path}/dispatch`, control
-        ? { input: "", key, control, answerToActionId }
-        : { input, key, replyToMessageId, artifactIds, steerIfActive, answerToActionId });
+      const { message, runs, steering, reply } = await api<MessageDispatch>(`${path}/dispatch`, { input, key, replyToMessageId, artifactIds, steerIfActive, answerToActionId });
       loadDispatch(current, message, runs, reply);
       if (steering) notice("Added to the current task.");
     } else {
@@ -2572,7 +2574,6 @@ function flushOutputPreviews(current: Thread) {
       const text = preview.querySelector<HTMLElement>("[data-stream-output]");
       if (text) {
         updateStreamPreview(text, raw);
-        if (current.kind === "group") highlightMentions(text, current.members);
       }
       const nextHidden = !raw;
       if (preview.hidden !== nextHidden) preview.hidden = nextHidden;
@@ -2769,17 +2770,12 @@ function drawLog(current: Thread, forceScroll = false) {
       <button type="button" data-cmd="clear-located">Back to latest messages</button></div>
     ${renderGroup(current, located)}</section>` : "";
   const groupEntries = current.kind === "group" && !context ? renderGroupEntries(current) : undefined;
-  const mentionKey = current.kind === "group"
-    ? current.members.filter(m => m.kind === "bot").map(m => m.name.trim()).filter(Boolean).sort().join("\0")
-    : "";
   const existingInner = log.firstElementChild?.classList.contains("log-inner") ? log.firstElementChild as HTMLElement : null;
   const canPatchPrivate = !!(privateEntries && privateEntries.length > 0 && !context && existingInner
     && existingInner.querySelector(":scope > article.turn[data-run-anchor]"));
   const canPatchGroup = !!(groupEntries && groupEntries.length > 0 && existingInner
     && existingInner.querySelector(":scope > article.room-turn[data-room-turn]"));
   const patchEntries = canPatchPrivate ? privateEntries : canPatchGroup ? groupEntries : undefined;
-  let patchedGroup = false;
-  const dirtyGroupNodes: HTMLElement[] = [];
   if (patchEntries && existingInner) {
     const attrName = canPatchPrivate ? "runAnchor" : "roomTurn";
     let olderBtn = existingInner.querySelector<HTMLButtonElement>(":scope > button.older");
@@ -2822,7 +2818,6 @@ function drawLog(current: Thread, forceScroll = false) {
         tpl.innerHTML = html;
         node = tpl.content.firstElementChild as HTMLElement;
         current.renderedTurns.set(key, html);
-        if (canPatchGroup) dirtyGroupNodes.push(node);
         if (prevNode) {
           prevNode.replaceWith(node);
           if (cursor === prevNode) cursor = node;
@@ -2831,7 +2826,6 @@ function drawLog(current: Thread, forceScroll = false) {
       if (node !== cursor) existingInner.insertBefore(node, cursor);
       cursor = node.nextSibling;
     }
-    patchedGroup = canPatchGroup;
   } else {
     current.renderedTurns.clear();
     const recent = privateEntries
@@ -2841,14 +2835,6 @@ function drawLog(current: Thread, forceScroll = false) {
         : renderGroup(current);
     log.innerHTML = `<div class="log-inner">${context}${current.before ? '<button class="older" type="button" data-cmd="older">Load earlier messages</button>' : ""}
     ${recent || conversationStarters(current)}</div>`;
-  }
-  if (current.kind === "group") {
-    if (!patchedGroup || current.renderedMentionKey !== mentionKey) {
-      highlightMentions(log, current.members);
-    } else {
-      for (const node of dirtyGroupNodes) highlightMentions(node, current.members);
-    }
-    current.renderedMentionKey = mentionKey;
   }
   if (expandedSources.size > 0 || focusedDetails) {
     for (const node of log.querySelectorAll<HTMLDetailsElement>("details[data-sources]")) {
@@ -3029,56 +3015,8 @@ function renderPrivateEntries(current: Thread): { key: string; html: string }[] 
   });
 }
 
-function highlightMentions(root: HTMLElement, members: GroupMember[]) {
-  const names = members.filter(m => m.kind === "bot").map(m => m.name.trim()).filter(Boolean)
-    .sort((a, b) => b.length - a.length);
-  if (!names.length) return;
-  const key = names.join("\0");
-  let pattern: RegExp;
-  if (mentionRegexCache?.key === key) {
-    pattern = mentionRegexCache.pattern;
-  } else {
-    const escaped = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    pattern = new RegExp(String.raw`(?<![\w@＠./])[@＠](?:${escaped.join("|")})(?![\p{L}\p{N}_-]|\.[\w])`, "giu");
-    mentionRegexCache = { key, pattern };
-  }
-  const blocks = root.matches(".message-text") ? [root] : root.querySelectorAll<HTMLElement>(".message-text");
-  for (const block of blocks) {
-    // Mention spans would split the text node used for incremental appends.
-    if (block.hasAttribute("data-plain-preview")) continue;
-    if (!/[@＠]/.test(block.textContent ?? "")) continue;
-    const sent = block.dataset.relayIds;
-    const recipients: string[] | undefined = sent ? JSON.parse(sent) : undefined;
-    const bots = recipients && members.filter(m => m.kind === "bot");
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    const nodes: Text[] = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-    for (const node of nodes) {
-      if (node.parentElement?.closest("a, code, pre, blockquote, .mentioned")) continue;
-      const parts: (string | HTMLElement)[] = [];
-      let start = 0;
-      for (const match of node.data.matchAll(pattern)) {
-        const tag = document.createElement("span");
-        tag.className = "mentioned";
-        tag.textContent = match[0];
-        if (bots && recipients) {
-          const bot = roomMember(bots, match[0].slice(1));
-          const assigned = bot && recipients.includes(bot.id);
-          tag.dataset.delivery = assigned ? "assigned" : "mention";
-          tag.title = assigned ? "Task assigned" : "Mention only · no linked task";
-        }
-        parts.push(node.data.slice(start, match.index), tag);
-        start = match.index + match[0].length;
-      }
-      if (parts.length) node.replaceWith(...parts, node.data.slice(start));
-    }
-  }
-}
-
 function recipientLabel(message: Message | GroupMessage) {
-  const typed = message.authorKind === "user" && message.mentionedBotIds.length && /[@＠]/u.test(message.text) && thread
-    ? new Set(groupAddresses(message.text, thread.members.filter(m => m.kind === "bot"), "user", true)) : undefined;
-  const names = message.mentionedBotIds.filter(id => !typed?.has(id)).map(id => "@" + nameOf(id));
+  const names = message.mentionedBotIds.map(id => "@" + nameOf(id));
   if (!names.length) return "";
   const label = names.join(" ");
   if (names.length <= 3 && label.length <= 48) return `<span class="mentioned">${h(label)}</span> `;
@@ -3158,8 +3096,6 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
     const earlier = message.authorKind === "bot" && latestRequest && reference && reference.messageId !== latestRequest;
     const quote = message.authorKind === "bot" && reference?.messageId === precedingRequest ? undefined : reference;
     const receivers = relays.get(message.id) ?? [];
-    const relayIds = message.authorKind === "bot" && /[@＠]/u.test(message.text)
-      ? ` data-relay-ids="${h(JSON.stringify(receivers.map(r => r.botId)))}"` : "";
     const receipt = receivers.map(r => {
       const status = replies.has(r.id) ? "Replied" : r.state === "succeeded" ? "Completed" : labels[r.state];
       return `<span>→ ${h(nameOf(r.botId))} · ${h(status)}</span>`;
@@ -3185,7 +3121,7 @@ function renderGroupEntries(current: Thread, messages: Iterable<Message | GroupM
           ${summary ? "<span>Team summary</span>" : message.authorKind === "bot" ? "<span>Bot</span>" : message.authorSubjectKind ? "<span>Service principal</span>" : ""}
           ${earlier ? '<span class="earlier-request">Earlier request</span>' : ""}${timestamp}</div>`}
         ${renderQuote(current, quote)}
-        ${message.text || shownText(message, "") ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}"${relayIds}>${recipientLabel(message)}${message.authorKind === "bot" ? renderMarkdown(shownText(message, message.text)) : h(shownText(message, message.text))}</div>` : ""}
+        ${message.text || shownText(message, "") ? `<div class="message-text${message.authorKind === "bot" ? " markdown" : ""}">${recipientLabel(message)}${message.authorKind === "bot" ? renderMarkdown(shownText(message, message.text)) : h(shownText(message, message.text))}</div>` : ""}
         ${message.artifacts?.map((file) => fileLink(file, has("group-artifacts"))).join("") ?? ""}
         ${files?.filter(file => !message.artifacts?.some(ref => ref.id === file.id))
           .map(file => groupFileLink(file, owned, pending)).join("") ?? ""}
@@ -3803,13 +3739,12 @@ async function perform(button: HTMLButtonElement) {
       field.setSelectionRange(field.value.length, field.value.length);
       return;
     }
-    case "pick-mentions": {
-      if (current?.kind !== "group") return;
-      const field = $<HTMLTextAreaElement>("#message-text");
-      field.focus();
-      const prefix = field.value.slice(0, field.selectionStart);
-      field.setRangeText(prefix && !/\s$/.test(prefix) ? " @" : "@", field.selectionStart, field.selectionStart, "end");
-      field.dispatchEvent(new Event("input"));
+    case "pick-mentions":
+      if (current?.kind === "group") $("#mention-bot").click();
+      return;
+    case "task-status": {
+      const run = await api<Run>(`/api/runs/${segment(id)}`);
+      if (thread === current) notice(`Task · ${labels[run.state]}`);
       return;
     }
     case "inbox": return showInbox();

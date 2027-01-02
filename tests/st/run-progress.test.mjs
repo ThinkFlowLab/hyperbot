@@ -144,6 +144,29 @@ test("per-turn progress uses the configured interval and honors both off switche
   assert.deepEqual(visibleAt(90000), [true, true, true, false, false]);
 });
 
+test("a short check-in wakes on its own deadline between idle queue polls", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const store = new Store(":memory:");
+  const bot = store.createBot("Worker", "Work steadily.");
+  const chat = store.createConversation(bot.id, localAdmin.userId);
+  const session = createExecutionSession({
+    store, runtime: {}, compressor: new RecentTurns(), memories: store.memories, retriever: stubRetriever,
+    clock: () => Date.now(), progressPolicy: { checkinIntervalMs: 90000 },
+  });
+  t.after(async () => { await session.close(); store.close(); });
+  const { run } = store.enqueue(bot.id, chat.id, "Calculate", chat.id, localAdmin,
+    { replyOptions: { progress: { checkinIntervalMs: 5000 } } });
+  assert.equal(store.claim().id, run.id);
+  t.mock.timers.tick(4800);
+  session.queue.emitProgressCheckins();
+  t.mock.timers.tick(199);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store.getRun(run.id).progressUpdates, undefined);
+  t.mock.timers.tick(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(store.getRun(run.id).progressUpdates?.map(item => item.kind), ["checkin"]);
+});
+
 test("periodic check-ins fire during running and waiting_child, and stop on cancel", async (t) => {
   const dir = await testDirectory(t, "run-progress-checkin-");
   const store = new Store(join(dir, "state.sqlite"));
