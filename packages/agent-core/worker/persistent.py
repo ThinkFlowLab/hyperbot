@@ -1039,7 +1039,7 @@ async def invocation_events(events, binding):
 
 
 async def run_persistent(request, spec, query, grant, progress, accepts_images, control,
-                         previous_execution_id=None, replies=None, legacy_spec=None, *, cooldown=None):
+                         previous_execution_id=None, replies=None, legacy_spec=None, *, connector_publication=None, cooldown=None):
     execution = ExecutionContext(
         namespace_id="hyperbot", agent_id=request.bot.id, session_id=grant.sessionId or request.runId, request_id=request.runId,
         execution_id=grant.executionId, source_ref=request.runId, principal_ref=grant.principalId,
@@ -1058,12 +1058,27 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
         confirmation = None
         if previous_execution_id is not None:
             calls, spec = await paused_tools(window, execution.session_id, request.runId, spec, previous_execution_id, legacy_spec)
-            host.spec = spec
-            execution = replace(execution, config_fingerprint=spec.fingerprint())
             by_interrupt = {reply.interruptId: reply for reply in replies}
             if len(by_interrupt) != len(replies) or set(by_interrupt) != {call["interruptId"] for call in calls}:
                 raise CheckpointUnavailable()
             results = {call["callId"]: by_interrupt[call["interruptId"]] for call in calls}
+            if connector_publication is not None:
+                if not any(call["name"] == "request_connector" and results[call["callId"]].ok
+                           and results[call["callId"]].content.splitlines()[:1] == ["Connected"] for call in calls):
+                    raise CheckpointUnavailable()
+                # The original publication was checked above. Translate only
+                # this checkpoint read, keeping all pending call IDs intact.
+                key = f"pa:{spec.card.id}:{execution.session_id}:state"
+                raw = await window.get(key, restore_images=False)
+                state = json.loads(raw)
+                if state["ending"]["spec_fingerprint"] != spec.fingerprint():
+                    raise CheckpointUnavailable()
+                spec = connector_publication
+                state["ending"]["spec_fingerprint"] = spec.fingerprint()
+                original = window.resume_state[1] if window.resume_state else raw
+                window.resume_state = (key, original, json.dumps(state, ensure_ascii=False, separators=(",", ":")))
+            host.spec = spec
+            execution = replace(execution, config_fingerprint=spec.fingerprint())
             confirmation = ConfirmReply(responses=tuple(
                 PermissionResponse(tool_call_id=call_id, choice="approve" if result.ok else "reject")
                 for call_id, result in results.items()))

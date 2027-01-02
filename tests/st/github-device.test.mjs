@@ -93,7 +93,14 @@ if (args[0] === "auth") {
         if (!tools?.some(t => t.name === action.name)) return { protocol: 1, runId, output: "Unavailable" };
         return { protocol: 1, runId, continuation: "fixture", tools: [{ ...action, interruptId: "pr", callId: "get" }] };
       },
-      async resume(runId, _, replies) { return { protocol: 1, runId, output: replies[0].content }; },
+      async resume(runId, _, replies) {
+        if (replies[0].content.startsWith("Connected")) {
+          return { protocol: 1, runId, continuation: "new-account", tools: [
+            { name: "GITHUB_NATIVE_LIST_REPOSITORIES", parameters: {}, interruptId: "list", callId: "list" },
+          ] };
+        }
+        return { protocol: 1, runId, output: replies[0].content };
+      },
     } });
   t.after(() => app.close());
   const base = await app.listen({ port: 0, host: "127.0.0.1" });
@@ -112,6 +119,12 @@ if (args[0] === "auth") {
   await client.cancelConnectionLink(cancelled.id);
   assert.equal((await client.connectionLinkStatus(cancelled.id)).status, "expired");
   assert.deepEqual(await client.listConnections(), []);
+  action = { name: "request_connector", parameters: { toolkit } };
+  const pendingLink = await client.sendMessage(conversation.id, "Connect and list repositories", randomUUID());
+  let connectAction;
+  const deadline = AbortSignal.timeout(30_000);
+  while (!(connectAction = (await client.listActions(pendingLink.id))[0])) await sleep(25, undefined, { signal: deadline });
+  await assert.rejects(client.resolveAction(connectAction.id, { decision: "answer", text: "Connected" }), { status: 409 });
   const link = await client.connectToolkit(toolkit);
   assert.equal(link.url, "https://github.com/login/device");
   assert.equal(link.deviceCode, "AAAA-BBBB");
@@ -123,6 +136,9 @@ if (args[0] === "auth") {
   const signal = AbortSignal.timeout(30000);
   while ((status = await client.connectionLinkStatus(link.id)).status === "pending") await sleep(25, undefined, { signal });
   assert.equal(status.status, "active");
+  await client.resolveAction(connectAction.id, { decision: "answer", text: "Connected" });
+  const resumed = await client.waitForRun(pendingLink.id, undefined, signal);
+  assert.deepEqual(JSON.parse(resumed.output).repositories, [{ full_name: repository, private: true }]);
   const id = status.connectionId;
   await assert.rejects(client.connectToolkit(toolkit), { status: 409 });
   await assert.rejects(other.revokeConnection(id), { status: 404 });

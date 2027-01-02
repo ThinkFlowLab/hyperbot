@@ -938,6 +938,7 @@ export interface NativeToolResume {
   request: ExecutionRequest;
   agentHost: AgentHostGrant;
   previousExecutionId: string;
+  connectorTools?: ToolDefinition[];
 }
 
 export type ExecutionResult = {
