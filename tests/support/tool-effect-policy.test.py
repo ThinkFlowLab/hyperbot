@@ -108,6 +108,21 @@ class BatchReadTests(unittest.TestCase):
         self.assertIsNone(notice([pages[0], read_evidence.UserMessage(content="new"), hit], "run"))
         self.assertIsNone(notice([pages[0], hit], "other"))
 
+    def test_history_reordering_and_subsets_do_not_reset_progress(self):
+        def page(*excerpts):
+            turns = [{"id": key, "input": text} for key, text in excerpts]
+            return read_evidence.read_receipt_message("run", "search_sessions", "id", True,
+                                                      json.dumps({"turns": turns}))
+        a, b = ("a", "sensitive excerpt"), ("b", "second")
+        history = [page(a, b), page(b, a), page(a)]
+        notice = read_evidence.read_progress_notice
+        self.assertIn("no evidence", notice(history, "run", prompt_milestone=True).content)
+        self.assertNotIn(a[1], json.dumps(history[0].metadata))
+        history.append(page(("a", "different excerpt"), b))
+        self.assertIsNone(notice(history, "run", prompt_milestone=True))
+        history.append(page(("c", "third")))
+        self.assertIn("report_progress", notice(history, "run", prompt_milestone=True).content)
+
     def test_attachment_search_miss_is_not_a_new_page(self):
         miss = '{"status":"not_found","message":"No match"}'
         self.assertEqual(read_evidence.classify_receipt(True, miss, "read_artifact"), ("empty", None))

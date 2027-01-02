@@ -149,6 +149,11 @@ test("cold private routes size history before catalog UI access and preserve a s
   const lookup = await client.createConversation(bot.id);
   const search = await client.sendMessage(lookup.id, "Find the sample", randomUUID());
   assert.equal((await client.waitForRun(search.id, undefined, t.signal)).state, "succeeded");
+  const loaded = calls.find(call => call.messages.at(-1)?.tool_call_id === "load");
+  const schema = loaded.tools.find(t => t.function.name === "search_sessions").function;
+  assert.ok(schema.parameters.properties.around);
+  assert.ok(schema.description.length > 0);
+  assert.ok(!loaded.messages.at(-1).content.includes(schema.description));
   assert.equal(calls.at(-1).messages.at(-1).tool_call_id, "read");
 });
 

@@ -20,7 +20,10 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
   }
   const first = seed(old, "My bicycle, a blue bicycle, was bought in May. 自行车通勤。");
   const secret = seed(other, "My bicycle is private.");
-  for (let i = 0; i < 16; ++i) seed(recent, "Bicycle ride " + i);
+  const before = seed(recent, "The award ceremony was in April.");
+  const anchor = seed(recent, "Bicycle ride 0");
+  const after = seed(recent, "I won it in the final week.");
+  for (let i = 1; i < 16; ++i) seed(recent, "Bicycle ride " + i);
   const early = seed(chat(bot.id), "Marigold 花园");
   for (let i = 0; i < 125; ++i) seed(recent, "Marigold 花园 " + i);
   const { run } = store.enqueue(bot.id, chat(bot.id).id, "Which bike?", randomUUID(), localAdmin);
@@ -35,6 +38,16 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
     const tool = offered.find(x => x.binding === name);
     return JSON.parse((await provider.execute(tool, args, { runId: run.id, signal: new AbortController().signal })).content);
   }
+  const around = { session: recent.id, around: anchor, limit: 2 };
+  assert.ok(offered.find(x => x.binding === "search_sessions").definition.parameters.properties.around);
+  assert.ok(!(await call({ session: recent.id })).turns.some(t => t.id === anchor));
+  const neighbors = await call(around);
+  assert.deepEqual(neighbors.turns.map(t => t.id), [anchor, before]);
+  assert.equal(neighbors.next_offset, 2);
+  assert.equal((await call({ ...around, offset: neighbors.next_offset })).turns[0].id, after);
+  for (const bad of [{ around: anchor }, { ...around, session: old.id }, { ...around, around: secret },
+    { ...around, query: "ride" }, { ...around, scope: "current" }, { ...around, until: "2020-01-01" }])
+    assert.deepEqual((await call(bad)).turns, []);
   const query = "bicycle";
   const page = await call({ query });
   for (const q of ["Marigold", "花园"]) {
@@ -70,6 +83,7 @@ test("private history surfaces older sessions, scopes follow-ups and rechecks ac
   store.setMemoryEnabled(bot.id, false);
   assert.deepEqual(provider.definitions(scope), []);
   assert.deepEqual((await call(next)).turns, []);
+  assert.deepEqual((await call({ ...around, offset: 2 })).turns, []);
   assert.deepEqual((await call({ id: first }, "read_session_turn")).turns, []);
 });
 

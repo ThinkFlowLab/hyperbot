@@ -730,3 +730,26 @@ though Agent Core already supplies a separate tool-free call at the limit.
 Exercise [the native continuation test](../../tests/st/run-continuation.test.mjs)
 with `node --test tests/st/run-continuation.test.mjs`. Require the final
 verification result to reach the answer and keep the same iteration cap.
+
+## Keep evidence useful after a partial read
+
+A continued task can spend its remaining turns reconstructing a result
+that previously fit inline. A cursor after the excerpt disappears when the
+checkpoint clips it. Check the prefix and reconstruct the original across
+a Unicode boundary with `node --test tests/unit/tool-results.test.mjs`.
+Keep explicit host limits and targeted reads intact.
+
+A private history search can return the same excerpts in a different
+order. Test reordered pages, subsets and changed excerpts with
+`.venv/bin/python tests/support/tool-effect-policy.test.py`. Check access
+again on a follow-up page with
+`node --test tests/unit/memory-history-search.test.mjs`.
+
+## Keep discovery receipts small when the schema is already loaded
+
+Adding a private history option exposed a duplicate description on a
+4,096-token route. The search receipt repeated text that Agent Core already
+sent in the next tool declaration. Run
+`node --test tests/st/model-history-window.test.mjs` and check that the
+loaded tool retains its description and parameters, the receipt stays
+compact, and the original tool completes after a cold restart.

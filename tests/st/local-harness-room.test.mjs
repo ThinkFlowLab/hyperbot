@@ -66,7 +66,7 @@ const all = { intent: "participate", confidence: "high", participation: "collect
 const replies = { Codex: "One", codex: "Two", Reviewer: "Three" };
 
 test("local group speakers follow the collective schedule and use isolated public routing", async t => {
-  const { ask, turns, bots } = await room(t);
+  const { ask, turns } = await room(t);
   assert.deepEqual(await ask("你们都回我一下", all, replies, [], "collaborate"), ["One", "Two", "Three"]);
   const [route, ...answers] = await turns();
   assert.doesNotMatch(JSON.stringify(route), /private-role|memories|files/);
