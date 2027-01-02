@@ -133,6 +133,34 @@ class BatchReadTests(unittest.TestCase):
         calls.append(action(4, "another", "changed"))
         self.assertIn("report_progress", notice(calls, "run", prompt_milestone=True).content)
 
+    def test_first_action_milestone_checks_scope_without_an_extra_turn(self):
+        def step(i):
+            return read_evidence.action_message("r", str(i), "private payload",
+                                                tool="workspace", arguments={"n": i})
+        def notice(messages):
+            return read_evidence.read_progress_notice(messages, "r", prompt_milestone=True)
+
+        calls = [step(i) for i in range(3)]
+        self.assertIsNone(notice(calls[:2]))
+        first = notice(calls)
+        self.assertIn("report_progress", first.content)
+        self.assertIn("reference time", first.content)
+        self.assertIn("exclusions", first.content)
+        self.assertNotIn("private payload", first.content)
+        self.assertIsNone(read_evidence.read_progress_notice(calls, "r"))
+        self.assertIsNone(notice(calls + [first, step(3)]))
+        follow = notice(calls + [first] + [step(i) for i in range(3, 7)])
+        self.assertIn("previous reminder", follow.content)
+        self.assertNotIn("reference time", follow.content)
+        reads = [read_evidence.read_receipt_message("r", "lookup", str(i), True, str(i))
+                 for i in range(3)]
+        self.assertNotIn("reference time", notice(reads).content)
+        pages = [read_evidence.action_message("r", str(i), "page", tool="read_tool_result",
+                                              arguments={"offset": i}) for i in range(3)]
+        self.assertNotIn("reference time", notice(pages).content)
+        self.assertIn("report_progress", notice(pages).content)
+        self.assertIn("focused query", notice([step(9), *pages]).content)
+
     def test_session_history_evidence_is_independent_of_page_hints(self):
         def lookup(i, turns, name="search_sessions"):
             return read_evidence.read_receipt_message("run", name, str(i), True,

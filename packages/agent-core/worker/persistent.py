@@ -244,6 +244,8 @@ class EvidenceFinalizationRail(DeepAgentRail):
                         "failed or uncertain actions from confirmed ones. For unfinished work, state the next "
                         "safe step, any blocker and the known inputs or reusable state needed to proceed. "
                         "Preserve exact non-sensitive variable names and what they contain. "
+                        "For partial searches, keep the scope, verified coverage and where to resume. "
+                        "Identify unverified assumptions separately. "
                         "Omit internal notes, credentials and tool transcripts.",
                 metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: "hyperbot_continuation_summary"}))
 
