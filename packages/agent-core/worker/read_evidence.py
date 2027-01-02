@@ -287,10 +287,10 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
         # Reuse the first action reminder. Lookup-only turns and later
         # reminders keep their existing timing and evidence requirements.
         scope = (
-            "Test a focused query before expanding a search. Keep only the relevant fields. "
-            "Before counting or changing a set, verify what counts as one item, the selection rule and exclusions. "
-            "Resolve relative dates from the target system's reference time. If the selection looks empty "
-            "or unexpectedly broad, verify the assumptions before proceeding. "
+            "Resolve relative dates from the target system's reference time. "
+            "Before counting or making bulk changes, check the unit, all conditions and exclusions. "
+            "Verify that each selected item qualifies. If a required field is missing, use a focused query "
+            "before acting. A search result alone does not establish a match. "
         ) if threshold == 3 and has_action else ""
         return UserMessage(
             content=follow_up + "If there is more work, call report_progress before the next step. "
