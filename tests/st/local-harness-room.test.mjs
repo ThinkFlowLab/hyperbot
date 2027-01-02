@@ -179,11 +179,12 @@ test("local group role labels follow eligible IDs and the active speaker", async
   assert.equal((await turns()).at(-1).turn.room.responsibility, null);
 });
 
-test("only explicit high-confidence silence may end an automatic local turn", async t => {
+test("local rooms can skip peer chat only with a valid high-confidence silent decision", async t => {
   const { ask, turns, bots } = await room(t);
   const quiet = { ...all, audience: "NONE", participation: "silent", intent: "log" };
   assert.deepEqual(await ask("For the archive only. Leave this unanswered.", quiet, replies), []);
   assert.equal((await turns()).length, 1);
+  assert.deepEqual(await ask("Sam and I have already booked the table.", { ...quiet, intent: "peer update" }, replies), []);
   assert.deepEqual(await ask("Question?", { ...quiet, confidence: "low" }, replies), ["One"]);
   assert.deepEqual(await ask("Continue", { ...quiet, botIds: [bots[0].id] }, replies), ["One"]);
   assert.deepEqual(await ask("Discuss this.", quiet, replies, [], "collaborate"), ["One"]);

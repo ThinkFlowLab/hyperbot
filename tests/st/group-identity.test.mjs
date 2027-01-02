@@ -357,6 +357,49 @@ test("the selector uses current public roles and can end a turn without a respon
   assert(choices[2].roster.every(m => !("label" in m)));
 });
 
+test("an automatic room can stay quiet through peer chat and answer the next open request", { timeout: 45000 }, async t => {
+  const decisions = [];
+  let replies = 0;
+  const { client } = await nativeProduct(t, body => {
+    const prompt = body.messages[0].content;
+    if (prompt.startsWith("Write a brief opening line")) return answer("");
+    if (prompt.startsWith("Choose the audience")) {
+      assert.equal(prompt, roomPrompts.ROOM_CHOICE);
+      const state = JSON.parse(body.messages.at(-1).content);
+      decisions.push(state);
+      const quiet = decisions.length === 1;
+      return answer(JSON.stringify({
+        intent: quiet ? "peer update" : "calculate", confidence: "high",
+        participation: quiet ? "silent" : "individual", audience: quiet ? "NONE" : "DEFAULT", botIds: [],
+      }));
+    }
+    replies++;
+    return answer("14:45");
+  });
+  const group = await client.createGroup("Planning");
+  for (const name of ["Planner", "Editor"]) {
+    const bot = await client.createBot(name, "Help when asked.");
+    await client.addGroupMember(group.id, "bot", bot.id);
+  }
+  const update = "小林已经订好下午三点的会议室了。";
+  const send = async (input, key = randomUUID()) => {
+    const { runs: [run] } = await client.postGroupMessage(group.id, { input }, key);
+    const result = await client.waitForRun(run.id, undefined, t.signal);
+    assert.equal(result.state, "succeeded", result.error);
+    return result;
+  };
+  const key = randomUUID();
+  const silent = await send(update, key);
+  assert.equal((await send(update, key)).id, silent.id);
+  assert.equal(replies, 0);
+  assert.deepEqual((await client.listGroupMessages(group.id)).map(m => m.text), [update]);
+  const question = "提前十五分钟到是几点？";
+  assert.equal((await send(question)).output, "14:45");
+  assert.deepEqual(decisions.map(d => d.new_message.text), [update, question]);
+  assert(decisions[1].history.some(m => m.text === update));
+  assert.equal(replies, 1);
+});
+
 test("text-only automatic turns can change speaker or stay silent without granting tools", { timeout: 45000 }, async t => {
   const choices = [], replies = [];
   const { client } = await nativeProduct(t, body => {
