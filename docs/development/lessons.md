@@ -874,6 +874,15 @@ preserve the command status. The [simulator regression](../../tests/support/offi
 checks a later file write and a deliberate nonzero exit on both sides of
 the byte limit. Run `python tests/support/official/test_schedule.py`.
 
+## Explain state that does not persist in a simulator
+
+Two AppWorld replays repeatedly failed to read notes and groups after a
+successful login. The Python interpreter retains variables, but AppWorld
+builds a new request header for each call. Describe that boundary in the
+adapter help. Keep task text, API arguments and scoring untouched. Run
+`python tests/support/official/test_schedule.py` to check the
+[adapter contract](../../tests/support/official/test_schedule.py).
+
 ## Account for the opening before reserving finalization
 
 In local replays of SWE-bench 15128 and 15957, the model spent one admission on
