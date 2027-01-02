@@ -2869,7 +2869,8 @@ export class Store implements MemoryStore {
     if (typeof roster !== "string") return [];
     const ids: unknown = JSON.parse(roster);
     if (!Array.isArray(ids) || ids.length > 7 || !ids.every(id => typeof id === "string")) return [];
-    return ids;
+    return ids.filter(id => members.some(m => m.id === id)
+      && this.handoffAllowed({ userId: run.ownerId, appId: run.appId }, run.groupId!, run.botId, id));
   }
 
   // Within the lease-checked host transaction, replace a provisional speaker

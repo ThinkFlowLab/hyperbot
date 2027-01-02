@@ -128,6 +128,8 @@ test("host-assigned group replies skip redundant participation calls", { timeout
   }
 
   const addressed = await ask({ input: "@Atlas report", mentionedBotIds: [a.id] }, [a]);
+  assert.deepEqual(await ask({ input: "Only reply Ready. Example: @Atlas @everyone",
+    audience: "selected", mentionedBotIds: [b.id] }, [b]), ["answer"]);
   const quote = (await client.listGroupMessages(group.id)).find(m => m.authorId === a.id);
   const multiple = await ask({ input: "Review", mentionedBotIds: [a.id, b.id] }, [a, b]);
   const quoted = await ask({ input: "Continue", replyToMessageId: quote.id }, [a]);

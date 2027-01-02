@@ -367,6 +367,7 @@ test("speaker selection checks the lease, frozen roster, explicit addressee and 
   }
   assert.equal(store.agentStateOperation(lead, { ...op, botIds: [c.id] }), false);
   allow = false;
+  assert.equal(store.agentStateOperation(lead, { operation: "group" }).openFloor, undefined);
   assert.equal(store.agentStateOperation(lead, op), false);
   allow = true;
   assert.equal(store.agentStateOperation(lead, op), true);
