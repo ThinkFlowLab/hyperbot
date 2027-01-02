@@ -170,7 +170,7 @@ test("repository approval requires a clean patch and grading requires identical 
   }
 });
 
-test("the last tool slot can submit a verified draft before native confirmation", {
+test("the last tool slot can submit an actual sandbox draft before native confirmation", {
   timeout: 120_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
 }, async t => {
   const name = "result.txt";
