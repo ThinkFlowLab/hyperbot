@@ -4974,6 +4974,14 @@ export class Store implements MemoryStore {
     return this.agentState.sessionId(run);
   }
 
+  saveConnectorPublication(run: ClaimedRun, snapshot: NativeAgentSnapshot) {
+    if (!this.hasNativePause(run, run.leaseId) || this.db.prepare(`
+      UPDATE agent_requests SET body = ?, tool_bindings = ? WHERE run_id = ? AND attempt = ?
+      AND EXISTS (SELECT 1 FROM run_leases WHERE run_id = ? AND id = ?)`)
+      .run(packSnapshot(JSON.stringify(snapshot.request)), JSON.stringify(snapshot.toolBindings),
+        run.id, run.attempt ?? 0, run.id, run.leaseId).changes !== 1) throw new InvalidAgentState();
+  }
+
   rememberNativeRequest(run: ClaimedRun, snapshot: NativeAgentSnapshot): NativeAgentSnapshot {
     return this.db.transaction(() => {
       const saved = this.nativeAgentSnapshot(run);

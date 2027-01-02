@@ -4023,6 +4023,13 @@
           "minLength": 1,
           "title": "Previousexecutionid",
           "type": "string"
+        },
+        "connectorTools": {
+          "items": {
+            "$ref": "#/$defs/ToolDefinition"
+          },
+          "title": "Connectortools",
+          "type": "array"
         }
       },
       "required": [

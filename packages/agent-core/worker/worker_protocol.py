@@ -411,6 +411,7 @@ class NativeToolResume(ProtocolModel):
     request: ExecutionRequest
     agentHost: AgentHostGrant
     previousExecutionId: str = Field(min_length=1, max_length=64)
+    connectorTools: list[ToolDefinition] = Field(default_factory=list)
 
 
 class Continuation(RunRequest):

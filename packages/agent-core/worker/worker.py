@@ -1054,11 +1054,21 @@ class JiuwenRuntime:
         native = request.persistent
         system, query = self.agent_inputs(native.request, bool(native.agentHost.groupId))
         try:
-            with tool_effect_scope(native.request):
-                return await run_persistent(native.request, self.native_spec(native.request, system, native.agentHost), query,
+            original = self.native_spec(native.request, system, native.agentHost)
+            expanded = native.request
+            publication = None
+            if native.connectorTools:
+                names = [tool.name for tool in (*native.request.tools, *native.connectorTools)]
+                if native.agentHost.groupId or native.request.toolCatalog or len(names) != len(set(names)):
+                    raise CheckpointUnavailable()
+                expanded = native.request.model_copy(update={"tools": [*native.request.tools, *native.connectorTools]})
+                updated, _ = self.agent_inputs(expanded, False)
+                publication = self.native_spec(expanded, updated, native.agentHost)
+            with tool_effect_scope(expanded):
+                return await run_persistent(expanded, original, query,
                                             native.agentHost, progress, self.supports_images(native.request), control,
                                             native.previousExecutionId, request.replies, partial(self._legacy_specs, native),
-                                            cooldown=self.model_cooldown(native.request, native.agentHost))
+                                            connector_publication=publication, cooldown=self.model_cooldown(native.request, native.agentHost))
         except (CheckpointUnavailable, ValueError) as error:
             raise ContinuationUnavailable() from error
 

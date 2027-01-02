@@ -128,3 +128,53 @@ test("manual INT-08 resolves only the pinned connection without substituting ano
   }
   await assert.rejects(composioReadSettings(env, async () => { throw new Error("not found"); }), /not found/);
 });
+
+test("a native checkpoint adds only the confirmed toolkit and survives the next tool pause", { timeout: 65000 }, async t => {
+  const { spawnWorker } = await import("../support/process.mjs");
+  const { startFakeModel, modelReply } = await import("../support/openai.mjs");
+  const { WorkerRuntime } = await import("../../packages/agent-core/dist/index.js");
+  const { Store } = await import("../../packages/persistence/dist/store.js");
+  const { ComposioProvider } = await import("../../packages/composio/dist/gateway.js");
+  const { publicConnectorAuthConfigId } = await import("../../packages/persistence/dist/index.js");
+  const { KeywordMemories, RecentTurns } = await import("../../packages/core/dist/index.js");
+  const { createApi } = await import("../../packages/http/dist/api.js");
+  const { HyperbotClient } = await import("../../packages/sdk/dist/index.js");
+  const name = "connector-catalog-fixture", menus = [];
+  const model = await startFakeModel(t, (body, response) => {
+    const i = menus.length;
+    menus.push(body.tools?.map(t => t.function.name) ?? []);
+    const command = i ? ["find_public_tools", { query: "*" }] : ["request_connector", { toolkit: "public" }];
+    const message = i < 2 ? { role: "assistant", content: null, tool_calls: [{
+      type: "function", id: "call-" + i, function: { name: command[0], arguments: JSON.stringify(command[1]) },
+    }] } : { role: "assistant", content: JSON.stringify(body.messages.at(-1)).includes("PUBLIC_LOOKUP") ? "Verified" : "Missing" };
+    modelReply(response, body, message, { id: "catalog-" + i, model: name });
+  });
+  const token = randomUUID(), store = new Store(":memory:");
+  const worker = await spawnWorker(t, token, { name, url: model.origin + "/v1" });
+  const connector = new ComposioProvider(store, {
+    async resolveToolkitAuth() { return publicConnectorAuthConfigId; },
+    async listToolkits() { return [{ slug: "public", name: "Public", noAuth: true }]; },
+    async listToolkitTools() { return ["PUBLIC_LOOKUP"]; },
+  }, new Map(), new URL("http://127.0.0.1"), undefined, undefined, true);
+  const app = createApi({ store, token, connector, memories: store, retriever: new KeywordMemories(),
+    compressor: new RecentTurns(), runtime: new WorkerRuntime(new URL(worker.address), token) });
+  t.after(() => app.close());
+  const client = new HyperbotClient(await app.listen({ port: 0, host: "127.0.0.1" }), token);
+  const bot = await client.createBot("Catalog", "Use connected tools.");
+  const chat = await client.createConversation(bot.id);
+  const run = await client.sendMessage(chat.id, "Connect to Public and list actions", randomUUID());
+  const signal = AbortSignal.timeout(30000);
+  let action;
+  while (!(action = (await client.listActions(run.id))[0])) {
+    assert.equal((await client.getRun(run.id)).error, null);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    signal.throwIfAborted();
+  }
+  await client.connectorToolkits();
+  const link = await client.connectToolkit("public");
+  assert.equal((await client.connectionLinkStatus(link.id)).status, "active");
+  await client.resolveAction(action.id, { decision: "answer", text: "Connected" });
+  const result = await client.waitForRun(run.id, undefined, signal);
+  assert.equal(result.output, "Verified", result.error);
+  assert.deepEqual(menus.map(m => m.includes("find_public_tools")), [false, true, true]);
+});

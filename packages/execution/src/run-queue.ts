@@ -7,7 +7,7 @@ import { HarnessFailure } from "./harness-types.js";
 import type { LocalHarnesses } from "./local-harness.js";
 import { groupHits, resolveNote } from "./group-memory.js";
 import { createHash, randomUUID } from "node:crypto";
-import { isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ConnectorUse, type ExecutionRequest, type ExecutionResult,
+import { requestConnectorTool, isArtifactImage, maxUploadBytes, type AgentHostGrant, type ContextStrategy, type ConnectorUse, type ExecutionRequest, type ExecutionResult,
   type HostToolCatalogReference, type HyperbotHealth,
   type HarnessPhase, type MemoryRecall, type Run, type RunFailureStage, type RunHooks, type WorkerToolCall } from "@hyperbot/contracts";
 import type { AgentRuntime, ArtifactStore, BoundToolCatalogEntry, ExecutionTarget, MemoryRetriever, MemoryStore, ResolveRunHooks,
@@ -44,6 +44,7 @@ const fallbackMemories = new KeywordMemories();
 type PreparedCatalog = { reference: HostToolCatalogReference; entries: ReadonlyMap<string, BoundToolCatalogEntry> };
 
 type PreparedContext = {
+  extended?: NativeAgentSnapshot;
   harnessWorkspace?: string;
   tools: ReadonlyMap<string, ToolOffer>;
   catalog?: PreparedCatalog;
@@ -980,7 +981,13 @@ export class Queue {
   }
 
   private openAgentState(run: ClaimedRun, principalId: string, request: ExecutionRequest) {
-    return this.agentState!.open(run, principalId, (calls) => this.prepareToolCalls(run, calls), request.steeringRevision,
+    return this.agentState!.open(run, principalId, (calls) => {
+      // Commit the new bindings atomically with the next native pause. Until
+      // then a lost Worker must be able to resume the original publication.
+      const extended = this.offered.get(run.id)?.extended;
+      if (extended) this.store.saveConnectorPublication(run, extended);
+      return this.prepareToolCalls(run, calls);
+    }, request.steeringRevision,
       request.toolCatalog && ((names) => {
         const scope = this.store.toolScope(run.id);
         const prepared = this.offered.get(run.id);
@@ -1155,6 +1162,41 @@ export class Queue {
     return this.store.hostSubmittedTools?.(run.id)?.some((tool) => tool.name === call.name && tool.concurrencySafe === true) ?? false;
   }
 
+  private refreshConnections(run: ClaimedRun, calls: ToolCallRecord[], target: ExecutionTarget) {
+    const answered = calls.filter(c => c.name === requestConnectorTool && c.effect === "user_input"
+      && c.status === "complete" && c.content === "Connected");
+    if (!answered.length || run.groupId || run.triggerSource || !run.conversationId) return;
+    const prepared = this.offered.get(run.id);
+    const scope = this.store.toolScope(run.id);
+    if (!prepared || !scope || scope.hostExecution || prepared.catalog) return;
+    const request = prepared.tools.get(requestConnectorTool);
+    if (!request || request.kind !== "scoped") return;
+    const toolkits = new Set(answered.filter(c => c.binding === request.binding).map(c => c.parameters.toolkit));
+    const allowed = new Set(this.store.connections.list(scope.userId)
+      .filter(a => a.status === "active" && toolkits.has(a.toolkit)).map(a => "connected:" + a.id));
+    const frozen = target.nativeResume && this.store.nativeAgentSnapshot(run);
+    const tools = new Map(prepared.tools);
+    const added = this.currentTools(run).filter(t => t.kind === "scoped" && t.provider === request.provider
+      && allowed.has(t.originalBinding ?? t.binding) && !tools.has(t.definition.name)
+      && !Object.hasOwn(frozen?.toolBindings ?? {}, t.definition.name));
+    if (!added.length) return;
+    const policy = this.resolveRunHooks?.(scope, [...tools.keys(), ...added.map(t => t.definition.name)]);
+    if (policy?.revision !== prepared.hooks?.revision) return;
+    const accepted = added.filter(t => !policy?.deniedTools.includes(t.definition.name)
+      && !prepared.hooks?.deniedTools.includes(t.definition.name));
+    if (!accepted.length) return;
+    for (const t of accepted) tools.set(t.definition.name, t);
+    prepared.tools = tools;
+    if (target.nativeResume && frozen) {
+      const connectorTools = accepted.map(t => t.definition);
+      target.nativeResume.connectorTools = connectorTools;
+      prepared.extended = { ...frozen,
+        request: { ...frozen.request, tools: [...frozen.request.tools ?? [], ...connectorTools] },
+        toolBindings: { ...frozen.toolBindings, ...Object.fromEntries(accepted.map(t => [t.definition.name, t.binding!])) } };
+    }
+    return accepted.map(t => t.definition.name);
+  }
+
   private async continueTools(run: ClaimedRun, pause: ToolPause, control: AbortSignal, target: ExecutionTarget,
                              enterExecution: () => void): Promise<ExecutionResult | undefined> {
     if (!this.runtime.resume) throw new ContinuationUnavailable();
@@ -1243,6 +1285,11 @@ export class Queue {
     this.requirePreparedContext(run);
     this.resumeComputerWait(run);
     enterExecution();
+    const unlocked = this.refreshConnections(run, completed, target);
+    if (unlocked) {
+      const i = completed.findIndex(c => c.name === requestConnectorTool && c.content === "Connected");
+      replies[i]!.content += "\nNewly available tools: " + unlocked.join(", ");
+    }
     return withDeadline(this.runtime.resume(run.id, pause.continuation, replies, target), control);
   }
 
