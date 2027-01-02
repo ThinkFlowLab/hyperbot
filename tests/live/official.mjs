@@ -142,7 +142,7 @@ async function lane(client, db) {
           }
           await sleep(650);
         }
-        Object.assign(entry, timing.finish(Date.now()));
+        Object.assign(entry, timing.finish(Date.now(), db, run.id));
         const usage = (await client.runUsage(run.id)).totals;
         entry.calls = usage.calls;
         entry.tokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
@@ -190,11 +190,11 @@ async function lane(client, db) {
       } catch (e) {
         if (failed) entry.status = "environment";
         console.log(track, index, "exception", e.name, e.status ?? "");
-        if (run && !done) await cancelIncompleteRun(client, run.id, entry, db);
+        if (run && !done) await cancelIncompleteRun(client, run.id, entry, web ? db : null);
         world?.close(); world = undefined;
       } finally {
         if (bot) active.delete(bot.id);
-        if (run && entry.progress === undefined) Object.assign(entry, timing.finish(Date.now()));
+        if (run && entry.progress === undefined) Object.assign(entry, timing.finish(Date.now(), db, run.id));
         entry.ms = Date.now() - start;
         results.push(entry);
         publish();
@@ -215,8 +215,8 @@ try {
     ...(web && { DEEPSEEK_API_KEY: searchKey }),
   }, opts);
   const client = new HyperbotClient(api.address, tokens.api);
-  const db = web && new DatabaseSync(join(dir, "db"), { readOnly: true });
-  if (db) t.after(() => db.close());
+  const db = new DatabaseSync(join(dir, "db"), { readOnly: true });
+  t.after(() => db.close());
   await Promise.all(Array.from({ length: track === "atlas" ? 1 : 2 }, () => lane(client, db)));
 } finally { for (const fn of cleanup) await fn(); }
 const invalidWeb = web && (results.length !== count || results.some(r => r.searchUnavailable || r.status === "environment") ||

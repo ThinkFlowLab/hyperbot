@@ -664,6 +664,12 @@ test("official timeouts keep completed web receipts after cancellation without a
   assert.equal(entry.pagesUnavailable, 1);
   assert.equal(entry.searchUnavailable, undefined);
   assert.ok(!JSON.stringify(entry).includes("private"));
+  add.run("active", "web_search", JSON.stringify({ status: "ok", research: { omittedQueries: 2 },
+    untrustedSources: [{ url: "https://example.org/private" }] }));
+  recordWebEvidence(db, "active", entry);
+  assert.deepEqual([entry.searchCalls, entry.withSources, entry.searchBudgetExhausted,
+    entry.partialBudgetCalls, entry.omittedQueries], [3, 1, 2, 1, 2]);
+  assert.ok(!JSON.stringify(entry).includes("private"));
   const other = {};
   recordWebEvidence(db, "other", other);
   assert.equal(other.searchUnavailable, true);

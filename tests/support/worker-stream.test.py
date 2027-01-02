@@ -123,7 +123,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             await rail.before_model_call(ctx)
             ctx.context.add_messages.assert_not_awaited()
             ctx.inputs.tools = [SimpleNamespace(name=name) for name in ("sandbox_bash", "save_text_artifact")]
-            for i in range(1, 7):
+            for i in range(1, 6):
                 ctx.extra["_react_iteration"] = i
                 await rail.before_model_call(ctx)
             ctx.context.add_messages.assert_awaited_once()
@@ -133,7 +133,15 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             ctx.extra.update(_react_iteration=5, _finalizing_max_iterations=True)
             await rail.before_model_call(ctx)
             ctx.context.add_messages.assert_awaited_once()
-            ctx.extra.update(_react_iteration=7, _finalizing_max_iterations=False)
+            ctx.extra.update(_react_iteration=6, _finalizing_max_iterations=False)
+            await rail.before_model_call(ctx)
+            self.assertEqual(ctx.context.add_messages.await_count, 1 if can_continue else 2)
+            if not can_continue:
+                guidance = ctx.context.add_messages.await_args.args[0].content
+                self.assertIn("4 iterations", guidance)
+                self.assertIn("intermediate_filename", guidance)
+                self.assertIn("$HB_OUTPUT_DIR", guidance)
+            ctx.extra["_react_iteration"] = 7
             await rail.before_model_call(ctx)
             self.assertEqual(ctx.context.add_messages.await_count, 1 if can_continue else 2)
             if not can_continue:

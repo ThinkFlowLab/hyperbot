@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { modelReply, startFakeModel } from "../support/openai.mjs";
@@ -322,4 +323,21 @@ test("official simulator keeps late evidence reachable without repeating an acti
   const tail = await pages.execute(null, { result_id: first.result_id, offset: first.next_offset, find: "late" }, context);
   assert.ok(JSON.parse(tail.content).text.endsWith("late evidence"));
   assert.equal(executions, 1);
+});
+
+test("visible silence includes scoped stream deltas without crediting proactive reports", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE events (run_id TEXT, at TEXT, kind TEXT, payload TEXT)");
+  const add = db.prepare("INSERT INTO events VALUES (?,?,?,?)");
+  const delta = (run, seconds, value = "text") =>
+    add.run(run, new Date(seconds * 1000).toISOString(), "run.output_changed", JSON.stringify({ delta: value }));
+  for (const second of [-1, 60, 120, 120, 180, 251]) delta("active", second);
+  delta("active", 15, null);
+  delta("other", 30);
+  const timing = progressTiming(0);
+  assert.deepEqual(timing.finish(240000, db, "active"), {
+    progress: false, updates: 0, longestSilenceMs: 240000, checkins: 0, streamUpdates: 3,
+    longestProgressGapMs: 240000, firstVisibleMs: 60000, longestVisibleGapMs: 60000,
+  });
 });

@@ -1,9 +1,61 @@
+import io
 import json
+import os
+import runpy
+import subprocess
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from schedule import BANKS, merge, plan
+
+
+class SimulatorTest(unittest.TestCase):
+    def load(self, adapter):
+        with patch.dict(os.environ, OFFICIAL_ROOT="."), patch.object(sys, "stdin", io.StringIO()):
+            return runpy.run_path(str(Path(__file__).with_name(adapter + ".py")))
+
+    def test_terminal_drains_both_streams_and_preserves_exit(self):
+        term = self.load("terminal")
+        with TemporaryDirectory() as cwd:
+            for n, redirect, code in [(9800, "", 0), (250000, "", 0), (250000, ">&2", 7)]:
+                cmd = f"head -c {n} /dev/zero {redirect} && touch done && exit {code}"
+                proc = subprocess.run(["bash", "-c", term["COMMAND"], "task", cmd], cwd=cwd,
+                                      capture_output=True, timeout=5)
+                Path(cwd, "done").unlink()
+                self.assertEqual(proc.returncode, code)
+                self.assertLessEqual(len(proc.stdout), 9801)
+                self.assertEqual("truncated" in term["output"](proc), n > 9800)
+
+    def test_appworld_uses_cell_status_instead_of_printed_text(self):
+        class LocalWorld:
+            done = False
+
+            def task_completed(self):
+                return self.done
+
+            def execute(self, code):
+                if code != "syntax":
+                    self._shell_run_cell(code)
+                return "Execution failed. Traceback:"
+
+            def _shell_run_cell(self, code):
+                return None if code == "timeout" else SimpleNamespace(success=code == "print")
+
+        with patch("os.execvp"), patch.dict(sys.modules, appworld=SimpleNamespace(AppWorld=LocalWorld)):
+            wrapper = self.load("appworld")["wrapper"]
+            scope = {}
+            with patch.object(sys, "stdin", io.StringIO()):
+                exec(wrapper, scope)
+            world = scope["ReportingWorld"]()
+            for code in ["syntax", "timeout", "error"]:
+                self.assertEqual(world.step("print"), "Execution failed. Traceback:")
+                self.assertEqual(json.loads(world.step(code))["status"], "error")
+            world.done = True
+            self.assertEqual(json.loads(world.step("print"))["status"], "denied")
 
 
 class ScheduleTest(unittest.TestCase):

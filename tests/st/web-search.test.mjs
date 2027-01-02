@@ -1031,3 +1031,33 @@ test("research comparison varies only the two independent run limits", async t =
     assert.equal(reads, pages);
   }
 });
+
+test("mixed search quota keeps cached evidence and accounts for skipped queries exactly once", async t => {
+  const { searchTool } = await import("../../packages/web-search/dist/search-tool.js");
+  const { ResearchSessions } = await import("../../packages/web-search/dist/research-progress.js");
+  const { evidenceOutcomes } = await import("../support/gaia-run-evidence.mjs");
+  for (const native of [true, false]) {
+    const sessions = new ResearchSessions(), progress = sessions.forRun("demo"), sent = [];
+    t.after(() => sessions.close());
+    const tool = searchTool({ id: "test", async search(q) {
+      sent.push(q);
+      return { status: "ok", sources: [{ url: "https://example.org/" + q, title: "Example", snippet: "Text" }] };
+    } }, 2, native);
+    const ask = async queries => (await tool.execute(queries, t.signal, progress)).content;
+    const first = await ask(["one"]);
+    const mixed = await ask(["one", "two", "three"]);
+    const cached = await ask(["one", "four"]);
+    const blocked = await ask(["five", "six"]);
+    assert.deepEqual(sent, ["one", "two"]);
+    const { research } = JSON.parse(mixed);
+    assert.deepEqual([research.admittedQueries, research.reusedQueries, research.omittedQueries], [2, 1, 1]);
+    assert.ok(!mixed.includes("Refine the query"));
+    const evidence = evidenceOutcomes({ state: "succeeded" }, [first, mixed, cached, blocked].map(content =>
+      ({ name: "web_search", status: "complete", content })));
+    assert.equal(evidence.omittedQueries, 4);
+    assert.equal(evidence.partialBudgetCalls, 2);
+    assert.equal(evidence.research.budgetExhausted, 3);
+    const s = evidence.searchOutcomes;
+    assert.deepEqual([s.distinct, s.repeated, s.budget_exhausted, s.unknown], [2, 1, 1, 0]);
+  }
+});

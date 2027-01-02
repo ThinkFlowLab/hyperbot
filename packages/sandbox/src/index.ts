@@ -166,7 +166,8 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false,
             workspace_zip: reusable ? { ...zipParameter,
               description: "Start in a ZIP by its 1-based artifact_ids index, with Git initialized. On first task use, index 1 can select a sole attached ZIP. Use workspace=task to keep changes between calls.",
             } : zipParameter,
-            intermediate_filename: { ...intermediateFile, description: "Save a file to $HB_OUTPUT_DIR/<this name> for reuse by ID or approval via save_text_artifact." },
+            intermediate_filename: { ...intermediateFile, description: "Capture an existing output for reuse or approval via save_text_artifact. "
+              + "Your code must write and verify \"$HB_OUTPUT_DIR/<this name>\" in this call. Setting the name alone creates no file." },
           }),
           ...(reusable && { artifact_ids: { ...inputs,
             description: "Repeat artifact_ids on every fresh call needing files. In task mode omit to reuse selected IDs or pass [] to clear. Use inputs/1-*, inputs/2-* or list inputs/.",
@@ -293,11 +294,13 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false,
             const image = data && imageMediaType(data);
             const limit = data && !image ? defaultOutputBytes : outputLimit(output);
             const size = data?.byteLength ?? outputSize;
+            const directory = name === shell.name && runner.bashPathVariables ? "$HB_OUTPUT_DIR" : "output/";
             if (size !== undefined && size > limit) return { content: JSON.stringify({ ...receipt,
               status: "output_too_large", size_bytes: size, limit_bytes: limit,
-              next: "Create a smaller file in output/. For a photo, crop the region of interest or save it as JPEG and set the matching filename." }) };
+              next: `Create a smaller file in ${directory}. For a photo, crop the region of interest or save it as JPEG and set the matching filename.` }) };
             if (!data) return { content: JSON.stringify({ ...receipt, status: "output_unavailable",
-              next: "Write a regular file under output/ with the exact requested filename." }) };
+              expectedFilename: output,
+              next: `No file was saved. Write a regular file named exactly as expectedFilename under ${directory} in the same call. Check it before submitting.` }) };
             const intermediate = name !== exportFile.name || parameters.delivery !== "conversation";
             const delivery = intermediate ? {
               delivery: "task",

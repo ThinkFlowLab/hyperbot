@@ -7,7 +7,11 @@ export function recordWebEvidence(db, runId, entry) {
   entry.searchCalls = Object.values(s).reduce((n, count) => n + count, 0);
   entry.withSources = s.distinct + s.repeated + s.partial;
   entry.failedSearches = s.unavailable + s.missing_credentials;
-  entry.searchBudgetExhausted = s.budget_exhausted;
+  entry.searchBudgetExhausted = s.budget_exhausted + (evidence.partialBudgetCalls ?? 0);
+  if (evidence.omittedQueries) {
+    entry.omittedQueries = evidence.omittedQueries;
+    entry.partialBudgetCalls = evidence.partialBudgetCalls;
+  }
   entry.pageFailures = evidence.pageFailures;
   const reads = evidence.webReads.fetch_webpage;
   entry.pageBudgetExhausted = reads?.retrieval_budget_exhausted ?? 0;
