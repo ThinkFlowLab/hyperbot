@@ -76,6 +76,7 @@ function environment() {
       const row = await Promise.race([lines.next(), new Promise((_, reject) => {
         timer = setTimeout(() => reject(Error("Environment deadline")), 180000);
       })]);
+      if (row.done) throw Error("Environment exited before reply");
       return JSON.parse(row.value);
     } finally { clearTimeout(timer); }
   } };
@@ -163,6 +164,10 @@ async function lane(client, db) {
         if (done.state === "succeeded") {
           entry.status = "environment";
           const grade = await world.send({ grade: done.output || "", id: pool[index] });
+          if (web && ["grader_type_error", "grader_value_error"].includes(grade.error)) {
+            entry.reason = grade.error;
+            continue;
+          }
           if (track === "atlas" && grade.claims?.length) {
             entry.status = "provider";
             let covered = 0;
@@ -225,7 +230,7 @@ try {
   if (db) t.after(() => db.close());
   await Promise.all(Array.from({ length: track === "atlas" ? 1 : 2 }, () => lane(client, db)));
 } finally { for (const fn of cleanup) await fn(); }
-const invalidWeb = web && (results.length !== count || results.some(r => r.searchUnavailable) ||
+const invalidWeb = web && (results.length !== count || results.some(r => r.searchUnavailable || r.status === "environment") ||
   (results.some(r => r.pagesUnavailable) && !results.some(r => r.pagesRead)));
 if (process.env.GITHUB_STEP_SUMMARY) {
   const passed = results.filter(r => r.status === "passed").length;

@@ -24,7 +24,7 @@ dispatched without inputs.
 
 GAIA Nightly and each AssistantBench shard first request a public documentation source using the same native DeepSeek search provider as the benchmark. This infrastructure check has no score. The model gateway and the search service use separate credentials. Text-only model replies, empty results and failed requests stop the run before evaluation.
 
-A GAIA run with search errors and no working searches cannot become a baseline. AssistantBench withholds scores for incomplete samples or a recorded search outage without a successful page fallback. Raw case outcomes remain available for diagnosis. Use the same dataset selection, provider and model configuration for comparisons.
+A GAIA run with search errors and no working searches cannot become a baseline. AssistantBench withholds scores for incomplete samples, environment or scoring failures, or a recorded search outage without a successful page fallback. Raw case outcomes remain available for diagnosis. Use the same dataset selection, provider and model configuration for comparisons.
 
 ## Reading progress and completion
 
