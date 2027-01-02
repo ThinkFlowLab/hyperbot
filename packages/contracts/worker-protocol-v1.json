@@ -799,6 +799,11 @@
           "title": "Ok",
           "type": "boolean"
         },
+        "reportedFailure": {
+          "default": false,
+          "title": "Reportedfailure",
+          "type": "boolean"
+        },
         "summary": {
           "maxLength": 400,
           "title": "Summary",

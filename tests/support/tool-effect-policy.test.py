@@ -114,7 +114,9 @@ class BatchReadTests(unittest.TestCase):
     def test_failed_actions_do_not_create_milestones(self):
         actions = [read_evidence.action_message("run", str(i), "Exit 0\nok") for i in range(2)]
         for content in ('Exit 1\nerror', 'Exit -9', '{"isError":true}', '{"ok":false}', '{"status":"denied"}',
-                        '{"status":"completed","exitCode":1}', '{"status":"timed_out","exitCode":null}'):
+                        '{"status":"completed","exitCode":1}', '{"status":"timed_out","exitCode":null}',
+                        '{"status":"output_unavailable","exitCode":0}', '  {"status":"output_too_large"}',
+                        '{"status":"invalid_workspace"}'):
             action = read_evidence.action_message("run", "failed", content)
             self.assertEqual(action.content, content)
             self.assertIsNone(read_evidence.read_progress_notice([*actions, action], "run", prompt_milestone=True))

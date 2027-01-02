@@ -17,6 +17,12 @@ TURN_BUDGET_FINAL_SOURCE = "hyperbot_turn_budget_final_notice"
 INTERNAL_NOTICES = (PROGRESS_SOURCE, DELIVERY_CHECK_SOURCE, TURN_BUDGET_SOURCE, TURN_BUDGET_FINAL_SOURCE)
 HISTORY_READS = ("search_sessions", "read_session_turn")
 RESEARCH_CHECK = "hyperbot_research_check"
+SANDBOX_FAILURES = (
+    "invalid_request", "invalid_workspace", "invalid_packages", "invalid_artifact_ids",
+    "input_unavailable_or_too_large", "sandbox_unavailable", "timed_out",
+    "package_install_failed", "output_unavailable", "output_too_large",
+)
+ACTION_FAILURES = ("failed", "error", "denied") + SANDBOX_FAILURES
 RESULT_NAVIGATION = frozenset({"read_tool_result", "search_tool_result", "batch_search_tool_result"})
 EMPTY_MESSAGE = "[Hyperbot read receipt: empty result. This lookup returned no evidence.]"
 FAILED_MESSAGE = "[Hyperbot read receipt: read failed. Treat this lookup as unavailable evidence.]"
@@ -108,9 +114,7 @@ def classify_receipt(ok, text, tool=None, *, turn_hashes=None):
         if tool in ("sandbox_python", "sandbox_bash"):
             # A successful dispatch can still be a failed script. Keep the
             # original diagnostics intact, including expected negative tests.
-            if status in ("invalid_request", "invalid_workspace", "invalid_packages", "invalid_artifact_ids",
-                          "input_unavailable_or_too_large", "sandbox_unavailable", "timed_out",
-                          "package_install_failed", "output_unavailable", "output_too_large") or (
+            if status in SANDBOX_FAILURES or (
                     status == "completed" and type(data.get("exitCode")) is int and data["exitCode"] != 0):
                 return "sandbox_error", None
         if tool == "web_search":
@@ -179,14 +183,13 @@ def action_message(run_id, call_id, text, *, tool=None, arguments=None):
     # the diagnostic for recovery without treating it as a verified finding.
     if re.match(r"^Exit -?[1-9]\d*(?:\n|$)", text):
         return ToolMessage(content=text, tool_call_id=call_id)
-    if text.startswith("{"):
+    if text.lstrip().startswith("{"):
         try:
             data = json.loads(text)
         except (ValueError, RecursionError):
             data = None
         if isinstance(data, dict) and (data.get("isError") is True or data.get("ok") is False
-                                      or data.get("status") in ("failed", "error", "denied", "timed_out",
-                                                                "package_install_failed", "sandbox_unavailable")
+                                      or data.get("status") in ACTION_FAILURES
                                       or ("exitCode" in data and data["exitCode"] != 0)):
             return ToolMessage(content=text, tool_call_id=call_id)
     # Keep successful action results separate from read evidence and stall detection.

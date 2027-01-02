@@ -845,6 +845,13 @@ class JiuwenRuntime:
                 "Verify the final state against the whole request before finishing. Respect denials. "
                 "Never repeat a completed side effect or perform an unrequested write."
             )
+            if any(item.reportedFailure for item in checkpoint.completedTools):
+                hints.append(
+                    "returned means the tool replied. reportedFailure means the reply indicated an error, "
+                    "even if the excerpt omits it. A failed batch may have applied some changes. "
+                    "Check current state before retrying and only perform confirmed missing changes. "
+                    "Do not repeat a denied action or assume a rollback."
+                )
             if "read_tool_result" in offered and any(item.resultId for item in checkpoint.completedTools):
                 hints.append("If a summary omits a needed detail, use read_tool_result with its resultId as "
                              "result_id with find for a specific detail. Use offset 0 to start or next_offset "
@@ -932,7 +939,14 @@ class JiuwenRuntime:
             if request.quotedMessage:
                 context["quoted_message"] = request.quotedMessage.model_dump()
             if request.continuationCheckpoint:
-                context["continuation_checkpoint"] = request.continuationCheckpoint.model_dump(exclude_none=True)
+                carried = request.continuationCheckpoint.model_dump(exclude_none=True)
+                for receipt in carried["completedTools"]:
+                    # Keep dispatch success for the host's same-attempt paging checks.
+                    # Never present it to the model as operation success.
+                    receipt["returned"] = receipt.pop("ok")
+                    if not receipt["reportedFailure"]:
+                        del receipt["reportedFailure"]
+                context["continuation_checkpoint"] = carried
             query = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
         return system, query
 

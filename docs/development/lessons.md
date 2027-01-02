@@ -884,3 +884,14 @@ enabled. The execution runner now disables it with the SDK. The
 option and verify a draft on turn eight, submission on nine and confirmation
 on ten. Run `HYPERBOT_TEST_REAL_SANDBOX=1 node --test tests/st/execution-benchmark.test.mjs`
 with the sandbox image available.
+
+## Preserve operation failures across continuation
+
+An AppWorld command returned a simulator exception through a completed tool call.
+A sandbox export also failed after the command exited with zero. Keep the
+original diagnostic and inspect the response envelope before clipping it.
+A failed action cannot count toward a milestone. Test the
+[restart path](../../tests/st/run-continuation.test.mjs) with
+`node --test tests/st/run-continuation.test.mjs` and the model input and
+milestone policy with `.venv/bin/python tests/support/worker-stream.test.py`
+and `.venv/bin/python tests/support/tool-effect-policy.test.py`.

@@ -877,7 +877,10 @@ export interface ContinuationToolReceipt {
   resultId?: string;
   name: string;
   effect?: ToolDefinition["effect"];
+  /** Whether the dispatch returned a receipt. A completed call can report an operation failure. */
   ok: boolean;
+  /** Negative evidence from the returned envelope. Never authorizes a retry. */
+  reportedFailure?: boolean;
   summary: string;
 }
 

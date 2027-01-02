@@ -68,7 +68,13 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   const dir = await testDirectory(t, "run-continuation-restart-");
   const dbPath = join(dir, "state.sqlite");
   const longResult = "a".repeat(3500) + "final detail";
-  const toolState = { writes: [], polls: 0, pollReply: i => i === 25 ? longResult : "ok" };
+  const replies = new Map([
+    [22, JSON.stringify({ stdout: '{"status":"error"}', exitCode: 0 })],
+    [23, JSON.stringify({ status: "completed", exitCode: -9 })],
+    [24, JSON.stringify({ message: "x".repeat(3500) + "diagnostic tail", status: "error" })],
+    [25, longResult],
+  ]);
+  const toolState = { writes: [], polls: 0, pollReply: i => replies.get(i) ?? "ok" };
   const toolProvider = createFixtureTools(toolState);
 
   // Round 1: execute write_note, then hit iteration limit
@@ -140,7 +146,17 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   assert.equal(receipt.name, "poll_job");
   assert.equal(receipt.summary.includes("final detail"), false);
   assert.ok(receipt.resultId);
-  assert.equal(checkpointed.completedTools.filter(t => t.resultId).length, 1);
+  const [nested, exited, failed] = store.latestContinuationCheckpoint(run.id).completedTools.slice(-4);
+  assert.equal(nested.reportedFailure, undefined);
+  assert.equal(exited.reportedFailure, true);
+  assert.equal(failed.ok, true, "The tool replied and the diagnostic remains available");
+  assert.equal(failed.reportedFailure, true);
+  assert.equal(failed.summary.includes("error"), false);
+  assert.equal(checkpointed.completedTools.filter(t => t.resultId).length, 2);
+  const diagnostic = async runId => JSON.parse((await new ToolResultPages(store).execute(undefined,
+    { result_id: failed.resultId, offset: 0, find: "diagnostic tail" }, { runId, signal: t.signal })).content);
+  assert.ok((await diagnostic(run.id)).text.includes("diagnostic tail"));
+  assert.equal((await diagnostic(randomUUID())).error, "tool_result_unavailable");
   const read = async runId => JSON.parse((await new ToolResultPages(store).execute(undefined,
     { result_id: receipt.resultId, offset: 0, find: "final detail" }, { runId, signal: t.signal })).content);
   assert.ok((await read(run.id)).text.endsWith("final detail"));

@@ -368,6 +368,7 @@ class ContinuationToolReceipt(ProtocolModel):
     name: ToolName
     effect: Literal["read", "write", "user_input", "desktop", "handoff"] | None = None
     ok: bool
+    reportedFailure: bool = False
     summary: str = Field(max_length=400)
 
 

@@ -2,6 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { toolReply, ToolResultPages } from "../../packages/execution/dist/tool-results.js";
 import { parseHostWait } from "../../packages/execution/dist/host-execution.js";
+import { reportedFailure } from "../../packages/persistence/dist/tool-store.js";
+
+test("checkpoint failures require an explicit top-level operation signal", () => {
+  for (const data of [{ isError: true }, { ok: false }, { status: "denied" }, { status: "error" },
+    { status: "output_unavailable", exitCode: 0 }, { status: "output_too_large" }, { exitCode: -9 }]) {
+    assert.equal(reportedFailure("  " + JSON.stringify(data)), true);
+  }
+  for (const text of [null, "", '{"status":"error"', '["error"]', "error", '{"exitCode":"1"}',
+    '{"ok":"false"}', '{"isError":1}', '{"child":{"ok":false}}', '{"status":"completed","exitCode":0}']) {
+    assert.equal(reportedFailure(text), false);
+  }
+});
 
 test("host requests can explicitly select the new default or the retained result limit", () => {
   const child = inlineLimit => parseHostWait({ kind: "child", request: {
