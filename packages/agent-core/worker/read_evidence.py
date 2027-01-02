@@ -196,6 +196,8 @@ def action_message(run_id, call_id, text, *, tool=None, arguments=None):
     # A new dispatch ID alone does not make the same operation and result
     # a new milestone. Do not retain arguments in progress metadata.
     metadata = {"hyperbot_action_run": run_id, "hyperbot_observed_at": time()}
+    if tool in RESULT_NAVIGATION:
+        metadata["hyperbot_navigation"] = True
     if tool and arguments is not None:
         key = json.dumps([tool, arguments, text], sort_keys=True, ensure_ascii=True)
         metadata["hyperbot_action_fingerprint"] = sha256(key.encode()).hexdigest()
@@ -211,6 +213,7 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     web_reads = 0
     milestones = set()
     action_times = {}
+    has_action = False
     first_action_at = None
     history = []
     since_update = False
@@ -235,6 +238,8 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
         if isinstance(message, ToolMessage):
             if prompt_milestone and not since_update and message.metadata.get("hyperbot_action_run") == run_id:
                 action = ("action", message.metadata.get("hyperbot_action_fingerprint", message.tool_call_id))
+                if not message.metadata.get("hyperbot_navigation"):
+                    has_action = True
                 observed = message.metadata.get("hyperbot_observed_at")
                 if type(observed) in (float, int):
                     # Scanning backwards leaves the first observation of each
@@ -279,13 +284,22 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
             "If already verified, finish now. Otherwise report the concrete finding or obstacle before "
             "more work. Change approach if stuck. "
         ) if threshold == 4 else ""
+        # Reuse the first action reminder. Lookup-only turns and later
+        # reminders keep their existing timing and evidence requirements.
+        scope = (
+            "Resolve relative dates from the target system's reference time. "
+            "Before counting or making bulk changes, check the unit, all conditions and exclusions. "
+            "Verify that each selected item qualifies. If a required field is missing, use a focused query "
+            "before acting. A search result alone does not establish a match. "
+        ) if threshold == 3 and has_action else ""
         return UserMessage(
             content=follow_up + "If there is more work, call report_progress before the next step. "
                     "In the user's language summarize a new verified finding (kind=result) or obstacle "
                     "(kind=blocker) and what comes next, under 280 characters. Omit secrets and account details. "
                     "Skip updates for final-only requests or if nothing new is known. Continue without waiting: "
                     "include independent read-only checks in the same tool batch when possible. Wait for "
-                    "dependent results. Verify each requested outcome and deliver once complete. Respect "
+                    "dependent results. " + scope +
+                    "Verify each requested outcome and deliver once complete. Respect "
                     "denials. Never repeat a completed write or write without a request.",
             metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE, "hyperbot_milestone": run_id})
     if not latest or latest["run"] != run_id or latest["tool"] == "report_progress":

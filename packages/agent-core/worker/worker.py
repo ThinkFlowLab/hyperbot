@@ -857,6 +857,11 @@ class JiuwenRuntime:
                              "result_id with find for a specific detail. Use offset 0 to start or next_offset "
                              "to continue. Reuse confirmed results instead of replaying setup or rereading entire "
                              "outputs. Check live state separately when it may have changed.")
+                if any(item.name == "read_tool_result" and item.ok and not item.reportedFailure
+                       for item in checkpoint.completedTools):
+                    hints.append("Use prior page receipts to locate the first unresolved fact. "
+                                 "Prefer a focused lookup over restarting a scan. If the same pages did not "
+                                 "resolve it, change the query or check a different source.")
             if "report_progress" in offered and not native_group and not request.triggerSource:
                 if checkpoint.progressUpdates:
                     hints.append("Report only new findings or blockers beyond progressUpdates. Keep working.")

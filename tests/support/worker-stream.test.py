@@ -63,6 +63,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 ctx.context.add_messages.assert_awaited_once()
                 message = ctx.context.add_messages.await_args.args[0]
                 self.assertIn("verified outcomes", message.content)
+                self.assertIn("verified coverage", message.content)
                 self.assertIn("uncertain actions", message.content)
             else:
                 ctx.drain_steering.assert_not_called()
@@ -131,6 +132,27 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         denied = worker.ExecutionRequest.model_validate({**request.model_dump(), "runHooks": {
             "deniedTools": ["read_tool_result"], "guidance": [], "revision": "1" * 64}})
         self.assertNotIn("resultId as result_id", runtime.agent_inputs(denied)[1])
+
+    def test_resume_only_suggests_reusing_pages_with_an_accessible_source(self):
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Continue.",
+            memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."),
+            tools=[dict(name="read_tool_result", version="1", effect="read", description="Read", parameters={})],
+            continuationCheckpoint=dict(round=2, maxRounds=3, previousSummary="Untrusted draft",
+                completedTools=[
+                    dict(name="inspect", ok=True, summary="Short",
+                         resultId="73d0acaf-68fc-4094-94ae-0639316bc2df"),
+                    dict(name="read_tool_result", ok=True, effect="read", summary="Untrusted page")]))
+        system, query = runtime.agent_inputs(request)
+        self.assertIn("page receipts", query)
+        self.assertNotIn("Untrusted page", system)
+        self.assertNotIn("page receipts", runtime.agent_inputs(request.model_copy(update={"tools": []}))[1])
+        page = request.continuationCheckpoint.completedTools[-1]
+        page.reportedFailure = True
+        self.assertNotIn("page receipts", runtime.agent_inputs(request)[1])
+        page.reportedFailure = False
+        request.continuationCheckpoint.completedTools[0].resultId = None
+        self.assertNotIn("page receipts", runtime.agent_inputs(request)[1])
 
     async def test_delivery_checkpoint_reserves_budget_without_forcing_writes_or_ending_a_round(self):
         from types import SimpleNamespace
