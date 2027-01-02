@@ -1,0 +1,62 @@
+name: AssistantBench research budgets
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assistantbench-research-budgets
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main'
+    environment: deepseek
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [control, expanded]
+    env:
+      HYPERBOT_TEST_PYTHON: python
+      TRACK: assistantbench
+      COUNT: 33
+      POOL: 33
+      REPORT: assistantbench-results.json
+      RESEARCH_BUDGET_ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: python tests/support/prepare-ci.py
+      - name: Install pinned public benchmark and offline dependencies
+        env:
+          OFFICIAL_ROOT: ${{ runner.temp }}/official
+        run: bash tests/support/official/setup.sh
+      - name: Record first attempts with the real Worker
+        env:
+          OFFICIAL_ROOT: ${{ runner.temp }}/official
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
+          DEEPSEEK_MODEL: deepseek-flash
+        run: |
+          test -n "$LLMBOTS_API_KEY"
+          umask 077
+          node tests/live/official.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: research-${{ matrix.arm }}-${{ github.run_attempt }}
+          path: ${{ env.REPORT }}
+          retention-days: 2
+          if-no-files-found: error

@@ -775,6 +775,18 @@ offsets. Check that changing the page size preserves every authorized hit.
 Import each session in one transaction so a bad transcript cannot leave
 half its turns in the full-text index.
 
+## Distinguish tool discovery from a provider failure
+
+The search fixture expected a public download tool in every initial menu.
+When a conversation deferred it, the fake model failed before exercising
+the intended provider error. Check the initial tools and request the exact
+schema through Agent Core when needed. Run
+`node --test tests/st/web-search.test.mjs` to verify both paths.
+
+## Build independently of shard order
+
+Run the headless package build in a clean checkout before testing shared UI libraries. The event tests import the local app library directly. A different shard can build Chat on demand, so a warm checkout or a particular shard assignment can hide a missing reference in the root build.
+
 ## Verify the tool menu when measuring proactive reports
 
 The Verified profile requested updates but disabled both features that register

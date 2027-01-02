@@ -270,8 +270,19 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
   const model = await startFakeModel(t, (body, res) => {
     const toolNames = body.tools?.map(({ function: tool }) => tool.name) ?? [];
     const offered = toolNames.includes("web_search");
+    // Conversation runs may defer downloads even with web search enabled.
+    // Ask Core to load the schema and still require it on the next call.
+    const discovery = "find-download";
+    const results = body.messages.filter(({ role }) => role === "tool");
+    if (offered && !toolNames.includes("download_public_file") && toolNames.includes("tool_search")
+        && !results.some(m => m.tool_call_id === discovery)) {
+      return modelReply(res, body, { role: "assistant", content: null, tool_calls: [{
+        id: discovery, type: "function", function: { name: "tool_search",
+          arguments: JSON.stringify({ query: "select:download_public_file" }) },
+      }] }, { id: randomUUID(), model: "search-fixture" });
+    }
     assert.equal(toolNames.includes("download_public_file"), offered);
-    const reply = body.messages.findLast(({ role }) => role === "tool");
+    const reply = results.findLast(m => m.tool_call_id !== discovery);
     exposed.push(offered);
     let message = { role: "assistant", content: "Search unavailable." };
     if (reply) {
@@ -286,8 +297,6 @@ export default { apiVersion: 1, id: "test-web-search", version: "1", plugins: [{
       }] };
     }
     modelReply(res, body, message, { id: randomUUID(), model: "search-fixture" });
-  });
-  t.after(() => {
   });
   const token = randomUUID();
   const worker = await spawnWorker(t, token, { name: "search-fixture", url: model.url });
@@ -986,4 +995,39 @@ test("search shares a transient retry, cools down on repeated failures and respe
   await assert.rejects(run("500", AbortSignal.timeout(100)), { name: "TimeoutError" });
   assert.equal(calls, 5);
   assert(!progress.searches.has("500"));
+});
+
+test("research comparison varies only the two independent run limits", async t => {
+  const { budgetExtension, researchBudget } = await import("../support/official/research-budget.mjs");
+  assert.throws(() => researchBudget("unknown"));
+  for (const [arm, queries, pages] of [["control", 12, 16], ["expanded", 24, 32]]) {
+    let calls = 0, reads = 0;
+    const host = await activatePlugins([{
+      id: "budget-source", version: "1", provides: [agentServices.runtime, webSearchService],
+      activate(host) {
+        host.provide(agentServices.runtime, { async readWebpage(url) {
+          reads++;
+          return { status: "ok", url, title: "Source", text: "Evidence", truncated: false };
+        } });
+        host.provide(webSearchService, { id: "fixture", async search() {
+          calls++;
+          return { status: "ok", sources: [{ url: "https://example.net/", title: "Source", snippet: "Evidence" }] };
+        } });
+      },
+    }, ...budgetExtension(arm).plugins]);
+    t.after(() => host.close());
+    const [{ value: provider }] = host.collect(toolServices.registered);
+    const context = { runId: randomUUID(), signal: t.signal };
+    const run = async (name, args) => (await provider.execute(name, args, context)).content;
+    for (let i = 0; i <= queries; i++) {
+      const result = await run("web_search", { queries: ["source " + i] });
+      assert.equal(result.includes("retrieval_budget_exhausted"), i === queries);
+    }
+    for (let i = 0; i <= pages; i++) {
+      const result = await run("fetch_webpage", { url: "https://example.net/" + i });
+      assert.equal(result.includes("retrieval_budget_exhausted"), i === pages);
+    }
+    assert.equal(calls, queries);
+    assert.equal(reads, pages);
+  }
 });

@@ -20,6 +20,9 @@ const { OFFICIAL_ROOT: root, TRACK: track, REPORT = track + "-results.json" } = 
 if (!["tau2", "appworld", "terminal", "atlas", "locomo", "assistantbench"].includes(track) || !root) throw Error("Unknown track or missing data");
 const { model: name, key, url } = deepSeekSettings();
 const web = track === "assistantbench";
+const arm = process.env.RESEARCH_BUDGET_ARM;
+if (arm && !web) throw Error("Research budget comparison requires AssistantBench");
+const budget = arm ? (await import("../support/official/research-budget.mjs")).researchBudget(arm) : undefined;
 const searchKey = web && process.env.DEEPSEEK_API_KEY?.trim();
 if (web && !searchKey) throw Error("AssistantBench requires DEEPSEEK_API_KEY for web search");
 if (web) await requireLiveSearch(searchKey);
@@ -43,7 +46,7 @@ if (!Array.isArray(jobs) || jobs.length !== count || new Set(jobs).size !== coun
     jobs.some(i => !Number.isSafeInteger(i) || i < 0 || i >= pool.length)) throw Error("Invalid bank indices");
 const results = [];
 function publish() {
-  const aggregate = { version: 1, track, model: name, pool: pool.length, selected: count, cases: results };
+  const aggregate = { version: 1, track, model: name, pool: pool.length, selected: count, budget, cases: results };
   writeFileSync(REPORT + ".tmp", JSON.stringify(aggregate));
   renameSync(REPORT + ".tmp", REPORT);
 }
@@ -58,9 +61,13 @@ t.after(() => server.close());
 const extension = join(dir, "extension.mjs");
 const moduleUrl = pathToFileURL(resolve("tests/support/official/adapter.mjs"));
 writeFileSync(extension, `import {adapter} from "${moduleUrl}";export default adapter("http://127.0.0.1:${server.address().port}", "${token}")`);
+if (budget) {
+  const path = new URL("../support/official/research-budget.mjs", import.meta.url);
+  writeFileSync(extension, `import {budgetExtension} from "${path}";export default budgetExtension(${JSON.stringify(arm)})`);
+}
 const profile = join(dir, "profile.json");
 // Personal bundles report_progress with the built-in tools. Keep that capability on.
-writeFileSync(profile, JSON.stringify({ base: "personal", extensions: web ? [] : [extension],
+writeFileSync(profile, JSON.stringify({ base: "personal", extensions: web && !budget ? [] : [extension],
   disableFeatures: web ? [] : ["desktop-cua", "subagents", "session-search", "app-connections", "schedules", "webhooks", "bot-memory"],
 }));
 

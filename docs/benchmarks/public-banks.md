@@ -51,3 +51,15 @@ COUNT=32 FIXED=8 OFFSET=0 DEEPSEEK_MODEL=deepseek-flash node tests/live/official
 ```
 
 A fresh private Bot handles each question. AssistantBench needs `DEEPSEEK_API_KEY` for the search provider in addition to the inference gateway key. It uses the personal profile with web tools and no simulator. Only the original task goes to the Bot. References stay in the scorer. If all searches are unavailable and no page was successfully read, the run records a provider error and excludes the answer from mean accuracy. The dashboard withholds AssistantBench scores for incomplete samples, search provider outages, and runs where page reads were unavailable with zero successes. Before scoring, both AssistantBench and GAIA require a sourced search and a successful Worker extraction from the Python documentation or its Wikipedia fallback. In a proxy-only environment configure the Worker's trusted `HYPERBOT_WEB_PROXY` and exact `HYPERBOT_WEB_PROXY_HOSTS` for permitted HTTPS destinations, including a probe host (`docs.python.org` or `en.wikipedia.org`). The reader ignores ambient HTTP proxy variables. A passing probe does not guarantee access to every source. The blind test split is excluded. Other non-memory tasks use a scoped simulator bridge. The harness approves only that bridge, counts other requests for user input as blocked and cancels runs at the deadline (120 seconds for memory, 600 seconds for action tasks). LoCoMo uses the application profile and the existing LongMemEval history importer. Only substantive progress events count. Calls and tokens describe the tested agent and exclude MCP grading. Raw questions, answers, simulator files and traces stay out of artifacts. The public-first-pass artifact keeps numeric case indices, outcomes and bounded telemetry. Clean up the private data directory after use.
+
+## Compare retrieval budgets
+
+Dispatch [AssistantBench research budgets](../../.github/workflows/research-budget.yml)
+on main to compare 12 queries and 16 pages with 24 queries and 32 pages.
+These are per-run limits on distinct lookups. A single tool call can request
+several queries or pages. Each arm uses the same provider, reader and 33 public
+development questions. Compare the first attempt by case index, including mean
+accuracy, full credit, exhausted budgets, calls, tokens and latency. Check for
+missing scores and service failures before interpreting differences.
+The two diagnostic artifacts expire after two days and do not enter Nightly
+history. Dispatching the study leaves the default profile unchanged.

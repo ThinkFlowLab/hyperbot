@@ -279,3 +279,5 @@ Private specialists — `node --test tests/st/private-bot-messages.test.mjs` exe
 Private steering — `node --test tests/st/private-bot-messages.test.mjs tests/st/steering.test.mjs` blocks the provider during execution, verifies a same-chat update reaches the child once and checks unrelated and terminal conversations.
 
 Private memory feedback — `node --test tests/st/memory-idle.test.mjs tests/unit/memory-history-search.test.mjs` covers the capture boundary, per-Bot pending work, revocation and history isolation.
+
+For the optional AssistantBench budget study, run `python tests/support/ci-workloads.test.py` and `node --test tests/st/web-search.test.mjs`. Verify the manual workflow is separate from Nightly and that each arm enforces its own query and page limits.
