@@ -50,19 +50,20 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
         { id: "context-compaction", model: body.model });
       return;
     }
-    if (messages.some(({ content }) => typeof content === "string" && content.includes('"decision":"ignore|respond|intervene"'))) {
-      modelReply(response, body, { role: "assistant", content: JSON.stringify({ decision: "respond", effort: "quick", reason: "fixture" }) },
-        { id: "group-participation", model: "chat-fixture" });
-      return;
-    }
+    // Both selectors classify participation. Handle the room audience schema first.
     if (messages[0]?.content?.startsWith("Choose the audience")) {
       assert(!body.tools?.length);
       const scope = JSON.parse(messages[1].content);
       const choice = scope.new_message.text === "Cast your votes." ? { audience: "ALL", participation: "collective", botIds: [] }
         : scope.new_message.text === "Give the other speaker the floor." ? { audience: "SELECT", botIds: [scope.roster.find(m => m.name === "Quill").id], participation: "individual" }
         : { audience: "ONE" };
-      const content = JSON.stringify({ intent: "fixture", confidence: "high", ...choice });
+      const content = JSON.stringify({ decision: "respond", intent: "fixture", confidence: "high", ...choice });
       modelReply(response, body, { role: "assistant", content }, { id: "room-routing", model: body.model });
+      return;
+    }
+    if (messages.some(({ content }) => typeof content === "string" && content.includes('"decision":"ignore|respond|intervene"'))) {
+      modelReply(response, body, { role: "assistant", content: JSON.stringify({ decision: "respond", effort: "quick", reason: "fixture" }) },
+        { id: "group-participation", model: "chat-fixture" });
       return;
     }
     const current = messages.findLast(({ role, content }) => role === "user" && typeof content === "string" && !content.startsWith("[STEERING] "))?.content;
