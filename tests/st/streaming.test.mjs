@@ -20,7 +20,8 @@ test("Agent Core previews arrive before the model finishes and replay from the S
     stream.write({ content: "First part🌲</DS" });
     await release.promise;
     for (const content of ["ML invoke><｜DS", "ML｜function_calls>", "secret args", "</｜DSML｜function_calls>",
-      "<tool_", "call>hidden</tool_call>", ", second part."]) stream.write({ content });
+      "<tool_", "call>hidden</tool_call>", "<｜｜DS", "ML｜｜ calls>", "hidden arguments",
+      "</｜｜DSML｜｜ calls>", ", second part."]) stream.write({ content });
     stream.finish();
   });
   t.after(() => {

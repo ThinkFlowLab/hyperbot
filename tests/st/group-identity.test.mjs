@@ -188,6 +188,85 @@ test("Agent Core resolves natural assignments before any Bot publishes and never
   assert.equal(calls.length, 1);
 });
 
+test("an open request identifies its addressee from the roster without suggesting the initial speaker", { timeout: 45000 }, async t => {
+  const choices = [];
+  const { client } = await nativeProduct(t, body => {
+    const system = body.messages[0].content;
+    if (system.startsWith("Write a brief opening line")) return answer("");
+    if (!system.startsWith("Choose the audience")) return answer("OK");
+    const state = JSON.parse(body.messages.at(-1).content);
+    choices.push(state);
+    const editor = state.roster.find(member => member.label === "Editor");
+    return answer(JSON.stringify({ intent: "confirm", participation: "individual", confidence: "high",
+      audience: "SELECT", botIds: [editor.id] }));
+  });
+  const first = await client.createBot("Robin", "Check drafts.");
+  const editor = await client.createBot("Robin Lee", "Write drafts.");
+  const { id } = await client.createGroup("Studio");
+  for (const bot of [first, editor]) await client.addGroupMember(id, "bot", bot.id);
+  await client.updateGroupSettings(id, { botRole: { botId: editor.id, label: "Editor" } });
+  const input = "@Robin Lee, only you should confirm. Don't ask @Robin. Example: “@everyone please reply”.";
+  const key = randomUUID();
+  const post = () => client.postGroupMessage(id, { input }, key);
+  const initial = await post();
+  assert.deepEqual(initial.runs.map(run => run.botId), [first.id]);
+  await client.waitForRun(initial.runs[0].id, undefined, t.signal);
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].new_message.text, input);
+  assert.equal(Object.hasOwn(choices[0], "provisional"), false);
+  assert.deepEqual(choices[0].roster.map(member => member.id), [first.id, editor.id]);
+  const selected = (await client.groupChat(id)).runs.find(r => r.run.botId === editor.id);
+  assert(selected);
+  assert.equal((await client.waitForRun(selected.run.id, undefined, t.signal)).output, "OK");
+  assert.equal((await post()).runs[0].id, initial.runs[0].id);
+  const messages = (await client.listGroupMessages(id)).filter(m => m.authorKind === "bot");
+  assert.deepEqual(messages.map(m => m.authorId), [editor.id]);
+  assert.equal(messages[0].replyTo.messageId, initial.message.id);
+});
+
+test("a same-name follow-up identifies the silent Bot by its roster ID across restart", { timeout: 45000 }, async t => {
+  const choices = [];
+  const answers = [];
+  const host = await nativeProduct(t, body => {
+    const system = body.messages[0].content;
+    if (system.startsWith("Write a brief opening line")) return answer("");
+    if (!system.startsWith("Choose the audience")) {
+      answers.push(body.messages);
+      return answer("Ready");
+    }
+    const state = JSON.parse(body.messages.at(-1).content);
+    choices.push(state);
+    return answer(JSON.stringify({ intent: "ask the other member", participation: "individual", confidence: "high",
+      audience: "SELECT", botIds: state.last_exchange.did_not_speak_ids }));
+  });
+  const { client } = host;
+  const bots = [await client.createBot("Robin", "Edit."), await client.createBot("Robin", "Review.")];
+  const { id } = await client.createGroup("Two Robins");
+  for (const bot of bots) await client.addGroupMember(id, "bot", bot.id);
+  const { runs: [first] } = await client.postGroupMessage(id, { input: "Check in.", mentionedBotIds: [bots[1].id] }, randomUUID());
+  assert.equal((await client.waitForRun(first.id, undefined, t.signal)).state, "succeeded");
+  const { client: next } = await host.boot({ replaceWorker: true });
+  const key = randomUUID();
+  const send = () => next.postGroupMessage(id, { input: "Only the one who did not speak should answer." }, key);
+  const { message, runs: [initial] } = await send();
+  await next.waitForRun(initial.id, undefined, t.signal);
+  assert.equal(choices.length, 1);
+  assert.deepEqual(choices[0].last_exchange, { spoke_ids_in_order: [bots[1].id], did_not_speak_ids: [bots[0].id] });
+  assert.deepEqual(choices[0].history.at(-1), { from: "Robin", kind: "bot", botId: bots[1].id, text: "Ready" });
+  assert.equal(Object.hasOwn(choices[0].history[0], "botId"), false);
+  const target = (await next.groupChat(id)).runs.find(r => r.sourceMessageId === message.id && r.run.botId === bots[0].id);
+  assert(target);
+  assert.equal((await next.waitForRun(target.run.id, undefined, t.signal)).state, "succeeded");
+  assert.equal((await send()).message.id, message.id);
+  const replies = (await next.listGroupMessages(id)).filter(m => m.replyTo?.messageId === message.id);
+  assert.deepEqual(replies.map(m => m.authorId), [bots[0].id]);
+  const { room } = JSON.parse(answers.at(-1).at(-2).content);
+  assert.equal(room.anotherBotSharesYourName, true);
+  assert.equal(room.youSpokeInLastExchange, false);
+  assert(answers.at(-1).some(m => m.role === "user" && m.content.startsWith("[Other Bot] ") && m.content.includes(bots[1].id)));
+  assert(!answers.at(-1).some(m => m.role === "assistant" && m.content === "Ready"));
+});
+
 test("the answering Bot sees its own current room label and the requester's messages by ID", { timeout: 45000 }, async t => {
   const turns = [];
   const { client, address } = await nativeProduct(t, body => {
@@ -276,6 +355,47 @@ test("the selector uses current public roles and can end a turn without a respon
   await client.waitForRun(next.runs[0].id, undefined, t.signal);
   assert.equal(choices.length, 3);
   assert(choices[2].roster.every(m => !("label" in m)));
+});
+
+test("text-only automatic turns can change speaker or stay silent without granting tools", { timeout: 45000 }, async t => {
+  const choices = [], replies = [];
+  const { client } = await nativeProduct(t, body => {
+    if (body.messages[0].content.startsWith("Write a brief opening line")) return answer("");
+    if (!body.messages[0].content.startsWith("Choose the audience")) {
+      replies.push(body.tools ?? []);
+      return answer("Done");
+    }
+    const state = JSON.parse(body.messages.at(-1).content);
+    choices.push(state);
+    const selected = state.roster.find(member => member.name === "Editor");
+    return answer(JSON.stringify(choices.length === 1
+      ? { intent: "review", confidence: "high", participation: "individual", audience: "SELECT", botIds: [selected.id] }
+      : { intent: "archive", confidence: "high", participation: "silent", audience: "NONE", botIds: [] }));
+  });
+  const { id } = await client.createGroup("Short replies");
+  const first = await client.createBot("Analyst", "Read.");
+  const editor = await client.createBot("Editor", "Review.");
+  for (const bot of [first, editor]) await client.addGroupMember(id, "bot", bot.id);
+  const send = async input => {
+    const key = randomUUID();
+    const post = () => client.postGroupMessage(id, { input, audience: "auto", replyOptions: { toolMode: "text" } }, key);
+    const initial = await post();
+    const lead = await client.waitForRun(initial.runs[0].id, undefined, t.signal);
+    assert.equal(lead.state, "succeeded", lead.error);
+    assert.equal((await post()).runs[0].id, lead.id);
+    return initial.message.id;
+  };
+  const source = await send("Only the editor should confirm. Leave the analyst out.");
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].collaborate, false);
+  const next = (await client.groupChat(id)).runs.find(r => r.run.botId === editor.id);
+  assert(next);
+  assert.equal((await client.waitForRun(next.run.id, undefined, t.signal)).output, "Done");
+  await send("For the record only. Nobody should answer.");
+  assert.equal(choices.length, 2);
+  assert.deepEqual(replies, [[]]);
+  const messages = (await client.listGroupMessages(id)).filter(m => m.authorKind === "bot");
+  assert.deepEqual(messages.map(m => [m.authorId, m.replyTo.messageId]), [[editor.id, source]]);
 });
 
 test("text-only room turns omit host tools and bind short upstream results to the current assignment", { timeout: 45000 }, async t => {

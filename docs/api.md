@@ -607,8 +607,8 @@ The SDK default, `"parallel"`, treats the IDs as a set. Each Bot sees the histor
 before the message. With `"sequential"`, the array sets the speaker order.
 Each speaker waits for preceding speakers and can read their public replies.
 Chat requests a sequence for multiple individually selected Bots by default.
-The **Everyone** action defaults to parallel replies.
-The message retains the ordered IDs and a `multiple` routing decision.
+Selecting **@everyone** in Chat defaults to parallel replies.
+For a sequence, the message retains the ordered IDs and a `multiple` routing decision.
 Reusing a key with a different mode or sequence returns `409 idempotency_conflict`.
 A single recipient or handoff must omit `replyMode`.
 
@@ -635,7 +635,9 @@ With automatic replies enabled, the default router chooses one initial speaker f
 
 For an unquoted message without selected recipients in a group with two to eight Bots, the initial speaker may use one metered model call to select an eligible speaker. The decision uses the public roster with stable IDs, up to eight recent public messages and the original text. It skips requests over 8,000 characters. An automatic turn allows at most one speaker. Only `collaborate` authorizes a model-selected sequence or collective participation. The host checks returned IDs against the frozen roster and current permissions.
 
-The selector sees public role labels for eligible members, keyed by stable Bot ID. A speaker receives its own current role for this group. In shared conversations the native Worker uses verified human IDs to distinguish the requester's history, even if display names match. Public roles and display names confer no permissions.
+The host keeps its fallback choice out of the selection prompt. The Worker and local CLI distinguish recent speakers by eligible Bot IDs, even when display names coincide. The selector receives at most 500 Unicode code points per history item. It does not receive IDs for humans or former members through those speaker fields. The selector can use a direct request by name or public role to choose a roster ID. Names in examples and exclusions carry no delivery authority. To guarantee a recipient, use `selected` with that Bot's ID.
+
+A speaker receives its own current role for this group. In shared conversations the native Worker uses verified human IDs to distinguish the requester's history, even if display names match. Public roles and display names confer no permissions.
 
 For an automatic, unassigned text message, the selector can honor an explicit request for no answer. A high-confidence silent decision completes the initial run without publishing a Bot message. Retrying with the same key returns the original receipt. The host rejects silence after steering, visible output or delegation, and for explicit recipients, quoted replies, collaboration and attachments. A malformed or uncertain decision leaves the initial speaker in place.
 
@@ -659,7 +661,7 @@ In a single-speaker exchange a requested speaker can return after completing a t
 
 Chat shows the linked run status under the public invitation. Only linked runs confirm delivery. Parallel replies appear as ready. Late replies retain their original reference.
 
-For a text exercise, send `replyOptions: { toolMode: "text" }`. Eligible native room turns omit the host tool catalog and the built-in history search tools. Attachments, delegated child work, triggers, hosted execution and automatic teams retain their normal tools. Use explicit sequential recipients for a text-only relay. The strings `/room-text` and `/final` have no special meaning to the API.
+For a text exercise, send `replyOptions: { toolMode: "text" }`. Eligible native room turns omit the host tool catalog and the built-in history search tools. An unassigned turn still uses the normal audience decision, including its model budget and the option to stay silent. A newly selected speaker inherits the text-only setting. Attachments, delegated child work, triggers, hosted execution and automatic teams retain their normal tools. Use explicit sequential recipients for a text-only relay. The strings `/room-text` and `/final` have no special meaning to the API.
 
 When the human explicitly requests a single teammate to speak without a proxy response, the host can use the authorized handoff path to deliver that turn under the teammate’s identity. Check the child run and its delivery receipt before treating a transfer as complete. A model-generated tool envelope cannot start a task.
 

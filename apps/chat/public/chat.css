@@ -541,8 +541,6 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
   display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
   min-width: 0; font-size: .8rem; color: var(--muted); margin: 3px 0;
 }
-#reply-plan select, #reply-plan button { font: inherit; max-width: 100%; min-width: 0; padding: 5px 8px; }
-#reply-plan select { max-width: min(48%, 210px); }
 .group-progress { display: block; overflow-wrap: anywhere; }
 
 #group-responsibility { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
@@ -564,6 +562,10 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .mention-list [role="option"] {
   clear: both; display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; cursor: pointer; overflow-wrap: anywhere;
 }
+.mention-list .everyone-icon {
+  display: grid; place-items: center; flex: 0 0 26px; height: 26px; border-radius: 50%;
+  color: var(--filter-ink); background: var(--filter-active); font-weight: 600;
+}
 .mention-list .avatar { width: 26px; height: 26px; flex-basis: 26px; }
 .mention-list [aria-selected="true"] { background: var(--filter-active); color: var(--filter-ink); }
 .mention-list [role="option"]:hover { background: var(--soft); }
@@ -580,7 +582,6 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 .mention-preview button > .avatar { width: 21px; height: 21px; flex-basis: 21px; }
 .mention-preview .mention-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mention-preview button > span:last-child { font-size: 1rem; line-height: 1; }
-.handoff-select { display: flex; gap: 5px; align-items: center; }
 
 .sign-in { min-height: 100dvh; display: grid; padding: 20px; place-items: center; background: var(--nav); }
 .sign-in section { width: min(400px, 100%); padding: 28px; border: 1px solid var(--border); border-radius: 17px; background: var(--paper); box-shadow: 0 8px 28px var(--card-shadow); }
@@ -1427,8 +1428,6 @@ details.room-recipients > summary { color: inherit; min-height: 28px; line-heigh
   .room-turn .message-content > time { line-height: 36px; }
 }
 .room-activity .run-card { color: var(--ink); }
-.mention-preview .handoff-select { color: var(--muted); font-size: .8rem; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
-.mention-preview .handoff-select select { min-width: 0; max-width: 160px; }
 
 .nav-row { position: relative; }
 .nav-row .nav-item { padding-right: 32px; }
