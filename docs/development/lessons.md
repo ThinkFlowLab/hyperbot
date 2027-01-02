@@ -884,3 +884,12 @@ enabled. The execution runner now disables it with the SDK. The
 option and verify a draft on turn eight, submission on nine and confirmation
 on ten. Run `HYPERBOT_TEST_REAL_SANDBOX=1 node --test tests/st/execution-benchmark.test.mjs`
 with the sandbox image available.
+
+## Explain state that does not persist in a simulator
+
+Two AppWorld replays repeatedly failed to read notes and groups after a
+successful login. The Python interpreter retains variables, but AppWorld
+builds a new request header for each call. Describe that boundary in the
+adapter help. Keep task text, API arguments and scoring untouched. Run
+`python tests/support/official/test_schedule.py` to check the
+[adapter contract](../../tests/support/official/test_schedule.py).

@@ -56,7 +56,7 @@ class SimulatorTest(unittest.TestCase):
             time.sleep(1.5)
             self.assertFalse(Path(cwd, "late").exists())
 
-    def test_appworld_exposes_time_and_answer_contract_without_rewriting_the_task(self):
+    def test_appworld_exposes_api_time_and_answer_contract_without_rewriting_the_task(self):
         class LocalWorld:
             def __init__(self, task_id):
                 self.task = SimpleNamespace(instruction="How many items arrived today?")
@@ -68,6 +68,8 @@ class SimulatorTest(unittest.TestCase):
                 result = json.loads(out.getvalue())
         self.assertEqual(result["prompt"], "How many items arrived today?")
         self.assertIn("datetime.datetime.now()", result["help"])
+        self.assertIn("pass its access_token explicitly", result["help"])
+        self.assertIn("Do not print passwords or tokens", result["help"])
         self.assertIn("Python number", result["help"])
 
     def test_appworld_uses_cell_status_instead_of_printed_text(self):
