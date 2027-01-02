@@ -328,3 +328,24 @@ test("Chat renders opt-in Trajectory waterfall, filters, step inspector, redacti
   await dialog.locator("[data-traj-clear]").click();
   assert(await dialog.locator(".trajectory-run").count() >= 3, "Expected all runs restored after clearing filters");
 });
+
+test("connector step status stays on one line on phone and desktop", async t => {
+  const { stepList } = await import("../dist/ui/trajectory.js");
+  const browser = await chromium.launch({ executablePath: process.env.HYPERBOT_BROWSER_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const connector = { toolkit: "github", accountLabel: "Account #" + "a".repeat(64), source: "hyperbot" };
+  const spans = [["failed", "read"], ["pending", "write"], ["pending", "user_input"]].map(([status, effect]) =>
+    ({ status, effect, kind: "tool", category: "GITHUB_NATIVE_LIST_REPOSITORIES", durationMs: 1270, connector }));
+  await page.setContent('<div class="step-panel">' + stepList({ spans }) + '</div>');
+  await page.addStyleTag({ path: new URL("../public/chat.css", import.meta.url).pathname });
+  for (const width of [260, 320, 1024]) {
+    await page.setViewportSize({ width, height: 640 });
+    const rows = await page.locator(".step-panel li").evaluateAll(items => items.map(row => {
+      const status = row.querySelector("span.muted");
+      return [status.textContent, status.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(status).lineHeight)),
+        row.scrollWidth <= row.clientWidth, !!row.querySelector(".step-source")];
+    }));
+    assert.deepEqual(rows, ["failed", "Awaiting approval", "Awaiting answer"].map(text => [text, true, true, true]));
+  }
+});
