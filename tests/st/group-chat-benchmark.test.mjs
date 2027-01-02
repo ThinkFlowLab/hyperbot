@@ -34,7 +34,7 @@ if (process.env.GROUP_DATA) {
     });
     const report = await benchmark(client, process.env.GROUP_TRACK, [row], "fixture", "sample");
     assert.equal(report.turns, row.turns?.length ?? 2);
-    assert.equal(report.passed, 0);
+    assert.equal(report.passed, Number(row.turns?.every(turn => turn.expected_output === "SILENT") ?? false));
     if (row.turns) assert.equal(report.counts.fp, 0);
   });
 }

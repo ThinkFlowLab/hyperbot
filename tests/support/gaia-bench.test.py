@@ -666,10 +666,11 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertIsNone(parse_long_horizon_zip(zip_json("long-horizon-results.json", {"version": 2, "overall": {"passed": 1, "total": 1}})))
 
     def test_group_chat_public_tracks(self):
-        ambient = dict(version=1, benchmark="ambient", mode="sample", passed=6, total=10, turns=100,
+        ambient = dict(version=1, benchmark="ambient", mode="sample", passed=16, total=20, turns=100,
                        counts=dict(tp=4, tn=90, fp=5, fn=1), private="hidden")
-        domains = {k: dict(passed=6, total=12) for k in ("Finance", "Technology", "Healthcare", "Manufacturing")}
-        memory = dict(version=1, benchmark="groupmem", mode="weekly", passed=24, total=48, domains=domains)
+        totals = {"Finance": 214, "Technology": 213, "Healthcare": 130, "Manufacturing": 158}
+        domains = {k: dict(passed=6, total=v) for k, v in totals.items()}
+        memory = dict(version=1, benchmark="groupmem", mode="weekly", passed=24, total=715, domains=domains)
 
         class Actions:
             def get(self, path, params):
@@ -697,14 +698,18 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertAlmostEqual(prior["ambient"]["macro_f1"], 4/14 + 90/186)
         self.assertAlmostEqual(prior["ambient"]["fir"], 5/95)
         self.assertAlmostEqual(prior["ambient"]["mir"], 1/5)
-        self.assertEqual(prior["groupmem"]["Finance"], dict(correct=6, total=12))
+        self.assertEqual(prior["groupmem"]["Finance"], dict(correct=6, total=214))
 
         def parse(doc, **changes):
             track = doc["benchmark"]
             return parse_execution_zip(zip_json(track + "-results.json", {**doc, **changes}), track)
 
-        for changes in [dict(passed=10), dict(version=2), dict(mode="weekly"), dict(turns=99)]:
+        for changes in [dict(passed=20), dict(version=2), dict(mode="weekly"), dict(turns=99)]:
             self.assertIsNone(parse(ambient, **changes))
+        full = dict(tp=429, tn=15793, fp=0, fn=0)
+        self.assertEqual(parse(ambient, mode="weekly", total=1212, passed=1212, turns=16222,
+                               counts=full)["score"], dict(correct=1212, total=1212))
+        self.assertIsNone(parse(memory, total=48))
         self.assertIsNone(parse(memory, passed=25))
         self.assertIsNone(parse(memory, domains={}))
         zero = {k: dict(passed=0, total=6) for k in domains}

@@ -20,7 +20,9 @@ test("group chat first-pass delivery", { timeout: 18_000_000 }, async t => {
   const worker = await spawnWorker(t, tokens.worker, { name: model, key, url: url.href }, {}, undefined, options);
   const api = await spawnApi(t, worker, tokens, db, { HYPERBOT_PROFILE: "application" }, options);
   const report = await benchmark(new HyperbotClient(api.address, tokens.api), GROUP_TRACK, rows, model, BENCH_MODE);
-  await writeFile(`${GROUP_TRACK}-results.json`, JSON.stringify(report, null, 2));
+  report.shard = Number(process.env.SHARD);
+  report.ids = rows.map(row => row.id);
+  await writeFile(`${GROUP_TRACK}-${report.shard}.json`, JSON.stringify(report, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) {
     await appendFile(process.env.GITHUB_STEP_SUMMARY,
       `${GROUP_TRACK} (${report.mode}) · ${report.passed}/${report.total} first-pass cases · ${report.calls} calls\n`);

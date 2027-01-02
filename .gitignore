@@ -14,7 +14,9 @@ composio.key.*
 logs/
 test-results/
 /ambient-results.json
+/ambient-[0-9]*.json
 /groupmem-results.json
+/groupmem-[0-9]*.json
 .DS_Store
 .hyperbot-local-outside-*/
 /.agents/skills/pstack-house-rules/upstream/

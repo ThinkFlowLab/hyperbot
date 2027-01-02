@@ -24,10 +24,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        track: [execution, swebench, long-horizon, ambient, groupmem]
+        track: [execution, swebench, long-horizon]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (matrix.track == 'swebench' || matrix.track == 'ambient') && 330 || 155 }}
+    timeout-minutes: ${{ matrix.track == 'swebench' && 330 || 155 }}
     env:
       HYPERBOT_TEST_PYTHON: python
       BENCH_MODE: ${{ (github.event.schedule == '17 20 * * 6' || inputs.full) && 'weekly' || 'sample' }}
@@ -50,38 +50,7 @@ jobs:
       - run: python tests/support/prepare-ci.py --office
       - run: python -m pip install pyarrow==21.0.0
       - run: docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
-        if: matrix.track == 'execution' || matrix.track == 'swebench'
-      - name: Prepare pinned Social AI Ambient Bench
-        if: matrix.track == 'ambient'
-        run: |
-          curl -fsSL --retry 3 --max-time 90 -o "$RUNNER_TEMP/ambient.jsonl" \
-            https://huggingface.co/datasets/text-ai/social-ai-ambient-bench/resolve/5efda0b267d6bd5ecae74cbe1141a66f64495661/data/test.jsonl
-          python tests/support/group-chat-data.py ambient "$RUNNER_TEMP/ambient.jsonl" "$RUNNER_TEMP/group.json"
-      - name: Prepare GroupMemBench with the pinned BM25 baseline
-        if: matrix.track == 'groupmem'
-        run: |
-          python -m pip install rank-bm25==0.2.2
-          git init -q "$RUNNER_TEMP/groupmem"
-          git -C "$RUNNER_TEMP/groupmem" fetch --depth=1 https://github.com/UCSB-NLP-Chang/GroupMemBench.git 461f00c3e8a1a4a3a2ed5814b729014502c4702f
-          git -C "$RUNNER_TEMP/groupmem" checkout --detach FETCH_HEAD
-          python tests/support/group-chat-data.py groupmem "$RUNNER_TEMP/groupmem" "$RUNNER_TEMP/group.json"
-      - name: Replay a public case with a loopback model
-        if: matrix.track == 'ambient' || matrix.track == 'groupmem'
-        env:
-          GROUP_DATA: ${{ runner.temp }}/group.json
-          GROUP_TRACK: ${{ matrix.track }}
-        run: node --test tests/st/group-chat-benchmark.test.mjs
-      - name: Evaluate public group chat sample
-        if: matrix.track == 'ambient' || matrix.track == 'groupmem'
-        env:
-          GROUP_DATA: ${{ runner.temp }}/group.json
-          GROUP_TRACK: ${{ matrix.track }}
-          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
-          DEEPSEEK_MODEL: deepseek-flash
-        run: |
-          test -n "$LLMBOTS_API_KEY"
-          umask 077
-          node --test tests/live/group-chat-benchmark.mjs
+        if: matrix.track != 'long-horizon'
       - name: Verify long-horizon benchmark controls before using model credentials
         if: matrix.track == 'long-horizon'
         run: node --test tests/unit/long-horizon-score.test.mjs tests/st/long-horizon-benchmark.test.mjs
@@ -151,6 +120,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       plan: ${{ steps.select.outputs.plan }}
+      groups: ${{ steps.select.outputs.groups }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -160,7 +130,106 @@ jobs:
           FULL: ${{ github.event.schedule == '17 20 * * 6' || inputs.full == true }}
         run: |
           python tests/support/official/test_schedule.py
+          python tests/support/test_group_chat_schedule.py
+          echo "groups=$(python tests/support/group_chat_schedule.py plan)" >> "$GITHUB_OUTPUT"
           echo "plan=$(python tests/support/official/schedule.py plan)" >> "$GITHUB_OUTPUT"
+
+  group-shards:
+    name: ${{ matrix.track }} · shard ${{ matrix.shard }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.groups) }}
+    env:
+      HYPERBOT_TEST_PYTHON: python
+      BENCH_MODE: ${{ matrix.mode }}
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ matrix.shards }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            packages/agent-core/worker/requirements.txt
+            tests/support/nightly-office-requirements.txt
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: python tests/support/prepare-ci.py
+      - name: Prepare pinned Social AI Ambient Bench
+        if: matrix.track == 'ambient'
+        run: |
+          curl -fsSL --retry 3 --max-time 90 -o "$RUNNER_TEMP/ambient.jsonl" \
+            https://huggingface.co/datasets/text-ai/social-ai-ambient-bench/resolve/5efda0b267d6bd5ecae74cbe1141a66f64495661/data/test.jsonl
+          python tests/support/group-chat-data.py ambient "$RUNNER_TEMP/ambient.jsonl" "$RUNNER_TEMP/group.json"
+      - name: Prepare GroupMemBench with the pinned BM25 baseline
+        if: matrix.track == 'groupmem'
+        run: |
+          python -m pip install rank-bm25==0.2.2
+          git init -q "$RUNNER_TEMP/groupmem"
+          git -C "$RUNNER_TEMP/groupmem" fetch --depth=1 https://github.com/UCSB-NLP-Chang/GroupMemBench.git 461f00c3e8a1a4a3a2ed5814b729014502c4702f
+          git -C "$RUNNER_TEMP/groupmem" checkout --detach FETCH_HEAD
+          python tests/support/group-chat-data.py groupmem "$RUNNER_TEMP/groupmem" "$RUNNER_TEMP/group.json"
+      - name: Replay a public case with a loopback model
+        env:
+          GROUP_DATA: ${{ runner.temp }}/group.json
+          GROUP_TRACK: ${{ matrix.track }}
+        run: node --test tests/st/group-chat-benchmark.test.mjs
+      - name: Evaluate public group chat shard
+        env:
+          GROUP_DATA: ${{ runner.temp }}/group.json
+          GROUP_TRACK: ${{ matrix.track }}
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
+          DEEPSEEK_MODEL: deepseek-flash
+        run: |
+          test -n "$LLMBOTS_API_KEY"
+          umask 077
+          node --test tests/live/group-chat-benchmark.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: group-${{ github.run_attempt }}-${{ matrix.track }}-${{ matrix.shard }}
+          path: ${{ matrix.track }}-${{ matrix.shard }}.json
+          retention-days: 2
+          if-no-files-found: error
+
+  group-results:
+    name: L5 · ${{ matrix.track }}
+    needs: [plan, group-shards]
+    if: always() && needs.plan.result == 'success' && !cancelled()
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        track: [ambient, groupmem]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: group-${{ github.run_attempt }}-${{ matrix.track }}-*
+          merge-multiple: true
+          path: parts
+      - name: Verify complete coverage and aggregate counters
+        env:
+          FULL: ${{ github.event.schedule == '17 20 * * 6' || inputs.full == true }}
+        run: python tests/support/group_chat_schedule.py merge ${{ matrix.track }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.track }}-first-pass
+          path: ${{ matrix.track }}-results.json
+          retention-days: 14
+          if-no-files-found: error
 
   public:
     name: ${{ matrix.track }} · ${{ matrix.offset }} + ${{ matrix.count }}
