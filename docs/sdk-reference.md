@@ -120,6 +120,7 @@ listModels(): Promise<BotModelCatalog>;
 shareBot(id: string, applicationId: string, userId: string): Promise<BotShare>;
 listBotShares(id: string): Promise<BotShare[]>;
 revokeBotShare(id: string, shareId: string): Promise<void>;
+aboutHistory(botId: string): Promise<{ version: number; instructions: string; learnedAbout: string | null; }[]>;
 updateBot(botId: string, edit: BotEdit): Promise<Bot>;
 botAvatar(botId: string, groupId?: string): Promise<Response>;
 botTimeZone(botId: string): Promise<string | null>;
