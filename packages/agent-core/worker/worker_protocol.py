@@ -624,6 +624,7 @@ class HostGroup(ProtocolModel):
     operation: Literal["group"]
     includeDeliveries: bool = False
     includeProjectRefs: bool = False
+    includeMessageContext: bool = False
 
 
 class HostToolImage(ProtocolModel):
@@ -719,6 +720,8 @@ class HostHistoryReply(ProtocolModel):
 
 
 class HostGroupMessage(ProtocolModel):
+    replyToMessageId: HostIdentifier | None = None
+    queuedRequest: bool = False
     id: HostIdentifier
     groupId: HostIdentifier
     authorKind: Literal["user", "bot"]

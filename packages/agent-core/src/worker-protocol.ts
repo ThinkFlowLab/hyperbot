@@ -33,6 +33,9 @@ export type AgentHostWindowRequest =
   | { operation: "get" | "scan" | "delete" | "deletePrefix"; key: string }
   | { operation: "put" | "reserve"; key: string; data: AgentHostWindowData; expiresIn?: number | null };
 
+type HostGroupMessage = Omit<GroupMessage, "authorSubjectKind" | "sourceArtifactIds" | "routing" | "replyTo">
+  & { replyToMessageId?: string | null; queuedRequest?: boolean };
+
 export type AgentHostRequest =
   | { operation: "record"; event: AgentHostEvent }
   | { operation: "pause"; event: Extract<AgentHostEvent, { event_type: "execution.paused" }>; tools: WorkerToolCall[] }
@@ -41,7 +44,7 @@ export type AgentHostRequest =
   | { operation: "report"; modelCallId: string; usage:
       | { status: "known"; prefix?: { system: string; tools: string } | null; input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reason?: string | null }
       | { status: "unknown"; input_tokens?: null; output_tokens?: null; reason: string } }
-  | { operation: "group"; includeDeliveries?: boolean; includeProjectRefs?: boolean }
+  | { operation: "group"; includeDeliveries?: boolean; includeProjectRefs?: boolean; includeMessageContext?: boolean }
   | { operation: "selectSpeakers"; names: string[] }
   | { operation: "toolImage"; digest: string }
   | { operation: "toolSchemas"; names: string[] }
@@ -124,7 +127,7 @@ export interface WorkerMessages {
   HostWindowReply: { value: AgentHostWindowData | null };
   HostScanReply: { value: Record<string, AgentHostWindowData> };
   HostHistoryReply: { value: AgentHostEvent[] };
-  HostGroupReply: { value: { groupId: string; name: string; source: GroupMessage; messages: GroupMessage[];
+  HostGroupReply: { value: { groupId: string; name: string; source: HostGroupMessage; messages: HostGroupMessage[];
     deliveredMessageIds?: string[]; deliveryProjects?: Record<string, string>;
     projectRefs?: {botId: string; name: string; messageId: string; project: string}[];
     openFloor?: { members: string[]; text: string; directed?: boolean } | null; roundReplyIds?: string[]; speakerNames?: string[]; publicDraft?: string | null } };

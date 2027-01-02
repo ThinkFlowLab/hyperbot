@@ -463,7 +463,8 @@ class CacheUsageRail(DeepAgentRail):
         self.session = context.session
         self.prefix = context.extras.get(CACHE_USAGE)
         self.request, self.spec, _, grant, resumed = context.extras[HOST_HISTORY]
-        self.group = context.ports.group_chat if grant.groupId and not resumed else None
+        self.group_turn = bool(grant.groupId)
+        self.group = context.ports.group_chat if self.group_turn and not resumed else None
         self.observe = not (resumed or grant.modelConnection or grant.groupId)
         self.replanned = False
 
@@ -476,9 +477,12 @@ class CacheUsageRail(DeepAgentRail):
             self.prefix = None
 
     async def before_model_call(self, ctx):
-        # Agent Core also registers built-in history tools independently of host grants.
+        # Core registers tools independently of host grants. Text-only turns
+        # have no tools. Other group turns use the host's scoped session search.
         if getattr(self.request, "groupTextOnly", False):
             ctx.inputs.tools = []
+        elif self.group_turn and ctx.inputs.tools:
+            ctx.inputs.tools = [tool for tool in ctx.inputs.tools if tool.name != "search_group_messages"]
         recovery = ctx.extra.pop("hyperbot_tool_recovery", None)
         if recovery:
             hint = ("The last tool batch reached the output limit. For long files, use incremental writes "
