@@ -783,6 +783,10 @@ the intended provider error. Check the initial tools and request the exact
 schema through Agent Core when needed. Run
 `node --test tests/st/web-search.test.mjs` to verify both paths.
 
+## Build independently of shard order
+
+Run the headless package build in a clean checkout before testing shared UI libraries. The event tests import the local app library directly. A different shard can build Chat on demand, so a warm checkout or a particular shard assignment can hide a missing reference in the root build.
+
 ## Verify the tool menu when measuring proactive reports
 
 The Verified profile requested updates but disabled both features that register
