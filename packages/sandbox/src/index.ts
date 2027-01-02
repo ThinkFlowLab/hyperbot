@@ -293,11 +293,13 @@ export function sandboxToolsPlugin({ defaultReadTools = false, taskBash = false,
             const image = data && imageMediaType(data);
             const limit = data && !image ? defaultOutputBytes : outputLimit(output);
             const size = data?.byteLength ?? outputSize;
+            const directory = name === shell.name && runner.bashPathVariables ? "$HB_OUTPUT_DIR" : "output/";
             if (size !== undefined && size > limit) return { content: JSON.stringify({ ...receipt,
               status: "output_too_large", size_bytes: size, limit_bytes: limit,
-              next: "Create a smaller file in output/. For a photo, crop the region of interest or save it as JPEG and set the matching filename." }) };
+              next: `Create a smaller file in ${directory}. For a photo, crop the region of interest or save it as JPEG and set the matching filename.` }) };
             if (!data) return { content: JSON.stringify({ ...receipt, status: "output_unavailable",
-              next: "Write a regular file under output/ with the exact requested filename." }) };
+              expectedFilename: output,
+              next: `No file was saved. Write a regular file named exactly as expectedFilename under ${directory} in the same call. Check it before submitting.` }) };
             const intermediate = name !== exportFile.name || parameters.delivery !== "conversation";
             const delivery = intermediate ? {
               delivery: "task",

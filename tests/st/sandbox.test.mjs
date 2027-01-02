@@ -213,7 +213,7 @@ test("sandbox rejects malformed input and never publishes failed, missing or exc
     id: "sandbox-limit-fixture", version: "1", provides: [sandboxRunnerService],
     activate(host) {
       host.provide(sandboxRunnerService, {
-        id: "sandbox-limit-fixture",
+        id: "sandbox-limit-fixture", supportsBash: true, bashPathVariables: true,
         async run({ code }) {
           calls.push(code);
           if (code === "unavailable") throw new Error("backend failed");
@@ -239,6 +239,14 @@ test("sandbox rejects malformed input and never publishes failed, missing or exc
   await check("sandbox_python", { code: "x", artifact_ids: [input, input] }, "invalid_artifact_ids");
   await check("sandbox_python_file", { code: "x", filename: "../out" }, "invalid_request");
   assert.deepEqual(calls, []);
+  for (const [tool, directory] of [["sandbox_bash", "$HB_OUTPUT_DIR"], ["sandbox_python", "output/"]]) {
+    const reply = await tools.execute(tool, { code: "missing", intermediate_filename: "verified diff.txt" }, scope);
+    const receipt = JSON.parse(reply.content);
+    assert.equal(receipt.status, "output_unavailable");
+    assert.equal(receipt.expectedFilename, "verified diff.txt");
+    assert.ok(receipt.next.includes(directory));
+    assert.equal(reply.artifact, undefined);
+  }
   for (const [code, status] of [["failed", "completed"], ["missing", "output_unavailable"], ["excessive", "output_too_large"],
     ["timeout", "timed_out"], ["no-package", "package_install_failed"], ["unavailable", "sandbox_unavailable"]]) {
     await check("sandbox_python_file", { code, filename: "result.txt" }, status);
@@ -390,8 +398,16 @@ test("Docker Bash can change directories and still use scoped inputs and outputs
   }));
   const execute = parameters => tools.execute("sandbox_bash", parameters,
     { ...scope, signal: AbortSignal.timeout(35_000) });
+  const misplaced = await execute({
+    intermediate_filename: "computed value.txt",
+    code: 'mkdir -p project/output && cd project && echo misplaced > "output/computed value.txt"',
+  });
+  const receipt = JSON.parse(misplaced.content);
+  assert.equal(receipt.status, "output_unavailable");
+  assert.ok(receipt.next.includes("$HB_OUTPUT_DIR"));
+  assert.equal(misplaced.artifact, undefined);
   const result = await execute({
-    artifact_ids: [input, generated.id], intermediate_filename: "computed value.txt",
+    artifact_ids: [input, generated.id], intermediate_filename: receipt.expectedFilename,
     code: [
       "set -eu",
       'mkdir "$TMPDIR/project" && cd "$TMPDIR/project"',
