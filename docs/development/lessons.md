@@ -873,3 +873,14 @@ when the preview reader closed the pipe. Drain the rest of the stream and
 preserve the command status. The [simulator regression](../../tests/support/official/test_schedule.py)
 checks a later file write and a deliberate nonzero exit on both sides of
 the byte limit. Run `python tests/support/official/test_schedule.py`.
+
+## Account for the opening before reserving finalization
+
+In local replays of SWE-bench 15128 and 15957, the model spent one admission on
+an opening and nine on the task. Both runs hit the ten-call cap before the
+tool-free answer. Asking the model to omit the opening left its admission
+enabled. The execution runner now disables it with the SDK. The
+[execution checks](../../tests/st/execution-benchmark.test.mjs) exercise the
+option and verify a draft on turn eight, submission on nine and confirmation
+on ten. Run `HYPERBOT_TEST_REAL_SANDBOX=1 node --test tests/st/execution-benchmark.test.mjs`
+with the sandbox image available.

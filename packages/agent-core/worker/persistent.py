@@ -318,8 +318,18 @@ class TurnBudgetRail(DeepAgentRail):
                 return
             window = ("One tool iteration remains." if remaining == 1
                       else f"{remaining} tool iterations remain including this one.")
+            delivery = ""
+            if {"sandbox_bash", "save_text_artifact"} <= tools:
+                delivery = (
+                    "If a requested text file is still outstanding and verified, submit it now with "
+                    "save_text_artifact. For a private draft use source_artifact_id and omit text. "
+                    if remaining == 1 else
+                    "For a requested text file, finish and verify the draft now. "
+                    "Capture it with intermediate_filename in the same sandbox call. "
+                    "Keep one tool iteration for save_text_artifact with source_artifact_id. "
+                )
             notice = (
-                f"Last round. {window} Reserve any required final submission. Check actual state against the requested scope, "
+                f"Last round. {window} {delivery}Reserve any required final submission. Check actual state against the requested scope, "
                 "repair only verified gaps, and confirm delivery. "
                 "Respect approvals and denials. Never repeat a side effect. Answer now if complete. "
                 "After the limit only a tool-free answer is possible."
@@ -1078,8 +1088,9 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
             query = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         finalization_state = {
             "can_continue": (request.continuationRemainingRounds or 0) > 0,
-            "last_round": (request.continuationCheckpoint is not None and request.continuationRemainingRounds == 0
-                           and request.nativeFinalization == "final_answer"),
+            # Single-round profiles have no checkpoint. Core still reserves a
+            # separate tool-free answer when native finalization is enabled.
+            "last_round": request.nativeFinalization == "final_answer" and not request.continuationRemainingRounds,
         }
         context = PersistentBuildContext(
             execution=execution,

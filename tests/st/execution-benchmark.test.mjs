@@ -135,7 +135,11 @@ test("repository approval requires a clean patch and grading requires identical 
     ["harness_error", text, "harness_error"], ["clean", text.trim(), "wrong_delivery"], ["clean", text, "pass"]]) {
     let approved = false, cancelled = false, graded = false;
     const client = {
-      createRun: () => ({ id: "run" }),
+      postMessage(conversation, message) {
+        assert.equal(conversation, "chat");
+        assert.deepEqual(message.replyOptions, { progress: { opening: false } });
+        return { runs: [{ id: "run" }] };
+      },
       getRun: () => ({ state: approved ? "succeeded" : "waiting_user" }),
       listActions: () => [{ status: "pending", runId: "run", botId: "bot", kind: "approval",
         toolName: tool, parameters: { name, text } }],
@@ -164,6 +168,46 @@ test("repository approval requires a clean patch and grading requires identical 
     assert.equal(metrics.draftMatch, "different");
     assert.equal(metrics.deliveryMatch, approved ? graded : undefined);
   }
+});
+
+test("the last tool slot can submit a verified draft before native confirmation", {
+  timeout: 120_000, skip: process.env.HYPERBOT_TEST_REAL_SANDBOX !== "1",
+}, async t => {
+  const name = "result.txt";
+  let calls = 0;
+  const fake = await startFakeModel(t, (body, response) => {
+    calls++;
+    const invoke = (tool, args) => ({ role: "assistant", content: null, tool_calls: [{ id: randomUUID(),
+      type: "function", function: { name: tool, arguments: JSON.stringify(args) } }] });
+    let message;
+    if (calls < 8) {
+      message = invoke("sandbox_bash", { code: "echo " + calls });
+    } else if (calls === 8) {
+      message = invoke("sandbox_bash", { code: 'printf verified > "$HB_OUTPUT_DIR/result.txt"', intermediate_filename: name });
+    } else if (calls === 9) {
+      const draft = body.messages.findLast(m => m.role === "tool");
+      const notice = body.messages.findLast(m => m.role === "user");
+      assert.ok(notice.content.includes("One tool iteration remains"));
+      assert.ok(notice.content.includes("source_artifact_id"));
+      assert.ok(draft.content.startsWith("Artifact ID: "));
+      message = invoke("save_text_artifact", {
+        name, format: "text", source_artifact_id: draft.content.split("\n")[0].slice("Artifact ID: ".length),
+      });
+    } else {
+      assert.equal(calls, 10);
+      assert.ok(!body.tools?.length);
+      message = { role: "assistant", content: "Delivered." };
+    }
+    modelReply(response, body, message, { id: randomUUID(), model: "fixture" });
+  });
+  const stack = await executionClient(t, { name: "fixture", url: fake.url });
+  const item = { id: "fixture", turns: [{ name, tool: "save_text_artifact", files: [], prompt: "Deliver the result.",
+    check: bytes => bytes.toString() === "verified" }] };
+  const row = await attempt(stack, item, t.signal);
+  assert.equal(row.outcome, "pass");
+  assert.equal(calls, 10);
+  assert.deepEqual(row.fileDelivery, { lastToolStep: 9, firstDraftStep: 8, missingOutputs: 0,
+    approval: "approved", files: 1 });
 });
 
 test("repository approval matches an actual sandbox draft to the downloaded patch", {

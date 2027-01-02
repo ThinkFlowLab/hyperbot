@@ -15,7 +15,7 @@ export async function executionClient(t, model, { repositories = false } = {}) {
   const moduleUrl = name => JSON.stringify(new URL("../../../packages/" + name + "/dist/index.js", import.meta.url).href);
   await writeFile(extension, `
     import { runHookServices } from ${moduleUrl("core")};
-    import { nativeToolIterationsPlugin } from ${moduleUrl("agent-core")};
+    import { nativeToolIterationsPlugin, nativeFinalizationPlugin, nativeContinuationRoundsPlugin } from ${moduleUrl("agent-core")};
     import { xlsxPlugin } from ${moduleUrl("xlsx")};
     import { docxPlugin } from ${moduleUrl("docx")};
     import { modelCapsPlugin } from ${moduleUrl("usage")};
@@ -39,9 +39,10 @@ export async function executionClient(t, model, { repositories = false } = {}) {
       },
     };
     export default { apiVersion: 1, id: "execution-tools", version: "1",
-      // Reserve one admission for optional helper calls.
+      // Let Core use the final tool slot for approval and one tool-free call for confirmation.
+      // Disable rollover so the same task cap covers every call, including helpers.
       plugins: [isolated, ...(${repositories} ? [repairPolicy] : [xlsxPlugin(), docxPlugin()]),
-        nativeToolIterationsPlugin(${repositories ? 39 : 9}),
+        nativeToolIterationsPlugin(${repositories ? 39 : 9}), nativeFinalizationPlugin, nativeContinuationRoundsPlugin(0),
         modelCapsPlugin({ server: [{ period: "task", calls: ${repositories ? 40 : 10} }] })] };
   `);
   const profile = await writeProfile(directory, [extension], ["desktop-cua", "bot-memory",
@@ -110,7 +111,12 @@ export async function executeTurn({ client, evidence, draft, db }, bot, conversa
     artifactIds.push(file.id);
   }
   const timing = draft ? progressTiming(Date.now()) : undefined;
-  const { id } = await client.createRun(bot.id, turn.prompt, randomUUID(), { conversationId, artifactIds }, signal);
+  // A preamble competes with tool-free confirmation for the last admission.
+  // Keep milestone reports and automatic check-ins enabled.
+  const { runs: [run] } = await client.postMessage(conversationId, {
+    input: turn.prompt, artifactIds, replyOptions: { progress: { opening: false } },
+  }, randomUUID(), signal);
+  const { id } = run;
   const delivery = { approval: "not_seen", files: null };
   let decided = false;
   let checkedPatch;
