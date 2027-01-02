@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { roomChoicePrompt } from "../../packages/agent-core/dist/index.js";
 import { modelReply, startFakeModel } from "../support/openai.mjs";
 import { harnessHost } from "../support/local-harness.mjs";
 
@@ -29,13 +30,13 @@ async function cli() {
   }
 }
 
-async function room(t, model) {
+async function room(t, model, names = ["Codex", "codex", "Reviewer"]) {
   const { dir, start } = await harnessHost(t, model);
   await writeFile(join(dir, "codex"), "#!" + process.execPath + "\n(" + cli.toString() + ")()", { mode: 0o700 });
   const { client: c } = await start("codex");
   const group = await c.createGroup("Code");
   const bots = [];
-  for (const name of ["Codex", "codex", "Reviewer"]) {
+  for (const name of names) {
     const bot = await c.createBot(name, "private-role-" + name, { harnessId: model && name === "Reviewer" ? undefined : "codex", enabledTools: [] });
     bots.push(bot);
     await c.addGroupMember(group.id, "bot", bot.id);
@@ -64,6 +65,20 @@ async function room(t, model) {
 
 const all = { intent: "participate", confidence: "high", participation: "collective", audience: "ALL", botIds: [] };
 const replies = { Codex: "One", codex: "Two", Reviewer: "Three" };
+
+test("the selector keeps 500 Unicode code points and excludes former Bot IDs", () => {
+  const audience = { room: "Art", members: ["Robin", "Robin"], botIds: ["a", "b"], collaborate: false,
+    provisional: "Robin", new_message: { from: "Pat", text: "Which speaker mentioned the tree?" } };
+  const prefix = "🌳".repeat(300) + "林".repeat(199) + "🌲";
+  const prompt = roomChoicePrompt(audience, [
+    { authorKind: "bot", authorName: "Robin", botId: "departed", text: "Ready" },
+    { authorKind: "bot", authorName: "Robin", botId: "b", text: prefix + "omitted" },
+  ]);
+  const { last_exchange, history } = JSON.parse(prompt.split("\n").at(-1));
+  assert.deepEqual(last_exchange, { spoke_ids_in_order: ["b"], did_not_speak_ids: ["a"] });
+  assert.deepEqual(history[0], { from: "Robin", kind: "bot", text: "Ready" });
+  assert.equal(history[1].text, prefix);
+});
 
 test("local group speakers follow the collective schedule and use isolated public routing", async t => {
   const { ask, turns } = await room(t);
@@ -130,7 +145,24 @@ test("a stalled local judgment falls back to one speaker and preserves the next 
   assert.deepEqual(await ask("Hi", "stall", replies), ["One"]);
   assert.deepEqual(await ask("Someone else?", { ...all, audience: "SELECT", botIds: [bots[1].id] }, replies), ["Two"]);
   const routes = (await turns()).filter(t => t.turn.new_message);
-  assert.deepEqual(routes[1].turn.last_exchange, { spoke_in_order: ["Codex"], did_not_speak: ["codex", "Reviewer"] });
+  assert.deepEqual(routes[1].turn.last_exchange, {
+    spoke_ids_in_order: [bots[0].id], did_not_speak_ids: [bots[1].id, bots[2].id],
+  });
+  assert.deepEqual(routes[1].turn.history.at(-1), { from: "Codex", kind: "bot", botId: bots[0].id, text: "One" });
+  assert.equal(Object.hasOwn(routes[1].turn.history[0], "botId"), false);
+});
+
+test("local routing distinguishes same-name Bots without adding IDs to the answer history", async t => {
+  const { ask, turns, bots } = await room(t, undefined, ["Codex", "Codex"]);
+  for (const [first, other] of [bots, bots.toReversed()]) {
+    await ask("First", null, replies, [first.id]);
+    await ask("Now the other one", { ...all, audience: "SELECT", botIds: [other.id], participation: "individual" }, replies);
+    const [, route, reply] = (await turns()).slice(-3);
+    assert.deepEqual(route.turn.last_exchange, { spoke_ids_in_order: [first.id], did_not_speak_ids: [other.id] });
+    assert.equal(route.turn.history.at(-1).botId, first.id);
+    assert.equal(reply.turn.bot.id, other.id);
+    assert(reply.turn.groupHistory.every(m => !Object.hasOwn(m, "botId")));
+  }
 });
 
 test("local group role labels follow eligible IDs and the active speaker", async t => {
@@ -139,6 +171,7 @@ test("local group role labels follow eligible IDs and the active speaker", async
   const select = { ...all, audience: "SELECT", participation: "individual", botIds: [bots[1].id] };
   assert.deepEqual(await ask("Please have the release coordinator check.", select, replies), ["Two"]);
   const [route, actual] = await turns();
+  assert.equal(Object.hasOwn(route.turn, "provisional"), false);
   assert.equal(route.turn.roster.find(member => member.id === bots[1].id).label, "Release coordinator");
   assert.equal(actual.turn.room.responsibility, "Release coordinator");
   await setRole(bots[1].id, "");

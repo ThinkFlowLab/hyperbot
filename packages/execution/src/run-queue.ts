@@ -420,7 +420,7 @@ export class Queue {
         if (group && group.floor && this.localHarnesses.chooseRoom) {
           const floor = group.floor;
           const recent = this.store.features.enabled("context-history")
-            ? this.contexts.recentTurns(this.store.historyBefore(run)).modelHistory.groupHistory : undefined;
+            ? this.contexts.recentTurns(this.store.historyBefore(run, floor.botIds)).modelHistory.groupHistory : undefined;
           const verifyRoute = () => {
             signal.throwIfAborted();
             if (!this.store.canExecute(run.id) || !this.localHarnesses?.list(scope)?.some(h => h.id === harnessId && h.available))

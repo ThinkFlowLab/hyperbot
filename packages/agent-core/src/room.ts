@@ -27,22 +27,28 @@ export interface RoomAudience {
   new_message: { from: string; text: string };
 }
 
-export function roomChoicePrompt(audience: RoomAudience, messages: GroupHistoryMessage[]) {
+export function roomChoicePrompt(audience: RoomAudience, messages: (GroupHistoryMessage & { botId?: string })[]) {
+  // Only current candidates can be identified in the routing prompt. A
+  // historical name may now be shared by two Bots or belong to someone else.
+  const { room, members, botIds, roles, collaborate, new_message } = audience;
   const recent = messages.slice(-8);
   const spoke: string[] = [];
   for (const item of recent.toReversed()) {
     if (item.authorKind !== "bot") break;
-    spoke.unshift(item.authorName);
+    if (item.botId && botIds.includes(item.botId)) spoke.unshift(item.botId);
   }
-  const { roles, ...state } = audience;
+  // The host's fallback is not a recommendation to the selector.
   return policy.ROOM_CHOICE + " Do not use tools.\n" + JSON.stringify({
-    ...state,
-    roster: audience.members.map((name, i) => {
-      const id = audience.botIds[i];
+    room, members, collaborate, new_message,
+    roster: members.map((name, i) => {
+      const id = botIds[i];
       return { id, name, ...(roles?.[id] && { label: roles[id] }) };
     }),
-    last_exchange: { spoke_in_order: spoke, did_not_speak: audience.members.filter(m => !spoke.includes(m)) },
-    history: recent.map(m => ({ from: m.authorName, text: m.text.slice(0, 500).toWellFormed() })),
+    last_exchange: { spoke_ids_in_order: spoke, did_not_speak_ids: botIds.filter(id => !spoke.includes(id)) },
+    history: recent.map(m => ({ from: m.authorName, kind: m.authorKind,
+      ...(m.authorKind === "bot" && m.botId && botIds.includes(m.botId) && { botId: m.botId }),
+      // Match Python's 500 Unicode code points. A code point can take two UTF-16 units.
+      text: Array.from(m.text.slice(0, 1000)).slice(0, 500).join("").toWellFormed() })),
   });
 }
 

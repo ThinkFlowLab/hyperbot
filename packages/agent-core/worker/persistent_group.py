@@ -34,9 +34,16 @@ class HostGroupChat:
         self.message_context = True
         self.turn = {}
 
-    def bind_turn(self, snapshot, source):
+    def bind_turn(self, snapshot, source, bot):
         if "responsibility" in snapshot:
             self.turn["responsibility"] = snapshot["responsibility"]
+        # A selected Bot gets its own execution, without the selector's
+        # transcript. Resolve namesakes from the same public history by ID.
+        if source.sender_kind == "human":
+            exchange = last_bot_exchange(snapshot["messages"][-8:])
+            if any(m["authorName"] == bot.name and m["authorId"] != bot.id for m in exchange):
+                self.turn.update(anotherBotSharesYourName=True,
+                                 youSpokeInLastExchange=any(m["authorId"] == bot.id for m in exchange))
         if source.sender_kind == "human" and any(
                 m["authorKind"] == "user" and m["authorId"] != source.sender_id for m in snapshot["messages"]):
             self.turn.update(author=source.sender_name, authorId=source.sender_id)
@@ -84,6 +91,8 @@ class HostGroupChat:
                 if item.sender_kind == "human" and "authorId" in self.turn:
                     line = ("[Current requester] " if item.sender_id == self.turn["authorId"]
                             else "[Other sender] ") + line
+                elif item.sender_kind == "agent" and item.sender_id != bot_id:
+                    line = "[Other Bot] " + line
                 history.append(UserMessage(content=line))
         session.update_state({CONTEXT_STATE_KEY: {CONTEXT_ID: {
             **window, "messages": [*messages[:-1], *history],
@@ -211,7 +220,14 @@ def round_evidence(snapshot):
             + json.dumps(replies[::-1], ensure_ascii=False, separators=(",", ":")))
 
 
-async def room_choice(snapshot, model, host, speaker):
+def last_bot_exchange(messages):
+    start = len(messages)
+    while start and messages[start - 1].get("authorKind") == "bot":
+        start -= 1
+    return messages[start:]
+
+
+async def room_choice(snapshot, model, host, current_bot_id):
     from model_budget import MeteredModel
     from reply_pacing import fast_model_config
 
@@ -223,19 +239,24 @@ async def room_choice(snapshot, model, host, speaker):
         return None
     roles = message.get("roles", {})
     recent = snapshot["messages"][-8:]
-    speakers = []
-    for item in reversed(recent):
-        if item.get("authorKind") != "bot":
-            break
-        speakers.append(item["authorName"])
+    # Only IDs already present in this turn's eligible roster may accompany
+    # public history. Names can be shared or reused after a member leaves.
+    history = []
+    for item in recent:
+        entry = {"from": item["authorName"], "kind": item.get("authorKind"), "text": item["text"][:500]}
+        if entry["kind"] == "bot" and item.get("authorId") in ids:
+            entry["botId"] = item["authorId"]
+        history.append(entry)
+    speakers = [item["authorId"] for item in last_bot_exchange(recent) if item.get("authorId") in ids]
+    # Keep the host's fallback private to avoid suggesting an addressee.
     state = {
-        "last_exchange": {"spoke_in_order": speakers[::-1],
-                          "did_not_speak": [m for m in message["members"] if m not in speakers]},
-        "room": snapshot["name"], "members": message["members"], "provisional": speaker,
+        "last_exchange": {"spoke_ids_in_order": speakers,
+                          "did_not_speak_ids": [bot_id for bot_id in ids if bot_id not in speakers]},
+        "room": snapshot["name"], "members": message["members"],
         "roster": [{"name": name, "id": bot_id, **({"label": roles[bot_id]} if bot_id in roles else {})}
                    for name, bot_id in zip(message["members"], ids)],
         "collaborate": message.get("collaborate", False),
-        "history": [{"from": m["authorName"], "text": m["text"][:500]} for m in recent],
+        "history": history,
         "new_message": {"from": snapshot["source"]["authorName"], "text": message["text"]},
     }
     try:
@@ -268,7 +289,8 @@ async def room_choice(snapshot, model, host, speaker):
             or not all(isinstance(bot_id, str) and bot_id in ids for bot_id in selected)
             or len(set(selected)) != len(selected)):
         return None
-    return selected
+    # The host already has a run for this member. Only request a change of speakers.
+    return None if selected == [current_bot_id] else selected
 
 
 def automatic_coordinator(request):

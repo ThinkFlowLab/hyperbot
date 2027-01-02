@@ -1,8 +1,17 @@
 """Filter provider protocol delimiters across arbitrary reply chunk boundaries."""
-import re
 
-_BOUNDARY = re.compile(r"[<>]")
-_MARKER = re.compile(r"<(/?)(?:[|｜]?DSML(?:[|｜]|\s)|tool_calls?(?=[\s>]))", re.I)
+
+def _protocol(body):
+    # Providers emit either one or two ASCII or full-width bars around DSML.
+    name = body.lstrip("|｜")
+    if name.startswith("dsml") and len(name) > 4 and (name[4] in "|｜>" or name[4].isspace()):
+        return True
+    for token in ("tool_call", "tool_calls"):
+        if body.startswith(token) and len(body) > len(token):
+            boundary = body[len(token)]
+            if boundary == ">" or boundary.isspace():
+                return True
+    return False
 
 
 class VisibleReply:
@@ -21,26 +30,27 @@ class VisibleReply:
                 result.append(text[start:left if left >= 0 else None])
             if left < 0:
                 break
-            boundary = _BOUNDARY.search(text, left + 1)
-            end = boundary.start() if boundary else -1
-            if end >= 0 and text[end] == "<":
+            end = left + 1
+            while end < len(text) and text[end] not in "<>":
+                end += 1
+            if end < len(text) and text[end] == "<":
                 if not self.depth:
                     result.append(text[left:end])
                 start = end
                 continue
-            if end < 0:
-                fragment = text[left:]
-                if not final and len(fragment) <= 512 and not re.match(r"<[ =0-9]", fragment):
-                    self.tail = text[left:]
-                elif _MARKER.match(text, left):
-                    self.depth += 1
-                elif not self.depth and not re.match(r"</?[|｜]?(?:DS(?:M(?:L)?)?|tool(?:_call)?)$", fragment, re.I):
-                    result.append(text[left:])
-                break
             tag = text[left:end + 1]
-            marker = _MARKER.match(tag)
-            if marker:
-                if marker[1]:
+            body = tag[1:].removeprefix("/").lower()
+            if end == len(text):
+                ordinary = len(tag) > 1 and tag[1] in " =0123456789"
+                if not final and len(tag) <= 512 and not ordinary:
+                    self.tail = tag
+                elif _protocol(body):
+                    self.depth += 1
+                elif not self.depth and body.lstrip("|｜") not in ("ds", "dsm", "dsml", "tool", "tool_call"):
+                    result.append(tag)
+                break
+            if _protocol(body):
+                if tag.startswith("</"):
                     self.depth = max(0, self.depth - 1)
                 elif not tag.endswith("/>"):
                     self.depth += 1

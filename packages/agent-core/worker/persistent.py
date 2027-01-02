@@ -1104,7 +1104,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                 snapshot = await group.snapshot(deliveries=coordinator, responsibility=ordinary)
                 source = native_message(snapshot["source"])
                 if ordinary:
-                    group.bind_turn(snapshot, source)
+                    group.bind_turn(snapshot, source, request.bot)
                 context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor")
                 if request.handoff and snapshot.get("publicDraft"):
                     # Keep published work separate from the sender's private summary.
@@ -1132,7 +1132,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                         )
                         query = with_team_deliveries(request, snapshot, query, actions)
                     elif snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource:
-                        choice = await room_choice(snapshot, spec.model, host, request.bot.name)
+                        choice = await room_choice(snapshot, spec.model, host, request.bot.id)
                         if choice == "NONE" and "responsibility" in snapshot and await host.call("quietRoom"):
                             return {"routed": True}
                         if isinstance(choice, list) and await host.call("selectSpeakers", botIds=choice):
