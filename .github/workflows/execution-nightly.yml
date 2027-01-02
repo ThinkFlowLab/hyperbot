@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        track: [execution, swebench, long-horizon]
+        track: [execution, swebench, long-horizon, group-chat]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.track == 'swebench' && 330 || 155 }}
@@ -50,7 +50,19 @@ jobs:
       - run: python tests/support/prepare-ci.py --office
       - run: python -m pip install pyarrow==21.0.0
       - run: docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
-        if: matrix.track != 'long-horizon'
+        if: matrix.track == 'execution' || matrix.track == 'swebench'
+      - name: Check group delivery and scoring with a local model fixture
+        if: matrix.track == 'group-chat'
+        run: node --test tests/st/group-chat-benchmark.test.mjs
+      - name: Measure parallel and sequential group replies
+        if: matrix.track == 'group-chat'
+        env:
+          LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
+          DEEPSEEK_MODEL: deepseek-flash
+        run: |
+          test -n "$LLMBOTS_API_KEY"
+          umask 077
+          node --test tests/live/group-chat-benchmark.mjs
       - name: Verify long-horizon benchmark controls before using model credentials
         if: matrix.track == 'long-horizon'
         run: node --test tests/unit/long-horizon-score.test.mjs tests/st/long-horizon-benchmark.test.mjs

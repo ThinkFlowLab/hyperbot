@@ -42,3 +42,7 @@ The **E2E** and **ST** tabs also surface the repository's `UT / ST / E2E-server 
 Edit `board-config.json` to change how Hyperbot workflows are classified. `hyperbot-dashboard.patch` adds Hyperbot's reports and English UI to the upstream view. To update the upstream, change its pinned commit in `.github/workflows/dashboard.yml`, rebase the patch onto that revision, and check the pull request's Dashboard build before deploying.
 
 The fourth patch, `swebench.patch`, gives the Verified Django subset a separate series. The old two-turn repository series remains accessible at `?suite=repository#bench`. New results are collected only from scheduled runs on the default branch.
+
+The fifth patch, `group-chat.patch`, adds **Nightly Bench → Product regression checks → Group chat** (`?suite=group_chat#bench`). Execution nightly runs four cases daily and all eight on the weekly schedule. Each case uses a fresh room and two addressed Bots. Parallel replies may arrive in either order. In sequential cases the second Bot needs the first reply. Both delivered values, authors and run IDs must match. These fixtures do not count toward public bank totals.
+
+Run `node --test tests/st/group-chat-benchmark.test.mjs` after the standard build and Worker setup for a local loopback check. The trusted job uploads `group-chat-results.json` as `group-chat-first-pass` even if a mode has no passing case and fails the job. An interrupted evaluation has no score. The dashboard publishes only aggregate results.

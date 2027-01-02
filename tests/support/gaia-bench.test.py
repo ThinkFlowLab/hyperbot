@@ -595,6 +595,42 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertIsNone(parse_long_horizon_zip(b"not a zip"))
         self.assertIsNone(parse_long_horizon_zip(zip_json("long-horizon-results.json", {"version": 2, "overall": {"passed": 1, "total": 1}})))
 
+    def test_group_chat_first_pass(self):
+        report = dict(version=1, benchmark="group-chat", mode="sample", passed=3, total=4,
+                      parallel=dict(passed=2, total=2), sequential=dict(passed=1, total=2),
+                      cases=[{"text": "private"}], calls=8)
+
+        class Actions:
+            def get(self, path, params):
+                return {"workflow_runs": [workflow_run(i, conclusion="success", name="Hyperbot execution nightly")
+                                          for i in (10, 9)]}
+
+            def paginate(self, path, key, **_):
+                if key == "jobs":
+                    return [{"name": "L5 · group-chat", "conclusion": "failure"}]
+                if path.endswith("/runs/9/artifacts"):
+                    return [{"name": "group-chat-first-pass", "id": 511, "created_at": "2026-12-03T11:32:00Z"}]
+                return []
+
+            def download_artifact(self, _repo, artifact_id, **_):
+                return zip_json("group-chat-results.json", report)
+
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=16000)
+        latest, prior = collect_execution_bench(Actions(), config, "execution-nightly.yml", "main")["runs"]
+        self.assertNotIn("group_chat", latest)
+        self.assertEqual(latest["track_status"]["group_chat"], "failure")
+        self.assertEqual(prior["group_chat"], dict(score=dict(correct=3, total=4), mode="sample", calls=8,
+                         parallel=dict(correct=2, total=2), sequential=dict(correct=1, total=2)))
+
+        def parse(**changes):
+            return parse_execution_zip(zip_json("group-chat-results.json", {**report, **changes}), "group-chat")
+
+        for changes in [dict(passed=4), dict(version=2), dict(mode="weekly"), dict(sequential=None)]:
+            self.assertIsNone(parse(**changes))
+        zero = dict(passed=0, total=4)
+        self.assertEqual(parse(mode="weekly", total=8, passed=0, parallel=zero, sequential=zero)["score"],
+                         dict(correct=0, total=8))
+
     def test_execution_bench_collects_long_horizon_and_handles_empty_runs(self):
         lh_payload = {
             "version": 1,
