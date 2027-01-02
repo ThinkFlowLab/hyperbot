@@ -4,6 +4,7 @@ import asyncio
 from contextvars import ContextVar
 import gc
 import inspect
+import json
 import socket
 import weakref
 from pathlib import Path
@@ -93,6 +94,25 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(updated_system, system)
         self.assertIn("Report only new findings", query)
         self.assertNotIn("No finding has been shared", query)
+
+    def test_checkpoint_distinguishes_returned_tools_from_successful_operations(self):
+        runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")
+        request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Finish this task.",
+            memories=[], history=[], bot=dict(id="id", name="Bot", instructions="Help."), tools=[],
+            continuationCheckpoint=dict(round=1, maxRounds=3, previousSummary="Earlier", completedTools=[
+                dict(name="change", effect="write", ok=True, summary="Truncated", reportedFailure=True),
+                dict(name="lookup", ok=False, summary="Unavailable")]))
+        system, query = runtime.agent_inputs(request)
+        change, lookup = json.loads(query)["continuation_checkpoint"]["completedTools"]
+        self.assertEqual(change, dict(name="change", effect="write", returned=True, summary="Truncated",
+                                      reportedFailure=True))
+        self.assertEqual(lookup, dict(name="lookup", returned=False, summary="Unavailable"))
+        self.assertIn("Check current state before retrying", query)
+        self.assertTrue(request.continuationCheckpoint.completedTools[0].ok)
+        request.continuationCheckpoint.completedTools[0].reportedFailure = False
+        updated_system, query = runtime.agent_inputs(request)
+        self.assertEqual(system, updated_system)
+        self.assertNotIn("reportedFailure", query)
 
     def test_checkpoint_reread_guidance_needs_a_handle_and_a_permitted_reader(self):
         runtime = worker.JiuwenRuntime("fixture", "https://fixture.invalid/v1", "fixture")

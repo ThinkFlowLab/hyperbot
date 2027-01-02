@@ -33,7 +33,7 @@ import { sqliteStateFactories, type StateFactories } from "./state-plugins.js";
 import { NativeGroupPublisher, ResultDeliveries } from "./result-deliveries.js";
 import { WebhookStore, webhookInput, type WebhookRecord } from "./webhooks.js";
 import { ScheduleStore, nextScheduledAt, validWallClock, type ScheduleRecord } from "./schedules.js";
-import { ToolStore, type PreparedCall, type SavedArtifact, type ToolPause } from "./tool-store.js";
+import { ToolStore, reportedFailure, type PreparedCall, type SavedArtifact, type ToolPause } from "./tool-store.js";
 import { openForSteering, RunSteeringStore } from "./run-steering.js";
 import { ModelUsageStore } from "./model-usage.js";
 import { TrajectoryStore } from "./trajectory.js";
@@ -5234,6 +5234,7 @@ export class Store implements MemoryStore {
       name: row.name,
       ...(row.effect ? { effect: row.effect as ContinuationToolReceipt["effect"] } : {}),
       ok: row.status === "complete",
+      ...(row.status === "complete" && reportedFailure(row.content) && { reportedFailure: true }),
       summary: redactProgressText((row.content ?? "").slice(0, 320)),
       ...(row.status === "complete" && row.name !== "read_tool_result"
         && (row.content?.length ?? 0) > maxProgressTextLength && { resultId: row.id }),

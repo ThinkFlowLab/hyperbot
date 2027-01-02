@@ -24,6 +24,26 @@ export interface ToolCallRecord {
   hostWait?: boolean;
 }
 
+// Inspect the whole response before the checkpoint truncates or redacts it.
+// This is evidence for the next turn only. Never change dispatch, approval,
+// retry or paging permissions based on provider-controlled content.
+const failedStatuses = new Set([
+  "failed", "error", "denied", "timed_out", "package_install_failed", "sandbox_unavailable",
+  "output_unavailable", "output_too_large", "invalid_workspace", "invalid_packages", "invalid_artifact_ids",
+  "input_unavailable_or_too_large", "invalid_request",
+]);
+
+export function reportedFailure(content: string | null): boolean {
+  if (!content?.trimStart().startsWith("{")) return false;
+  try {
+    const data = JSON.parse(content);
+    return data.isError === true || data.ok === false || failedStatuses.has(data.status)
+      || (Number.isInteger(data.exitCode) && data.exitCode !== 0);
+  } catch {
+    return false;
+  }
+}
+
 export interface PreparedCall extends WorkerToolCall {
   definition?: ToolDefinition;
   binding?: string;
