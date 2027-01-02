@@ -5110,7 +5110,12 @@ export class Store implements MemoryStore {
 
   hasDeniedAction(runId: string, attempt: number): boolean {
     return !!this.db.get(
-      "SELECT 1 FROM tool_calls WHERE run_id = ? AND attempt = ? AND status = 'denied' LIMIT 1",
+      // Invalid or unavailable tools also get a denied receipt, but no effect
+      // or action. Keep real denials sticky, including older action records.
+      `SELECT 1 FROM tool_calls c
+       WHERE c.run_id = ? AND c.attempt = ? AND c.status = 'denied'
+         AND (c.effect IS NOT NULL OR EXISTS (SELECT 1 FROM action_requests a WHERE a.id = c.id))
+       LIMIT 1`,
       runId, attempt,
     );
   }

@@ -194,6 +194,43 @@ test("multi-round continuation survives restart, keeps same runId, carries steer
   store.close();
 });
 
+test("a rejected progress payload cannot veto the next tool round", async (t) => {
+  const dir = await testDirectory(t, "run-continuation-preflight-");
+  const store = new Store(join(dir, "state.sqlite"));
+  const bot = store.createBot("Recovery", "Finish the work.");
+  const conv = store.createConversation(bot.id, "local-owner");
+  let rounds = 0;
+  const session = createExecutionSession({
+    store,
+    runtime: {
+      async execute({ runId }) {
+        if (++rounds === 2) return { protocol: 1, runId, output: "Verified." };
+        return {
+          protocol: 1, runId, continuation: "bad-progress",
+          tools: [{ interruptId: "i-progress", callId: "tc-progress", name: "report_progress", parameters: {} }],
+        };
+      },
+      async resume(runId) {
+        return { protocol: 1, runId, output: "Still working.", finalizedAtLimit: true };
+      },
+    },
+    compressor: new RecentTurns(),
+    memories: store.memories,
+    retriever: stubRetriever,
+    continuationPolicy: { maxRounds: 1 },
+  });
+  t.after(async () => { await session.close(); store.close(); });
+  await session.prepare();
+  const { run } = store.enqueue(bot.id, conv.id, "Finish", "req-progress");
+  session.queue.wake();
+  const done = await waitFor(() => store.getRun(run.id)?.state === "succeeded" ? store.getRun(run.id) : null);
+  const [rejected] = store.tools.calls({ runId: run.id, continuation: "bad-progress" });
+  assert.equal(rejected.status, "denied");
+  assert.equal(rejected.effect, null);
+  assert.equal(done.output, "Verified.");
+  assert.equal(done.continuationRound, 1);
+});
+
 test("denied approval and round cap stop automatic continuation", async (t) => {
   const dir = await testDirectory(t, "run-continuation-stops-");
   const store = new Store(join(dir, "state.sqlite"));
