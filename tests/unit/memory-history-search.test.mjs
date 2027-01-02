@@ -468,3 +468,53 @@ test("history balances the strongest matches with different sessions before pagi
   assert.deepEqual(page(0, 2).turns.concat(page(2, 5).turns), full);
   assert.deepEqual(page(0, 20, true).turns, rows);
 });
+
+test("partial recall keeps alternate anchors in a bounded shared Core query and rechecks scope", async t => {
+  const { search } = await import("../../packages/session-search/dist/rank.js");
+  const opts = { session: "prior", query: "blue sky above the mountain and distant cabin",
+    alternates: ["amber lantern", "paper notes"], since: "2026-03-01" };
+  let refreshed = false, observed;
+  const lookup = (run, filter) => {
+    assert.equal(run, "run");
+    assert.equal(filter.session, opts.session);
+    assert.equal(filter.since, opts.since);
+    const id = filter.query;
+    if (!["blue", "amber", "paper"].includes(id) || (id === "blue" && refreshed)) return [];
+    return [{ id, input: id, output: refreshed ? "current" : "old", session: "prior" }];
+  };
+  const page = await search(lookup, { async rankMemory(query, docs) {
+    observed = [query.split(" "), docs];
+    refreshed = true;
+    return [0, 1, 2];
+  } }, "run", opts, t.signal);
+  assert.equal(page.match, "related");
+  assert.deepEqual(observed[0].slice(0, 3), ["blue", "amber", "paper"]);
+  assert.ok(observed[0].length <= 6);
+  assert.equal(observed[1].length, 3);
+  assert.deepEqual(page.turns.map(t => [t.id, t.output]), [["amber", "current"], ["paper", "current"]]);
+});
+
+test("partial recall can use alternate-only phrases without expanding timeline or detail requests", async t => {
+  const { search } = await import("../../packages/session-search/dist/rank.js");
+  let ranked = 0;
+  const lookup = (_, { query }) => query === "amber" ? [{ id: "a", input: query, output: "color" }] : [];
+  const runtime = { async rankMemory() { ranked++; return [0]; } };
+  const page = await search(lookup, runtime, "run", { alternates: ["amber lantern"] }, t.signal);
+  assert.equal(page.turns[0].id, "a");
+  for (const filter of [{ session: "prior" }, { tool: "read", query: "amber lantern" },
+    { session: "prior", around: "a" }, { query: "amber" }]) {
+    await search(lookup, runtime, "run", filter, t.signal);
+  }
+  assert.equal(ranked, 1);
+});
+
+test("related history uses Core bigrams for an unspaced phrase", async t => {
+  const { search } = await import("../../packages/session-search/dist/rank.js");
+  const lookup = (_, { query }) => query === "图书" ? [{ id: "book", input: query, output: "借阅" }] : [];
+  const page = await search(lookup, { async rankMemory(query) {
+    assert.ok(query.split(" ").includes("图书"));
+    return [0];
+  } }, "run", { query: "上海图书馆" }, t.signal);
+  assert.equal(page.match, "related");
+  assert.equal(page.turns[0].id, "book");
+});

@@ -66,6 +66,40 @@ class BatchReadTests(unittest.TestCase):
             resumed = [*prefix, read_evidence.UserMessage(content="resume"), *batch]
             self.assertIsNotNone(notice(resumed, "run", prompt_milestone=True))
 
+    def test_slow_action_interval_needs_two_distinct_receipts_and_resets_after_reporting(self):
+        def step(i, at):
+            msg = read_evidence.action_message("run", str(i), "ok", tool="write", arguments={"id": i})
+            msg.metadata["hyperbot_observed_at"] = at
+            return msg
+        def notice(messages):
+            return read_evidence.read_progress_notice(messages, "run", prompt_milestone=True)
+        a, b = step(1, 100), step(2, 161)
+        self.assertIsNone(notice([a, step(1, 200)]))
+        self.assertIsNone(notice([a, step(2, 101)]))
+        self.assertIsNone(notice([a, read_evidence.UserMessage(content="different request"), b]))
+        self.assertIsNone(read_evidence.read_progress_notice([a, b], "run"))
+        slow = notice([a, b])
+        self.assertIn("report_progress", slow.content)
+        report = read_evidence.read_receipt_message("run", "report_progress", "r", True, '{"recorded":true}')
+        self.assertIsNone(notice([a, b, slow, report, step(3, 300)]))
+        self.assertIsNotNone(notice([a, b, slow, report, step(3, 300), step(4, 380)]))
+        self.assertIsNone(notice([a, b, slow, report, step(3, 300), step(4, 301)]))
+
+    def test_replays_do_not_move_the_first_observed_action_time(self):
+        def step(i, at):
+            msg = read_evidence.action_message("r", str(at), "ok", tool="send", arguments={"id": i})
+            msg.metadata["hyperbot_observed_at"] = at
+            return msg
+        def notice(messages):
+            return read_evidence.read_progress_notice(messages, "r", prompt_milestone=True)
+        a = step(1, 100)
+        self.assertIsNone(notice([a, step(2, 110), step(1, 200)]))
+        self.assertIsNone(notice([a, step(2, 159)]))
+        self.assertIsNotNone(notice([a, step(1, 150), step(2, 160)]))
+        legacy = step(2, 160)
+        del legacy.metadata["hyperbot_observed_at"]
+        self.assertIsNone(notice([a, legacy]))
+
     def test_failed_actions_do_not_create_milestones(self):
         actions = [read_evidence.action_message("run", str(i), "Exit 0\nok") for i in range(2)]
         for content in ('Exit 1\nerror', 'Exit -9', '{"isError":true}', '{"ok":false}', '{"status":"denied"}',
