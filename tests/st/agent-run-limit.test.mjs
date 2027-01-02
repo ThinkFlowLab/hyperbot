@@ -33,7 +33,14 @@ async function verifyLimit(t, finalize, gaia = false, converge = false, defaults
     const id = `evidence-call-${++calls}`;
     const budgetNotices = body.messages.filter(({ role, content }) =>
       role === "user" && typeof content === "string" && content.includes("Hyperbot turn budget:"));
-    if (!gaia && !defaults) {
+    if (finalize && !defaults) {
+      assert.equal(budgetNotices.length, 0);
+      if (calls === 12) {
+        assert.ok(body.tools?.length);
+        assert.ok(body.messages.some(({ role, content }) =>
+          role === "user" && typeof content === "string" && content.includes("One tool iteration remains.")));
+      }
+    } else if (!gaia && !defaults) {
       if (calls <= 10) assert.equal(budgetNotices.length, 0);
       if (calls === 11) {
         assert.equal(budgetNotices.length, 1);
@@ -84,7 +91,7 @@ async function verifyLimit(t, finalize, gaia = false, converge = false, defaults
     assert.equal(result.state, "succeeded");
     assert.equal(calls, 11);
   } else if (finalize) {
-    if (defaults) assert.equal(calls, 33);
+    assert.equal(calls, defaults ? 33 : 13);
     assert.equal(result.output, "Known evidence collected. Further checks are incomplete.", worker.diagnostics());
     assert.equal(result.state, "succeeded");
   } else {

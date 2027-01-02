@@ -300,7 +300,7 @@ jobs:
         run: |
           gaia_system_test=$(node tests/support/run-node-tests.mjs --resolve gaia-capability-system.test.mjs)
           repository_test=$(node tests/support/run-node-tests.mjs --resolve execution-benchmark.test.mjs)
-          node --test --test-name-pattern='^GAIA SDK (delivers sandbox|task (Bash|Python))|^repository approval matches an actual sandbox draft' --test-reporter=spec --test-reporter-destination=stdout \
+          node --test --test-name-pattern='^GAIA SDK (delivers sandbox|task (Bash|Python))|actual sandbox draft' --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=sandbox-sdk-results.xml "$gaia_system_test" "$repository_test"
         env:
           HYPERBOT_TEST_PYTHON: python
