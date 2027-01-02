@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseChatCommand } from "../../packages/sdk/dist/index.js";
 import { Store } from "../../packages/persistence/dist/store.js";
 import { localAdmin } from "../../packages/persistence/dist/access.js";
 import { startFakeModel, modelReply } from "../support/openai.mjs";
@@ -50,8 +49,6 @@ test("headless controls, private reasoning and group reply options reach the act
   await assert.rejects(send("Hello", undefined, { control: "cancel" }), { status: 400 });
   await assert.rejects(send("", { progress: {} }, { control: "status" }), { status: 400 });
   assert.equal(calls.length, 0);
-  assert.equal(parseChatCommand("/stop"), "cancel");
-  assert.equal(parseChatCommand("please /stop"), undefined);
   const first = await send("/stop", { progress: { opening: false, mode: "auto" }, reasoningEffort: "high" });
   const replay = await send("/stop", { reasoningEffort: "high", progress: { mode: "auto", opening: false } });
   assert.equal(replay.runs[0].id, first.runs[0].id);

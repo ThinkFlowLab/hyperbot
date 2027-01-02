@@ -426,7 +426,7 @@ test("an application group answers without a mention and hands off to a teammate
   const composer = page.locator("#message-text");
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 780 });
-    await composer.fill("@");
+    await composer.pressSequentially("@");
     const list = page.getByRole("listbox", { name: "Mention a Bot" });
     const panel = await list.boundingBox();
     assert.ok(panel.x >= 0 && panel.x + panel.width <= width);
@@ -463,7 +463,7 @@ test("an application group answers without a mention and hands off to a teammate
 
   await client.createBot("Outside", "I am not a member of this group.");
   await client.addGroupMember(groupId, "bot", second.id);
-  await page.locator("#message-text").fill("@Atlas");
+  await page.locator("#message-text").pressSequentially("@Atlas");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
   await message(page, "请让 Quill 说句话");
   await publishedText.filter({ hasText: /^Hi, this is Quill\.$/ }).waitFor();
@@ -520,15 +520,14 @@ test("an application group answers without a mention and hands off to a teammate
       }, { messageId: draft.id, runId: invited.run.id }, { timeout: 8000 });
       const position = await bounds.jsonValue();
       assert(position.sameTurn && position.top >= position.bottom && position.right <= width, JSON.stringify(position));
-      assert.equal(await invitation.locator(".mentioned").innerText(), "@Quill");
-      assert.equal(await invitation.locator(".mentioned").getAttribute("data-delivery"), "assigned");
+      assert.equal(await invitation.locator(".mentioned").count(), 0);
       assert.match(await page.locator(".relay-receipt").first().innerText(), /Quill/);
-      assert.equal(await publishedText.filter({ hasText: "invite a comment" }).locator(".mentioned").innerText(), "＠Atlas");
+      assert.equal(await publishedText.filter({ hasText: "invite a comment" }).locator(".mentioned").count(), 0);
     }
   } finally { allowComment.resolve(); }
   const comment = publishedText.filter({ hasText: "The autumn light works." });
   await comment.waitFor();
-  assert.deepEqual(await comment.locator(".mentioned").allTextContents(), ["@Atlas"]);
+  assert.equal(await comment.locator(".mentioned").count(), 0);
   const turn = JSON.parse(model.modes.find(({ prompt }) => prompt?.includes('"invitation":'))?.prompt);
   assert.equal(turn.current_speaker, "Quill");
   assert.equal(turn.invited_by, "Atlas");
@@ -632,7 +631,7 @@ test("a greeting keeps the same private history policy as any other message", { 
   assert.deepEqual(JSON.parse(request.content).input_artifacts.map(({ id }) => id), [attachment.id]);
 });
 
-test("Chat answers a private question with Enter and retains instant replies on reload", { timeout: 60_000 }, async t => {
+test("Chat checks the displayed task without consuming a pending answer and retains the result on reload", { timeout: 60_000 }, async t => {
   let step = 0;
   const model = await startFakeModel(t, (body, res) => {
     const id = "ledger-" + ++step;
@@ -665,16 +664,14 @@ test("Chat answers a private question with Enter and retains instant replies on 
   }
   const { runs: [run] } = await send("Check the ledger and prepare a report.");
   await page.getByText("What should I name the report?", { exact: true }).first().waitFor();
-  const status = await send("/status");
-  assert.match(status.reply.text, /waiting on your reply/);
-  const reply = page.locator("#chat-log").getByText(status.reply.text, { exact: true });
-  await reply.waitFor();
+  const status = page.waitForResponse(r => r.url().endsWith("/runs/" + run.id));
+  await page.locator("#task-status").click();
+  assert.equal((await (await status).json()).state, "waiting_user");
   assert.equal((await send("Quarterly report")).runs[0].id, run.id);
   const done = await client.waitForRun(run.id, undefined, AbortSignal.timeout(10_000));
   assert.equal(done.state, "succeeded");
   assert.equal(done.progressUpdates[0].text, "Checked eight pages.");
   await page.reload();
-  await reply.waitFor();
   await page.getByText("Finished the quarterly report.", { exact: true }).first().waitFor();
 });
 
@@ -722,7 +719,8 @@ test("Chat separates steering and queued follow-ups in private and group convers
     await page.reload();
     await page.getByText("What file format should I use?", { exact: true }).waitFor();
     assert(await progress.isVisible());
-    const instruction = `Use a concise style for ${name}.`;
+    // A standalone slash message must follow the delivery mode, even during an active task.
+    const instruction = room ? `Use a concise style for ${name}.` : "/stop";
     const suffix = room ? `/api/groups/${id}/messages` : `/api/conversations/${id}/dispatch`;
     const sent = page.waitForResponse((response) => response.url() === website + suffix && response.request().method() === "POST");
     const field = page.getByRole("textbox", { name: "Message" });
@@ -739,6 +737,8 @@ test("Chat separates steering and queued follow-ups in private and group convers
     }
     const response = await sent;
     assert(response.ok());
+    assert.equal(response.request().postDataJSON().input, instruction);
+    assert.equal(response.request().postDataJSON().control, undefined);
     const submission = await response.json();
     const { steering, runs } = submission;
     assert.deepEqual(runs, []);
@@ -1683,14 +1683,14 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
     assert(!String(await peerPage.content()).includes(peerCredential));
 
     const quill = (await userClient.listBots()).find(({ name }) => name === "Quill");
-    await peerPage.locator("#message-text").fill("@Quill");
+    await peerPage.locator("#message-text").pressSequentially("@Quill");
     await peerPage.getByRole("option", { name: "Quill", exact: true }).click();
     const quillMention = peerPage.getByRole("button", { name: "Remove mention of Quill" });
     await quillMention.waitFor();
     await userClient.removeGroupMember(serviceGroup.id, "bot", quill.id);
     await quillMention.waitFor({ state: "detached" });
     assert.equal(await peerPage.locator("#composer").getByText("@Quill", { exact: true }).count(), 0);
-    await peerPage.locator("#message-text").fill("@Quill");
+    await peerPage.locator("#message-text").pressSequentially("@Quill");
     const option = peerPage.getByRole("option", { name: "Quill", exact: true });
     assert.equal(await option.count(), 0);
     await userClient.addGroupMember(serviceGroup.id, "bot", quill.id);
@@ -1793,7 +1793,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await page.getByText("Quill I took over and finished publishing.", { exact: true }).waitFor();
   assert.equal(await page.getByText("Quill I took over and finished publishing.", { exact: true }).count(), 1);
 
-  await page.locator("#message-text").fill("@Atlas");
+  await page.locator("#message-text").pressSequentially("@Atlas");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
   await message(page, "Open the computer");
   const takeover = page.getByRole("region", { name: "Computer takeover needed" });
@@ -1898,7 +1898,7 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   assert.equal(inputs.length, 1);
   assert(model.requests.some((history) => JSON.stringify(history).includes("data:image/png;base64,")));
 
-  await page.locator("#message-text").fill("@Atlas");
+  await page.locator("#message-text").pressSequentially("@Atlas");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
   await message(page, "Generate a briefing");
   await page.getByRole("button", { name: "Markdown", exact: true }).click();

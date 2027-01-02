@@ -452,7 +452,7 @@ await client.postMessage(chatId, {
 }, crypto.randomUUID())
 ```
 
-The SDK exports an optional `parseChatCommand(text)` for clients with a command composer. Chat translates standalone `/status`, `/stop` and `/cancel` in private Steer mode. The HTTP handler treats every input string as content, including those three strings. A client can also use buttons or its own interaction layer. A plain message can answer an open question, steer the current run or start a separate turn.
+Chat uses a **Status** button to read the displayed run and a **Stop task** button to cancel it. The SDK no longer exports `parseChatCommand`. Send ordinary text, including `/status`, `/stop` and `/cancel`, as `input`. Bind controls to UI actions or authenticated command events from the messaging platform.
 
 Private and group message dispatches accept `replyOptions` for a new turn. The settings stay with the original message across retries and scheduled group replies. Reusing a key with different options conflicts. Omit steering and any question ID when setting options. Unknown fields and invalid values return `400 invalid_reply_options`.
 
@@ -642,7 +642,7 @@ The native `invite_speakers` tool publishes a Bot’s contribution and requests 
 
 In a single-speaker exchange a requested speaker can return after completing a turn. The same invitation from the same speaker to the same recipient cannot restart work on that human message. The host stops at 32 runs, including initial assignments. It skips self-invitations and teammates already answering. Broadcasts, parallel assignments and preselected schedules keep their participation limits. Speakers see public replies to that message. An invitation conveys no private notes, file grants or approvals. Observe subsequent runs through `groupChat` or group events. Replaying a submission returns only the initial runs.
 
-Chat shows the linked run status under the public invitation. Highlighted mentions alone do not prove delivery. Parallel replies appear as ready. Late replies retain their original reference.
+Chat shows the linked run status under the public invitation. Only linked runs confirm delivery. Parallel replies appear as ready. Late replies retain their original reference.
 
 For a text exercise, send `replyOptions: { toolMode: "text" }`. Eligible native room turns omit the host tool catalog and the built-in history search tools. Attachments, delegated child work, triggers, hosted execution and automatic teams retain their normal tools. Use explicit sequential recipients for a text-only relay. The strings `/room-text` and `/final` have no special meaning to the API.
 

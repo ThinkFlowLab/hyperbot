@@ -71,15 +71,15 @@ Open **Needs attention** for approvals, questions, and computer requests. In the
 
 With one active task, use the square stop button in the empty message box. Start typing to adjust the task or send a follow-up. If several tasks are active, open **Task details** on the one you want to stop.
 
-In a private chat, send `/status` with **Steer** for an immediate progress report. Use `/stop` or `/cancel` the same way to stop the current task and leave queued messages alone. Send each command by itself, without files or a quote. Ordinary messages such as “never mind” follow your delivery setting and can also answer an open question. Custom clients can set `replyOptions.progress.mode` to `"off"` on a new message to suppress progress notices.
+In a private chat, clear the composer to see **Status** and **Stop task** for the current task. Stopping leaves queued messages alone. Text such as `/stop` or `/status` follows your normal delivery setting and can answer an open question. Custom clients can set `replyOptions.progress.mode` to `"off"` on a new message to suppress progress notices.
 
 Open **Task details** (•••) beside a task for its trajectory, computer, instructions and files when available. Files generated in a group appear with the matching Bot reply. If the reply is missing or hidden, look on the original task card. To let the group use a private file in follow-ups, choose **Not shared ▾** next to the file, then **Share with the group**.
 
 With context history enabled, you can ask for changes to an earlier file in the same chat. Quote the original message or include the filename to select a specific version. The Bot can inspect up to eight earlier files, including uploads and generated files. In a group with several people, only shared files are available for follow-ups.
 
-While a reply streams, Chat switches to plain text after 6,000 characters. Markdown and group mentions appear when the reply finishes.
+While a reply streams, Chat switches to plain text after 6,000 characters. Markdown appears when the reply finishes.
 
-In group chat, Chat highlights `@Name` for member Bots. When a Bot uses the public invitation tool, the teammate’s progress appears below the inviting reply. A highlighted name alone has no effect. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
+In a group, Chat shows the selected recipients beside the message. When a Bot uses the public invitation tool, the teammate’s progress appears below the inviting reply. A name in the message alone creates no invitation. After the round finishes, select **Activity** or the Bot names below your message to inspect a completed run or handoff. Failures and requests for approval stay visible.
 
 ### Permissions and usage
 
@@ -89,7 +89,7 @@ In **Chat settings**, **Model usage** shows calls, reported tokens and cached in
 
 ### Attachments and mentions
 
-Use **+** beside the message to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Enter or Tab to select, or Escape to keep your draft. When a group message mentions one Bot and another can take over, **+** opens a menu. Choose **Handoff Bot** to focus the teammate selector or **Attach files** to upload a file when uploads are available.
+Use **+** beside the message to attach files and the up arrow to send. Type `@` at a word boundary and filter group Bots by name. Use the arrow keys and Tab or click a Bot to select, or Escape to keep your draft. When a group message mentions one Bot and another can take over, **+** opens a menu. Choose **Handoff Bot** to focus the teammate selector or **Attach files** to upload a file when uploads are available.
 
 In an empty private chat, choose a prompt to start an editable draft. Review it before sending. In a group, type **@** or select **Mention a Bot** in an empty group. Repeat to select up to eight Bots. With one Bot selected, use **Handoff Bot** beside its name when handoff is available. Select a name above the message to remove that mention. Use **Group files** to attach a file to a new message or reference an existing file.
 
