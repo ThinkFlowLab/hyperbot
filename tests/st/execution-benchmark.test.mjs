@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { testDirectory } from "../support/process.mjs";
 import { repositoryCases } from "../support/execution/repositories.mjs";
-import { attempt, executeTurn, executionClient } from "../support/execution/run.mjs";
+import { attempt, deliverySteps, executeTurn, executionClient } from "../support/execution/run.mjs";
 import { benchmarkCases, humanEval, officeCases } from "../support/execution/cases.mjs";
 import { modelReply, startFakeModel } from "../support/openai.mjs";
 
@@ -31,7 +32,10 @@ test("execution scoring checks the downloaded file and the approval boundary", {
   assert.equal(await score("denial-txt"), "unexpected_action");
   name = "memo.txt";
   text = "Review pending";
-  assert.equal(await score("denial-txt"), "pass");
+  const denied = await attempt(stack, cases.find(c => c.id === "denial-txt"), AbortSignal.timeout(15_000));
+  assert.equal(denied.outcome, "pass");
+  assert.equal(denied.fileDelivery.approval, "denied");
+  assert.equal(denied.fileDelivery.files, 0);
   retry = true;
   assert.equal(await score("denial-txt"), "repeat_action");
 });
@@ -184,6 +188,8 @@ test("repository approval matches an actual sandbox draft to the downloaded patc
   const row = await attempt(stack, item, t.signal);
   assert.equal(row.outcome, "pass");
   assert.equal(row.drafts, 1);
+  assert.deepEqual(row.fileDelivery, { lastToolStep: 2, firstDraftStep: 1, missingOutputs: 0,
+    approval: "approved", files: 1 });
   assert.equal(row.draftMatch, "matched");
   assert.equal(row.deliveryMatch, true);
   assert.equal(row.calls, 3);
@@ -235,9 +241,31 @@ test("Verified enables private milestones without expanding the repair tool set"
   const allowed = ["search_session_history", "sandbox_bash", "sandbox_python", "read_artifact", "read_tool_result", "report_progress", "save_text_artifact"];
   assert.deepEqual(menus.flat().filter(name => !allowed.includes(name)), []);
   assert.equal(row.outcome, "missing_action");
+  assert.deepEqual(row.fileDelivery, { lastToolStep: 1, firstDraftStep: null, missingOutputs: 0,
+    approval: "not_seen", files: 0 });
   assert.equal(row.updates, 1);
   assert.equal(row.progress, true);
   assert.ok(row.firstVisibleMs <= row.firstProgressMs);
   assert.ok(row.longestVisibleGapMs <= row.longestSilenceMs);
   assert.ok(!JSON.stringify(row).includes("Reproduced"));
+});
+
+test("delivery evidence counts only the active attempt and excludes private receipts", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE runs (id, execution_attempt);
+    CREATE TABLE tool_calls (id, run_id, attempt, name, status, content);
+    CREATE TABLE artifacts (id, run_id, intermediate);
+    INSERT INTO runs VALUES ('task', 2), ('other', 1);
+    INSERT INTO tool_calls VALUES
+      ('old','task',1,'sandbox_bash','complete','private'),
+      ('other','other',1,'sandbox_bash','complete','private'),
+      ('bad','task',2,'sandbox_bash','complete','{"exitCode":0,"status":"output_unavailable"}'),
+      ('read','task',2,'read_artifact','complete','{"status":"output_unavailable"}'),
+      ('new','task',2,'sandbox_python','complete','private'),
+      ('submit','task',2,'save_text_artifact','complete','private');
+    INSERT INTO artifacts VALUES ('old','task',1), ('other','other',1), ('new','task',1), ('submit','task',0);`);
+  assert.deepEqual(deliverySteps(db, "task"), { lastToolStep: 4, firstDraftStep: 3, missingOutputs: 1 });
+  assert.deepEqual(deliverySteps(db, "missing"), { lastToolStep: null, firstDraftStep: null, missingOutputs: 0 });
 });

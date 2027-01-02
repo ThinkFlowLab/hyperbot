@@ -4,6 +4,7 @@ import os
 import runpy
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
@@ -29,6 +30,45 @@ class SimulatorTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, code)
                 self.assertLessEqual(len(proc.stdout), 9801)
                 self.assertEqual("truncated" in term["output"](proc), n > 9800)
+
+    def test_terminal_starts_a_reaper_for_orphaned_command_children(self):
+        with TemporaryDirectory() as root:
+            task = "cancel-async-tasks"
+            folder = Path(root) / "terminal-bench-2" / task
+            folder.mkdir(parents=True)
+            (folder / "instruction.md").write_text("Task")
+            with patch.dict(os.environ, OFFICIAL_ROOT=root), patch("subprocess.run") as run, \
+                    patch.object(sys, "stdin", io.StringIO(json.dumps({"start": task}))), \
+                    patch.object(sys, "stdout", io.StringIO()):
+                runpy.run_path(str(Path(__file__).with_name("terminal.py")))
+            command = run.call_args_list[0].args[0]
+            self.assertEqual(command[:2], ["docker", "run"])
+            self.assertIn("--init", command[:command.index("hb-terminal:py312")])
+
+    def test_terminal_deadline_stops_a_child_that_ignores_term(self):
+        term = self.load("terminal")
+        with TemporaryDirectory() as cwd:
+            command = """bash -c 'trap "" TERM; touch started; sleep 2; touch late' & wait"""
+            proc = subprocess.run(term["command_args"](command, seconds=1), cwd=cwd,
+                                  start_new_session=True, capture_output=True, timeout=6)
+            self.assertTrue(Path(cwd, "started").exists())
+            self.assertNotEqual(proc.returncode, 0)
+            time.sleep(1.5)
+            self.assertFalse(Path(cwd, "late").exists())
+
+    def test_appworld_exposes_time_and_answer_contract_without_rewriting_the_task(self):
+        class LocalWorld:
+            def __init__(self, task_id):
+                self.task = SimpleNamespace(instruction="How many items arrived today?")
+
+        with patch("os.execvp"), patch.dict(sys.modules, appworld=SimpleNamespace(AppWorld=LocalWorld)):
+            wrapper = self.load("appworld")["wrapper"]
+            with patch.object(sys, "stdin", io.StringIO('{"start":"test"}')), patch.object(sys, "stdout", io.StringIO()) as out:
+                exec(wrapper, {})
+                result = json.loads(out.getvalue())
+        self.assertEqual(result["prompt"], "How many items arrived today?")
+        self.assertIn("datetime.datetime.now()", result["help"])
+        self.assertIn("Python number", result["help"])
 
     def test_appworld_uses_cell_status_instead_of_printed_text(self):
         class LocalWorld:

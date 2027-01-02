@@ -23,6 +23,12 @@ if sys.argv[-1] == "list":
 COMMAND = 'ulimit -f 65536; (bash -c "$1") 2>&1 | { head -c 9801; cat >/dev/null; }; exit "${PIPESTATUS[0]}"'
 
 
+def command_args(command, seconds=40):
+    # TERM can end the pipeline leader before timeout sends its delayed KILL.
+    # Stop the whole foreground process group at the command deadline.
+    return ("timeout", "--signal=KILL", str(seconds), "bash", "-c", COMMAND, "task", command)
+
+
 def output(proc):
     notice = "\n[Output truncated at 9800 bytes. Redirect to a file to inspect more.]" if len(proc.stdout) > 9800 else ""
     return f"Exit {proc.returncode}\n" + proc.stdout[:9800].decode(errors="replace") + notice
@@ -91,7 +97,8 @@ try:
             elif task == "multi-source-data-merger":
                 mounts = ["-v", f"{folder}/environment/data:/data:ro"]
             name = "tb-" + uuid.uuid4().hex
-            docker("run", "-d", "--rm", "--name", name, "--network=none", "--cap-drop=ALL",
+            # The keepalive cannot reap children orphaned by a command timeout.
+            docker("run", "-d", "--rm", "--init", "--name", name, "--network=none", "--cap-drop=ALL",
                    "--security-opt=no-new-privileges", "--pids-limit=128", "--memory=1g", "--cpus=1",
                    "--tmpfs", "/app:exec,nodev,nosuid,mode=1777,size=384m", "-w", "/app", "-e", "PYTHONPATH=/deps:/science",
                    "-e", "OPENBLAS_NUM_THREADS=1", "-e", "HOME=/tmp", "-e", "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
@@ -112,8 +119,7 @@ try:
             docker("stop", "-t", "1", name)
             name = None
         else:
-            proc = docker("exec", name, "timeout", "-k", "2", "40", "bash", "-c",
-                          COMMAND, "task", message["command"], check=False, capture=True)
+            proc = docker("exec", name, *command_args(message["command"]), check=False, capture=True)
             result = output(proc)
         print(json.dumps(result), flush=True)
 finally:
