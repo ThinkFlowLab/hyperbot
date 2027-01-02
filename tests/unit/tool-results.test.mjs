@@ -44,6 +44,27 @@ test("inline results require both a current receipt and the latest checkpoint re
   assert.equal((await read()).error, "tool_result_unavailable");
 });
 
+test("continued inline receipts retain a visible cursor and honor narrower reader limits", async t => {
+  const call = completedCall("x".repeat(11999) + "🌿" + "y".repeat(3000));
+  let limits;
+  const pages = new ToolResultPages({
+    tools: { completedCall: () => call },
+    latestContinuationCheckpoint: () => ({ completedTools: [{ ok: true, resultId: call.id }] }),
+    hostExecutionRequest: () => ({ toolResultLimits: limits }),
+  });
+  const read = async (offset, find) => (await pages.execute(undefined,
+    { result_id: call.id, offset, find }, { runId: "r", signal: t.signal })).content;
+  const raw = await read(0);
+  assert.ok(raw.slice(0, 280).includes('"next_offset":11999'));
+  const first = JSON.parse(raw);
+  const last = JSON.parse(await read(first.next_offset));
+  assert.equal(first.text + last.text, call.content);
+  assert.equal(last.next_offset, null);
+  assert.equal(JSON.parse(await read(0, "x")).text.length, 3000);
+  limits = { pageSize: 1024 };
+  assert.equal(JSON.parse(await read(0)).text.length, 1024);
+});
+
 test("literal find jumps to a bounded page without altering sequential reads or result scope", async () => {
   const id = completedCall("").id;
   const key = "站点 A[3].* (v2) $5 +? \\path";

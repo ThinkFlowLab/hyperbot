@@ -69,7 +69,11 @@ def batch_without_evidence(text):
     return True
 
 
-def classify_receipt(ok, text, tool=None):
+def _evidence_hash(data):
+    return sha256(json.dumps(data, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
+
+
+def classify_receipt(ok, text, tool=None, *, turn_hashes=None):
     if not ok:
         return "read_failed", None
     try:
@@ -93,6 +97,8 @@ def classify_receipt(ok, text, tool=None):
             # Paging hints and match labels are not new historical evidence.
             if not data["turns"]:
                 return "empty", None
+            if turn_hashes is not None and len(data["turns"]) <= 100:
+                turn_hashes.extend(_evidence_hash(turn) for turn in data["turns"])
             data = {"results": data["turns"]}
         if tool == "read_artifact" and status == "not_found":
             return "empty", None
@@ -137,16 +143,16 @@ def classify_receipt(ok, text, tool=None):
                 if not data:
                     return "empty", None
                 break
-    fingerprint = sha256(json.dumps(data, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
-    return "returned_content", fingerprint
+    return "returned_content", _evidence_hash(data)
 
 
 def read_receipt_message(run_id, tool, call_id, ok, text):
+    turns = []
     if ok and tool == "fetch_webpage" and batch_without_evidence(text):
         # Keep the artifact header and JSON intact. PersistentAgent carries the progress signal in metadata.
         status, fingerprint, notice = "no_new_evidence", None, None
     else:
-        status, fingerprint = classify_receipt(ok, text, tool)
+        status, fingerprint = classify_receipt(ok, text, tool, turn_hashes=turns)
         notice = {"empty": EMPTY_MESSAGE, "read_failed": FAILED_MESSAGE, "no_new_evidence": NO_NEW_MESSAGE}.get(status)
     if notice:
         try:
@@ -159,11 +165,10 @@ def read_receipt_message(run_id, tool, call_id, ok, text):
             # it with an extra notice can exceed the inline limit.
             if isinstance(payload, dict) and RECEIPT_KEY not in payload and payload.get("status") != "partial":
                 text = json.dumps({**payload, RECEIPT_KEY: notice})
-    return ToolMessage(
-        tool_call_id=call_id,
-        content=text,
-        metadata={RECEIPT_KEY: {"run": run_id, "tool": tool, "status": status, "fingerprint": fingerprint}},
-    )
+    receipt = {"run": run_id, "tool": tool, "status": status, "fingerprint": fingerprint}
+    if turns:
+        receipt["turns"] = turns
+    return ToolMessage(tool_call_id=call_id, content=text, metadata={RECEIPT_KEY: receipt})
 
 
 def action_message(run_id, call_id, text, *, tool=None, arguments=None):
@@ -199,6 +204,7 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     recent = []
     web_reads = 0
     milestones = set()
+    history = []
     since_update = False
     threshold = 3
     # A successful lookup, calculation or attachment read can break a stall
@@ -230,13 +236,23 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
                     # An update is not research evidence, even when accepted.
                     continue
                 elif prompt_milestone and not since_update and receipt["status"] == "returned_content":
-                    milestones.add(("read", receipt["fingerprint"]))
+                    if receipt.get("turns"):
+                        history.append(receipt)
+                    else:
+                        milestones.add(("read", receipt["fingerprint"]))
                 if not checkpoint and receipt["tool"] in ("web_search", "fetch_webpage"):
                     web_reads += 1
                 if len(recent) < 12:
                     recent.append(receipt)
                 if len(recent) == 12 and (checkpoint or web_reads >= 12):
                     break
+    # Reordering a page or returning a subset of seen excerpts adds no evidence.
+    # A page with several new turns still counts as a single successful lookup.
+    known = set()
+    for receipt in reversed(history):
+        if not known.issuperset(receipt["turns"]):
+            milestones.add(("read", receipt["fingerprint"]))
+            known.update(receipt["turns"])
     latest = messages[-1].metadata.get(RECEIPT_KEY)
     if (len(milestones) >= threshold
             and (messages[-1].metadata.get("hyperbot_action_run") == run_id
@@ -260,9 +276,14 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
 
     seen = set()
     stalled = []
+    known.clear()
     for receipt in reversed(recent):
         key = receipt["tool"], receipt["fingerprint"]
-        if receipt["status"] == "returned_content" and key not in seen:
+        turns = receipt.get("turns")
+        novel = not known.issuperset(turns) if turns else key not in seen
+        if receipt["status"] == "returned_content" and novel:
+            if turns:
+                known.update(turns)
             stalled.clear()
             seen.add(key)
         else:

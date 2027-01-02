@@ -243,6 +243,7 @@ class EvidenceFinalizationRail(DeepAgentRail):
                         "non-sensitive references, completed changes, checks and their results. Distinguish "
                         "failed or uncertain actions from confirmed ones. For unfinished work, state the next "
                         "safe step, any blocker and the known inputs or reusable state needed to proceed. "
+                        "Preserve exact non-sensitive variable names and what they contain. "
                         "Omit internal notes, credentials and tool transcripts.",
                 metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: "hyperbot_continuation_summary"}))
 
@@ -291,6 +292,10 @@ class TurnBudgetRail(DeepAgentRail):
                         "If no file is requested, answer from the evidence.",
                 metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: DELIVERY_CHECK_SOURCE}))
             return
+        # Leave time to check the requested state, repair gaps, verify and deliver.
+        # Earlier rounds still use Core's full budget without this countdown.
+        if self.last_round and tools:
+            warn_at = max(warn_at, min(5, limit // 2))
         if remaining > warn_at:
             return
         # A normal text response ends the task. Only Agent Core's forced,
@@ -310,7 +315,8 @@ class TurnBudgetRail(DeepAgentRail):
             window = ("One tool iteration remains." if remaining == 1
                       else f"{remaining} tool iterations remain including this one.")
             notice = (
-                f"Last round. {window} Focus on missing verification or requested delivery. "
+                f"Last round. {window} Reserve any required final submission. Check actual state against the requested scope, "
+                "repair only verified gaps, and confirm delivery. "
                 "Respect approvals and denials. Never repeat a side effect. Answer now if complete. "
                 "After the limit only a tool-free answer is possible."
             )

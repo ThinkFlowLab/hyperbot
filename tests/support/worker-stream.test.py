@@ -139,6 +139,27 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
             if not can_continue:
                 self.assertIn("source_artifact_id", ctx.context.add_messages.await_args.args[0].content)
 
+    async def test_only_final_continuation_reserves_a_verification_window(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from persistent import TurnBudgetRail
+
+        for last in (False, True):
+            rail = TurnBudgetRail(10, not last, last_round=last)
+            messages = [object()]
+            add = AsyncMock(side_effect=messages.append)
+            ctx = SimpleNamespace(inputs=SimpleNamespace(messages=messages, tools=[SimpleNamespace(name="lookup")]),
+                                  context=SimpleNamespace(add_messages=add), extra={"_react_iteration": 5})
+            await rail.before_model_call(ctx)
+            add.assert_not_awaited()
+            for step in (6, 7, 8, 9):
+                ctx.extra["_react_iteration"] = step
+                await rail.before_model_call(ctx)
+            self.assertEqual(add.await_count, int(last))
+            if last:
+                self.assertIn("5 tool iterations", messages[-1].content)
+                self.assertIn("confirm delivery", messages[-1].content)
+
     async def test_continuation_keeps_the_final_action_before_native_finalization(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
@@ -1110,6 +1131,16 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         hosted = request.model_copy(update={"hostHistory": []})
         for _, other in [render(request, native_group=True), render(denied), render(hosted), render(request, turn_hints=True)]:
             self.assertNotIn("turn_guidance", json.loads(other))
+
+    def test_compact_tool_receipts_keep_names_without_repeating_native_descriptions(self):
+        from tool_discovery import HostToolDiscoveryRail, HostToolSearchTool, ToolOutput
+
+        hits = [{"name": name, "description": "Detailed instructions " * 50} for name in ("lookup", "inspect")]
+        result = ToolOutput(success=True, data={"results": hits, "query": "search", "count": len(hits)})
+        compact = HostToolSearchTool(HostToolDiscoveryRail("small", [], compact=True))
+        self.assertEqual(compact.render_for_llm(result), "Loaded tools: lookup, inspect")
+        full = HostToolSearchTool(HostToolDiscoveryRail("large", []))
+        self.assertIn(hits[0]["description"], full.render_for_llm(result))
 
     def test_preference_guidance_shrinks_with_automatic_tool_discovery(self):
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Hello", memories=[], history=[],

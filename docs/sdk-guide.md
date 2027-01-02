@@ -341,6 +341,7 @@ In an owner’s private conversation `read_bot_memory` returns the current note 
 
 - Start with a literal `query`. The first page prioritizes the best matching turn from each conversation. Repeat the same search with `next_offset` as `offset` while more matches remain. The default `limit` is 12. The response may contain fewer turns to fit the tool budget. Narrow the date range if more than 100 literal matches exist.
 - Pass a returned `session` alone to browse that conversation from newest to oldest, or add a `query` to search within it. A multi-word miss may return up to five related excerpts ranked by Agent Core. Verify partial matches and clipped previews in the original turn.
+- When a hit refers to a nearby turn, pass its `session` and its turn `id` as `around`. The first result is the hit, followed by neighbors at increasing distance, older first at each distance. Use `limit` and `offset` for paging. This lookup uses the bounded prior-chat timeline. An unavailable anchor, a scope mismatch or additional search filters return no turns.
 - To recover a detail missing from the current chat after compaction, use `scope: "current"` on both `search_sessions` and `read_session_turn`. Current-chat and tool timeline searches retain the five-result limit. Original reads return up to 4,000 Unicode code points per side. Continue with the same ID and scope, passing the read result's `next_offset` as `offset` until absent.
 
 These tools require conversation history and local tools.
