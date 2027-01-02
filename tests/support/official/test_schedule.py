@@ -4,6 +4,7 @@ import os
 import runpy
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
@@ -29,6 +30,17 @@ class SimulatorTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, code)
                 self.assertLessEqual(len(proc.stdout), 9801)
                 self.assertEqual("truncated" in term["output"](proc), n > 9800)
+
+    def test_terminal_deadline_stops_a_child_that_ignores_term(self):
+        term = self.load("terminal")
+        with TemporaryDirectory() as cwd:
+            command = """bash -c 'trap "" TERM; touch started; sleep 2; touch late' & wait"""
+            proc = subprocess.run(term["command_args"](command, seconds=1), cwd=cwd,
+                                  start_new_session=True, capture_output=True, timeout=6)
+            self.assertTrue(Path(cwd, "started").exists())
+            self.assertNotEqual(proc.returncode, 0)
+            time.sleep(1.5)
+            self.assertFalse(Path(cwd, "late").exists())
 
     def test_appworld_uses_cell_status_instead_of_printed_text(self):
         class LocalWorld:
