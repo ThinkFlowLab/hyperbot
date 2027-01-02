@@ -31,6 +31,20 @@ class SimulatorTest(unittest.TestCase):
                 self.assertLessEqual(len(proc.stdout), 9801)
                 self.assertEqual("truncated" in term["output"](proc), n > 9800)
 
+    def test_terminal_starts_a_reaper_for_orphaned_command_children(self):
+        with TemporaryDirectory() as root:
+            task = "cancel-async-tasks"
+            folder = Path(root) / "terminal-bench-2" / task
+            folder.mkdir(parents=True)
+            (folder / "instruction.md").write_text("Task")
+            with patch.dict(os.environ, OFFICIAL_ROOT=root), patch("subprocess.run") as run, \
+                    patch.object(sys, "stdin", io.StringIO(json.dumps({"start": task}))), \
+                    patch.object(sys, "stdout", io.StringIO()):
+                runpy.run_path(str(Path(__file__).with_name("terminal.py")))
+            command = run.call_args_list[0].args[0]
+            self.assertEqual(command[:2], ["docker", "run"])
+            self.assertIn("--init", command[:command.index("hb-terminal:py312")])
+
     def test_terminal_deadline_stops_a_child_that_ignores_term(self):
         term = self.load("terminal")
         with TemporaryDirectory() as cwd:

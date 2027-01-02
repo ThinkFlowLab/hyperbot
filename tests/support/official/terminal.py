@@ -97,7 +97,8 @@ try:
             elif task == "multi-source-data-merger":
                 mounts = ["-v", f"{folder}/environment/data:/data:ro"]
             name = "tb-" + uuid.uuid4().hex
-            docker("run", "-d", "--rm", "--name", name, "--network=none", "--cap-drop=ALL",
+            # The keepalive cannot reap children orphaned by a command timeout.
+            docker("run", "-d", "--rm", "--init", "--name", name, "--network=none", "--cap-drop=ALL",
                    "--security-opt=no-new-privileges", "--pids-limit=128", "--memory=1g", "--cpus=1",
                    "--tmpfs", "/app:exec,nodev,nosuid,mode=1777,size=384m", "-w", "/app", "-e", "PYTHONPATH=/deps:/science",
                    "-e", "OPENBLAS_NUM_THREADS=1", "-e", "HOME=/tmp", "-e", "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
