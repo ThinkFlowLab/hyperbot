@@ -744,3 +744,12 @@ order. Test reordered pages, subsets and changed excerpts with
 `.venv/bin/python tests/support/tool-effect-policy.test.py`. Check access
 again on a follow-up page with
 `node --test tests/unit/memory-history-search.test.mjs`.
+
+## Keep discovery receipts small when the schema is already loaded
+
+Adding a private history option exposed a duplicate description on a
+4,096-token route. The search receipt repeated text that Agent Core already
+sent in the next tool declaration. Run
+`node --test tests/st/model-history-window.test.mjs` and check that the
+loaded tool retains its description and parameters, the receipt stays
+compact, and the original tool completes after a cold restart.

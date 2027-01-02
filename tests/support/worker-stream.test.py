@@ -1132,6 +1132,16 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         for _, other in [render(request, native_group=True), render(denied), render(hosted), render(request, turn_hints=True)]:
             self.assertNotIn("turn_guidance", json.loads(other))
 
+    def test_compact_tool_receipts_keep_names_without_repeating_native_descriptions(self):
+        from tool_discovery import HostToolDiscoveryRail, HostToolSearchTool, ToolOutput
+
+        hits = [{"name": name, "description": "Detailed instructions " * 50} for name in ("lookup", "inspect")]
+        result = ToolOutput(success=True, data={"results": hits, "query": "search", "count": len(hits)})
+        compact = HostToolSearchTool(HostToolDiscoveryRail("small", [], compact=True))
+        self.assertEqual(compact.render_for_llm(result), "Loaded tools: lookup, inspect")
+        full = HostToolSearchTool(HostToolDiscoveryRail("large", []))
+        self.assertIn(hits[0]["description"], full.render_for_llm(result))
+
     def test_preference_guidance_shrinks_with_automatic_tool_discovery(self):
         request = worker.ExecutionRequest(protocol=1, runId="fixture", input="Hello", memories=[], history=[],
             bot=dict(id="id", name="Bot", instructions="Help."),
