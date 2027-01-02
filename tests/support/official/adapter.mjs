@@ -46,7 +46,7 @@ export function progressTiming(start) {
         if (time >= start) (kind === "checkin" ? checkins : milestones).add(time);
       }
     },
-    finish(end) {
+    finish(end, db, runId) {
       function measure(timestamps) {
         const times = [...timestamps].filter(time => time <= end).sort((a, b) => a - b);
         let previous = start, gap = 0;
@@ -57,9 +57,21 @@ export function progressTiming(start) {
         return { count: times.length, gap, first: times[0] - start };
       }
       const work = measure(milestones);
-      const visible = measure(new Set([...milestones, ...checkins]));
+      const updates = new Set([...milestones, ...checkins]);
+      const progressGap = measure(updates).gap;
+      // Match the check-in scheduler. Never load the text or count it as a milestone.
+      const stream = new Set();
+      if (db) {
+        for (const { at } of db.prepare(`SELECT at FROM events WHERE run_id = ?
+            AND kind = 'run.output_changed' AND json_extract(payload, '$.delta') IS NOT NULL`).iterate(runId)) {
+          const time = Date.parse(at);
+          if (time >= start && time <= end) stream.add(time);
+        }
+      }
+      const visible = measure(new Set([...updates, ...stream]));
       return { progress: work.count > 0, updates: work.count, longestSilenceMs: work.gap,
         ...(work.count && { firstProgressMs: work.first }),
+        ...(db && { streamUpdates: stream.size, longestProgressGapMs: progressGap }),
         checkins: measure(checkins).count, longestVisibleGapMs: visible.gap,
         ...(visible.count && { firstVisibleMs: visible.first }) };
     },

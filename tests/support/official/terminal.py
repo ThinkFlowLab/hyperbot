@@ -19,6 +19,15 @@ if sys.argv[-1] == "list":
     sys.exit()
 
 
+# Drain after the preview so SIGPIPE cannot terminate the command or skip later writes.
+COMMAND = 'ulimit -f 65536; (bash -c "$1") 2>&1 | { head -c 9801; cat >/dev/null; }; exit "${PIPESTATUS[0]}"'
+
+
+def output(proc):
+    notice = "\n[Output truncated at 9800 bytes. Redirect to a file to inspect more.]" if len(proc.stdout) > 9800 else ""
+    return f"Exit {proc.returncode}\n" + proc.stdout[:9800].decode(errors="replace") + notice
+
+
 def docker(*args, check=True, capture=False):
     return sp.run(["docker", *args], check=check, timeout=100, stdin=sp.DEVNULL,
                   stdout=sp.PIPE if capture else sp.DEVNULL, stderr=sp.STDOUT)
@@ -104,9 +113,8 @@ try:
             name = None
         else:
             proc = docker("exec", name, "timeout", "-k", "2", "40", "bash", "-c",
-                          'ulimit -f 65536; (bash -c "$1") 2>&1 | head -c 9800; exit "${PIPESTATUS[0]}"',
-                          "task", message["command"], check=False, capture=True)
-            result = f"Exit {proc.returncode}\n" + proc.stdout.decode(errors="replace")
+                          COMMAND, "task", message["command"], check=False, capture=True)
+            result = output(proc)
         print(json.dumps(result), flush=True)
 finally:
     if name:

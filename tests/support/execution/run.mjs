@@ -80,10 +80,10 @@ export async function executionClient(t, model, { repositories = false } = {}) {
     JOIN tool_calls c ON c.id = a.id AND c.run_id = r.id AND c.attempt = r.execution_attempt
     WHERE a.run_id = ? AND a.intermediate = 1 AND c.status = 'complete'
       AND c.name IN ('sandbox_python','sandbox_bash')`);
-  return { client: new HyperbotClient(api.address, tokens.api), evidence, repositories, draft };
+  return { client: new HyperbotClient(api.address, tokens.api), evidence, repositories, draft, db };
 }
 
-export async function executeTurn({ client, evidence, draft }, bot, conversationId, turn, signal, metrics) {
+export async function executeTurn({ client, evidence, draft, db }, bot, conversationId, turn, signal, metrics) {
   if (draft) metrics.stage = turn.inspect ? "investigation" : "repair";
   const artifactIds = [];
   for (const { name, bytes } of turn.files) {
@@ -154,7 +154,7 @@ export async function executeTurn({ client, evidence, draft }, bot, conversation
       await sleep(350, undefined, { signal });
     }
   } finally {
-    if (timing) Object.assign(metrics, timing.finish(finishedAt ?? Date.now()));
+    if (timing) Object.assign(metrics, timing.finish(finishedAt ?? Date.now(), db, id));
     if (!terminal) await client.cancelRun(id);
     const usage = await client.runUsage(id);
     const counts = evidence.get(id);

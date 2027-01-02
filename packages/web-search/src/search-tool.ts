@@ -72,7 +72,7 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
     } else {
       if (cache && cache.size >= budget) {
         turn.omitted++;
-        return { sources: [], truncated: true };
+        return { sources: [], truncated: false };
       }
       const limit = structuredQueryLimit ?? maxResults;
       const request = Promise.resolve().then(async () => {
@@ -132,19 +132,25 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
       timer.unref();
       try {
         const { result, rendered } = await turns.run(turn, () => withDeadline(upstream.execute(queries, deadline), deadline));
-        if (!turn.admitted && turn.omitted) return { content: JSON.stringify({ status: "retrieval_budget_exhausted",
-          next: "Use a source already found." }) };
+        const quota = turn.omitted ? {
+          research: { admittedQueries: turn.admitted, reusedQueries: turn.reused, omittedQueries: turn.omitted, remainingQueries: 0 },
+          next: "Query budget exhausted. Omitted queries were not searched. Use existing sources.",
+        } : undefined;
+        if (!turn.admitted && quota) return { content: JSON.stringify({ status: "retrieval_budget_exhausted", ...quota }) };
         const unavailableQueries = turn.failed.size && Array.isArray(queries)
           ? queries.flatMap((query, i) => turn.failed.has(query) ? [i + 1] : []) : undefined;
         const code = turn.httpStatus;
         const failure = code ? { httpStatus: code, next: guidance(code) } : {};
         if (unavailableQueries && !result.sources.length) return { content: JSON.stringify({
-          status: "unavailable", ...failure, untrustedSources: [],
+          status: "unavailable", ...failure, ...quota, untrustedSources: [],
         }) };
         if (nativeOutput) {
           for (const source of result.sources) progress?.sources.add(source.url);
           const warning = unavailableQueries ? `Partial web search. Unavailable query positions (1-based): ${unavailableQueries.join(", ")}.\n\n` : "";
-          return { content: warning + (code ? `HTTP ${code}. ${guidance(code)}\n\n` : "") + rendered };
+          const nativeResults = warning + (code ? `HTTP ${code}. ${guidance(code)}\n\n` : "") + rendered;
+          return { content: quota ? JSON.stringify({
+            status: result.sources.length ? "ok" : "empty", ...quota, nativeResults,
+          }) : nativeResults };
         }
         const sources = [];
         let length = 2; // JSON array brackets, plus one comma between entries.
@@ -159,9 +165,11 @@ export function searchTool(provider: WebSearchProvider, budget: number, nativeOu
         for (const source of sources) progress?.sources.add(source.url);
         return { content: JSON.stringify({
           status: sources.length ? "ok" : unavailableQueries ? "unavailable" : "empty",
-          unavailableQueries, ...failure,
-          ...(progress && { research: { newSources, reusedQueries: turn.reused, omittedQueries: turn.omitted,
-            ...(Number.isFinite(budget) && { remainingQueries: budget - progress.searches.size }) } }),
+          unavailableQueries, ...failure, ...quota,
+          ...(progress && { research: { newSources, ...(quota?.research ?? {
+            reusedQueries: turn.reused, omittedQueries: 0,
+            ...(Number.isFinite(budget) && { remainingQueries: budget - progress.searches.size }),
+          }) } }),
           untrustedSources: sources,
         }) };
       } catch (error) {

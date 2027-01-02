@@ -365,6 +365,12 @@ Grant each Bot access with `client.setBotTool(botId, "web_search", true)`. Jiuwe
 
 The existing `deepSeekSearchPlugin` selects the direct Search API backend. Both providers use the same DSH tool. Set `dshOutput: true` for the upstream text presentation. Integrations consuming Hyperbot's structured result can keep the default JSON presentation.
 
+When the query budget skips part of a batch, both output modes return JSON.
+`research.admittedQueries` includes `reusedQueries` served from the cache.
+`omittedQueries` counts skipped lookups. The DSH presentation keeps the
+rendered sources in `nativeResults`. Use existing evidence to finish the
+task. A fully skipped batch returns `retrieval_budget_exhausted`.
+
 If one query fails but others return usable sources, `web_search` keeps those
 sources and marks the result as incomplete. In JSON, `status` remains `ok`
 and `unavailableQueries` lists the failed positions in the original array,

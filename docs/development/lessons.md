@@ -865,3 +865,11 @@ Check the routing history and the selected Bot's view separately. The
 the follow-up. The [local CLI tests](../../tests/st/local-harness-room.test.mjs)
 rotate the first speaker and cover the 500-code-point boundary with emoji.
 Run `node --test tests/st/{group-identity,local-harness-room}.test.mjs`.
+
+## Keep preview limits independent of command success
+
+Large writes from both a shell utility and a Python process exited early
+when the preview reader closed the pipe. Drain the rest of the stream and
+preserve the command status. The [simulator regression](../../tests/support/official/test_schedule.py)
+checks a later file write and a deliberate nonzero exit on both sides of
+the byte limit. Run `python tests/support/official/test_schedule.py`.

@@ -442,6 +442,7 @@ export function evidenceOutcomes(result, receipts) {
   const sandboxOutcomes = { ok: 0, unstaged: 0, input_path: 0, image_import: 0, sheet_import: 0,
     other_import: 0, nonzero: 0, timed_out: 0, install_failed: 0, tool_error: 0, unknown: 0 };
   const searches = new Set();
+  let omittedQueries = 0, partialBudgetCalls = 0;
   const searchOutcomes = { distinct: 0, repeated: 0, partial: 0, empty: 0,
     unavailable: 0, missing_credentials: 0, budget_exhausted: 0, unknown: 0 };
   const locations = new Set();
@@ -490,9 +491,20 @@ export function evidenceOutcomes(result, receipts) {
     }
     if (Object.hasOwn(failed, receipt.status)) failed[receipt.status]++;
     if (receipt.status !== "complete" || !researchTools.has(receipt.name)) continue;
-    if (receipt.name === "web_search") searchOutcomes[searchOutcome(receipt.content, searches)]++;
     let data;
-    try { data = JSON.parse(receipt.content); } catch { continue; }
+    try { data = JSON.parse(receipt.content); } catch { /* Native search receipts can be text. */ }
+    if (receipt.name === "web_search") {
+      const native = data?.nativeResults;
+      searchOutcomes[searchOutcome(typeof native === "string" ? native : receipt.content, searches)]++;
+      const omitted = data?.research?.omittedQueries;
+      if (Number.isSafeInteger(omitted) && omitted > 0) {
+        omittedQueries += omitted;
+        if (data.status !== "retrieval_budget_exhausted") {
+          partialBudgetCalls++;
+          research.budgetExhausted++;
+        }
+      }
+    }
     if (!data || typeof data !== "object") continue;
     if (receipt.name === "fetch_webpage") {
       const retry = data.retried === true && data.reused === false;
@@ -524,6 +536,7 @@ export function evidenceOutcomes(result, receipts) {
   }
   return {
     research,
+    ...(omittedQueries && { omittedQueries, partialBudgetCalls }),
     searchOutcomes, sandboxOutcomes,
     pageEvidence,
     pageExtracts,
