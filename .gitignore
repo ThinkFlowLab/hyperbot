@@ -13,7 +13,8 @@ composio.key
 composio.key.*
 logs/
 test-results/
-/group-chat-results.json
+/ambient-results.json
+/groupmem-results.json
 .DS_Store
 .hyperbot-local-outside-*/
 /.agents/skills/pstack-house-rules/upstream/

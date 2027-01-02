@@ -781,3 +781,12 @@ A runnable source tree can still skip upstream test IDs or fail to build
 a submitted program. Exercise the official negative and positive controls
 in the actual runtime. Keep missing grades visible. For compiled tasks,
 run a small executable in the task directory before trusting compiler tests.
+
+## Preserve cadence when the daily sample covers the pool
+
+Both Terminal-Bench and MCP-Atlas lost daily results when their daily selection
+grew to the entire eligible pool. The collector rejected both 20-of-20 sample
+archives. Validate weekly coverage separately from the reported mode. Run
+`PYTHONPATH=dashboard-upstream/single-repo python tests/support/gaia-bench.test.py`
+after applying the patches in [Dashboard CI](../../.github/workflows/dashboard.yml).
+The [collector tests](../../tests/support/gaia-bench.test.py) cover both banks.

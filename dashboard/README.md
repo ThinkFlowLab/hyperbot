@@ -29,7 +29,7 @@ Nightly Bench separates daily samples from weekly full runs in the latest 12 sch
 
 Public task performance and product regression checks serve different decisions. Keep the 42 published execution tasks separate from the 16 local delivery, coding and approval checks. The adapted long-horizon suite compares continuation on and off, duplicate writes, steering, recovery and progress. GAIA-inspired browser tests cover product interactions. Each daily sample rotates one case per interaction type, including clarification and denial. The ten standalone reasoning prompts remain available locally. Synthetic memory keeps all 50 capture inputs as prerequisites for recall. The 85 deterministic state cases run in unit CI only.
 
-The six public banks show the median time to the first substantive update, the longest silent interval and the number of full-credit tasks after automatic continuation. Simulator approvals are automatic. Check-ins do not count as results.
+The six public banks show the median time to the first substantive update, the longest silent interval and the number of full-credit tasks after automatic continuation. Simulator approvals are automatic. Check-ins do not count as results. When the report also records visible timing, the dashboard displays the median first visible update and the maximum gap including check-ins.
 
 Use the [bank guide](../docs/benchmarks/public-banks.md) for eligible splits and scoring differences. No combined score across suites is calculated.
 
@@ -41,8 +41,19 @@ The **E2E** and **ST** tabs also surface the repository's `UT / ST / E2E-server 
 
 Edit `board-config.json` to change how Hyperbot workflows are classified. `hyperbot-dashboard.patch` adds Hyperbot's reports and English UI to the upstream view. To update the upstream, change its pinned commit in `.github/workflows/dashboard.yml`, rebase the patch onto that revision, and check the pull request's Dashboard build before deploying.
 
-The fourth patch, `swebench.patch`, gives the Verified Django subset a separate series. The old two-turn repository series remains accessible at `?suite=repository#bench`. New results are collected only from scheduled runs on the default branch.
+The fourth patch, `swebench.patch`, gives the Verified Django subset a separate series. The old two-turn repository series remains accessible at `?suite=repository#bench`. Scheduled histories include only scheduled runs on the default branch.
 
-The fifth patch, `group-chat.patch`, adds **Nightly Bench → Product regression checks → Group chat** (`?suite=group_chat#bench`). Execution nightly runs four cases daily and all eight on the weekly schedule. Each case uses a fresh room and two addressed Bots. Parallel replies may arrive in either order. In sequential cases the second Bot needs the first reply. Both delivered values, authors and run IDs must match. These fixtures do not count toward public bank totals.
+The fifth patch, `dispatch.patch`, adds [Latest manual](https://thinkflowlab.github.io/hyperbot/?mode=manual&suite=swebench#bench). It shows the latest default-branch dispatch of each of `execution-nightly.yml`, `gaia-nightly.yml` and `deepseek.yml`. Each suite links to its run and commit. Dispatches can use different commits and sample sizes. They never enter scheduled trends. For a daily comparison use `full=false`, `sample=true` and `nightly_memory=true` respectively. A DeepSeek dispatch without memory checks has no memory score. The desktop browser fixture is available through scheduled integration.
 
-Run `node --test tests/st/group-chat-benchmark.test.mjs` after the standard build and Worker setup for a local loopback check. The trusted job uploads `group-chat-results.json` as `group-chat-first-pass` even if a mode has no passing case and fails the job. An interrupted evaluation has no score. The dashboard publishes only aggregate results.
+The schedule defines the comparison group even when the daily selection covers every eligible task. Terminal-Bench and MCP-Atlas each select 20 of 20 tasks on both schedules. A weekly report must select the entire eligible bank.
+
+### Group chat
+
+The final patch, `group-chat.patch`, adds two separate rotating subsets to execution nightly. Both run via the group SDK. Select **Group chat** in Nightly Bench, then the daily, weekly or manual view. A failed or incomplete run with no report stays unscored. The subsets are Hyperbot adaptations and are excluded from full-bank totals.
+
+| Source | Daily | Weekly | Interpretation |
+| --- | ---: | ---: | --- |
+| [Social AI Ambient Bench](https://huggingface.co/datasets/text-ai/social-ai-ambient-bench/tree/5efda0b267d6bd5ecae74cbe1141a66f64495661) (text-ai, Apache 2.0) | 10 | 40 | Half the scenarios require a response somewhere. Replay each human turn with its speaker name in an isolated two-Bot room. Any delivered Bot message counts as speaking. All decisions must match to pass the scenario. The dashboard also reports macro F1, false interruptions and missed interventions. |
+| [GroupMemBench](https://github.com/UCSB-NLP-Chang/GroupMemBench/tree/461f00c3e8a1a4a3a2ed5814b729014502c4702f) (UCSB-NLP-Chang, data [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), code MIT) | 24 | 48 | Select one or two questions per domain and question type. Use the original BM25 top ten passages with a fresh answering Bot and a separate same-model judge in a different room. This measures retrieval-assisted QA. It does not evaluate native memory ingestion. |
+
+The workflow pins both revisions and verifies the Ambient file digest. It runs one selected public case with a loopback provider before live inference. Reports contain aggregate counts only. Scores reflect Hyperbot routing, the selected subsets and the configured model, so direct comparisons with upstream leaderboards are inappropriate.

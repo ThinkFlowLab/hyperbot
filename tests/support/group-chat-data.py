@@ -1,0 +1,56 @@
+"""Prepare public group chat samples before the model job receives credentials."""
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+
+weekly = os.environ["BENCH_MODE"] == "weekly"
+today = int(datetime.now(timezone.utc).timestamp()) // 86400
+week = (today + 4) // 7
+index = week if weekly else today - week
+
+
+def rotate(rows, count):
+    assert len(rows) >= count
+    return [rows[(index * count + i) % len(rows)] for i in range(count)]
+
+
+def ambient(path):
+    data = path.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == "44d477ab5874cdc3e082d95787cb78f26e0a894e8a0056b56caca74058f66cd1"
+    rows = list(map(json.loads, data.splitlines()))
+    assert len(rows) == 1212 and sum(len(r["turns"]) for r in rows) == 16222
+    for positive in (True, False):
+        bucket = [r for r in rows if any(t["expected_output"] == "RESPOND" for t in r["turns"]) == positive]
+        for row in rotate(bucket, 20 if weekly else 5):
+            yield {"id": row["id"], "turns": row["turns"]}
+
+
+def groupmem(root):
+    # Reuse the pinned project's tokenizer, ordering and passage metadata.
+    sys.path.insert(0, str(root.resolve()))
+    from baselines.bm25.eval_benchmark import tokenize, BM25Okapi
+    from baselines.rag_common.eval_lib import load_conversation_messages, message_index_text, format_retrieved_message
+
+    for domain in ("Finance", "Healthcare", "Manufacturing", "Technology"):
+        source, = (root / "data/final" / domain).glob("*.json")
+        messages = load_conversation_messages(source)
+        bm25 = BM25Okapi([tokenize(message_index_text(m)) for m in messages])
+        for path in sorted((root / "questions" / domain).glob("*.jsonl")):
+            for row in rotate(list(map(json.loads, path.read_text().splitlines())), 2 if weekly else 1):
+                asker, question = row["asking_user_id"], row["question"]
+                scores = bm25.get_scores(tokenize(f"{asker} {question}"))
+                top = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)[:10]
+                passages = "\n\n".join(f"[{i}] {format_retrieved_message(messages[j])}" for i, j in enumerate(top, 1))
+                yield {"id": f"{domain}/{path.stem}/{row['id']}", "domain": domain,
+                       "input": f"Asking user: {asker}\n\nQuestion:\n{question}\n\nRetrieved passages:\n{passages}",
+                       "question": question, "answer": row["answer"]}
+        del bm25, messages
+
+
+track, source, output = sys.argv[1:]
+cases = list({"ambient": ambient, "groupmem": groupmem}[track](Path(source)))
+assert len(cases) == len({row["id"] for row in cases}) == {"ambient": 40 if weekly else 10, "groupmem": 48 if weekly else 24}[track]
+Path(output).write_text(json.dumps(cases))

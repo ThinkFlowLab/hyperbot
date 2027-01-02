@@ -1,72 +1,126 @@
 diff --git a/single-repo/gsb/project.py b/single-repo/gsb/project.py
-index 09c3d9b..65dbc0f 100644
+index 9c73298..84f6dad 100644
 --- a/single-repo/gsb/project.py
 +++ b/single-repo/gsb/project.py
-@@ -582,6 +582,17 @@ def parse_execution_zip(data: bytes, track: str):
-                 or sum(row.get("outcome") in ("pass", "regression_failed") for row in rows) != graded):
+@@ -589,4 +589,35 @@ def parse_execution_zip(data: bytes, track: str):
              return None
          out.update(pool=pool, graded=graded)
-+    elif track == "group-chat":
-+        size = {"sample": 2, "weekly": 4}.get(out.get("mode"))
-+        if doc.get("benchmark") != track or not size or overall["total"] != 2 * size:
++    elif track in ("ambient", "groupmem"):
++        sizes = {"ambient": (10, 40), "groupmem": (24, 48)}
++        if (doc.get("benchmark") != track or "mode" not in out
++                or overall["total"] != sizes[track][out["mode"] == "weekly"]):
 +            return None
-+        for key in ("parallel", "sequential"):
-+            group = score(doc.get(key))
-+            if not group or group["total"] != size:
++        if track == "ambient":
++            counts = doc.get("counts")
++            if not isinstance(counts, dict) or any(_int(counts.get(k)) is None or counts[k] < 0
++                                                   for k in ("tp", "tn", "fp", "fn")):
 +                return None
-+            out[key] = group
-+        if out["parallel"]["correct"] + out["sequential"]["correct"] != overall["correct"]:
-+            return None
++            tp, tn, fp, fn = (counts[k] for k in ("tp", "tn", "fp", "fn"))
++            errors = fp + fn
++            if (not tp + fn or not tn + fp or tp + tn + errors != out.get("turns")
++                    or overall["total"] - overall["correct"] > errors
++                    or (errors == 0) != (overall["correct"] == overall["total"])):
++                return None
++            out.update(fir=fp / (tn + fp), mir=fn / (tp + fn),
++                       macro_f1=tp / (2 * tp + errors) + tn / (2 * tn + errors))
++        else:
++            domains = doc.get("domains")
++            if not isinstance(domains, dict):
++                return None
++            passed = 0
++            for key in ("Finance", "Technology", "Healthcare", "Manufacturing"):
++                group = score(domains.get(key))
++                if not group or group["total"] * 4 != overall["total"]:
++                    return None
++                out[key] = group
++                passed += group["correct"]
++            if passed != overall["correct"]:
++                return None
      elif track == "execution":
          for key in ("published", "regression", "coding", "challenges", "base", "stretch"):
-             if (group := score(doc.get(key))) and group["total"] <= overall["total"]:
-@@ -783,6 +794,7 @@ def collect_execution_bench(gh, cfg, workflow, branch):
-         return _scheduled_bench(gh, cfg, workflow, branch, {
+@@ -802,4 +833,6 @@ def collect_execution_bench(gh, cfg, workflow, branch, *, event="schedule"):
              "public-first-pass": (None, parse_public_zip),
              "execution-first-pass": ("execution", lambda data: parse_execution_zip(data, "execution")),
-+            "group-chat-first-pass": ("group_chat", lambda data: parse_execution_zip(data, "group-chat")),
++            "ambient-first-pass": ("ambient", lambda data: parse_execution_zip(data, "ambient")),
++            "groupmem-first-pass": ("groupmem", lambda data: parse_execution_zip(data, "groupmem")),
              "swebench-first-pass": ("swebench", lambda data: parse_execution_zip(data, "swebench")),
              "repository-first-pass": ("repository", lambda data: parse_execution_zip(data, "repository")),
-             "long-horizon-first-pass": ("long_horizon", parse_long_horizon_zip),
-@@ -844,6 +856,7 @@ def _scheduled_bench(gh, cfg, workflow, branch, parsers, *, scenarios_since=None
-             except GitHubError:
+@@ -877,4 +910,5 @@ def _bench_history(gh, cfg, workflow, branch, parsers, *, event, scenarios_since
                  jobs = []
              tracks = {"L5 · execution": "execution", "L5 · repository": "repository",
-+                      "L5 · group-chat": "group_chat",
++                      "L5 · ambient": "ambient", "L5 · groupmem": "groupmem",
                        "L5 · swebench": "swebench",
                        "L5 · long-horizon": "long_horizon"}
-             entry["track_status"] = {tracks[j["name"]]: j.get("conclusion") or j.get("status")
 diff --git a/single-repo/static/app.js b/single-repo/static/app.js
-index 3292301..0181c10 100644
+index f009b9e..cf76496 100644
 --- a/single-repo/static/app.js
 +++ b/single-repo/static/app.js
-@@ -1023,6 +1023,11 @@
-       groups: { hardest: 'Over 4 hours' },
+@@ -1026,4 +1026,13 @@
        note: 'Two-turn repairs on SWE-bench Verified. Difficulty reflects estimated human effort.',
      },
-+    group_chat: {
-+      title: 'Group chat', unit: 'Cases passed',
-+      groups: { parallel: 'Parallel roles', sequential: 'Sequential handoff' },
-+      note: 'Both Bots must deliver the expected values under their own identities. Sequential replies also require the correct order. Hyperbot fixtures, excluded from public bank totals.',
++    ambient: {
++      title: 'Social AI Ambient Bench · subset', unit: 'Scenarios passed', groups: {},
++      note: '10 daily or 40 weekly from 1,212 scenarios. Every turn must match. Any Bot reply counts as speaking. Lower interruption and miss rates are better.',
++    },
++    groupmem: {
++      title: 'GroupMemBench · subset', unit: 'Questions passed',
++      groups: { Finance: 'Finance', Technology: 'Technology', Healthcare: 'Healthcare', Manufacturing: 'Manufacturing' },
++      note: '24 daily or 48 weekly from 715 questions. BM25 top 10 with a separate same-model judge. Model calls include grading.',
 +    },
      long_horizon: {
        title: 'Adapted long-horizon fixtures', unit: 'Tasks passed',
-       groups: { tau2: 'τ²-bench', appworld: 'AppWorld', terminal: 'Terminal-Bench 2.0' },
-@@ -1033,7 +1038,7 @@
-   const trackRuns = (data, track) => data.runs.map(r => ({
+@@ -1036,5 +1045,5 @@
      ...r, ...r[track],
      job: r.track_status?.[track],
 -    mode: r[track]?.mode || r.execution?.mode || r.swebench?.mode || r.repository?.mode || r.long_horizon?.mode
-+    mode: r[track]?.mode || r.execution?.mode || r.swebench?.mode || r.repository?.mode || r.long_horizon?.mode || r.group_chat?.mode
++    mode: r[track]?.mode || r.execution?.mode || r.swebench?.mode || r.repository?.mode || r.long_horizon?.mode || r.ambient?.mode || r.groupmem?.mode
        || (r[track]?.score ? 'weekly' : new Date(Date.parse(r.created_at) + 8 * 3600000).getUTCDay() === 0 ? 'weekly' : 'sample'),
    }));
-   const trackBadge = r => r.job ? conclusionBadge(r.job)
-@@ -1167,7 +1172,7 @@
-     ['Memory & context', ['longmemeval', 'locomo']],
+@@ -1054,4 +1063,5 @@
+     const pills = Object.entries(groups).filter(([key]) => latest[key]).map(([key, label]) =>
+       `<span class="bench-pill">${label} <strong>${scoreRatio(latest[key])}</strong></span>`);
++    if (track === 'ambient') pills.push(`<span class="bench-pill">Macro F1 <strong>${pct(100 * latest.macro_f1)}</strong></span>`);
+     if (track === 'long_horizon' && latest.continuation_off) {
+       const delta = latest.passed_delta != null ? ` (${latest.passed_delta >= 0 ? '+' : ''}${latest.passed_delta})` : '';
+@@ -1090,4 +1100,5 @@
+     const first = runs[0];
+     const status = trackBadge;
++    const rates = track === 'ambient' ? [['macro_f1', 'Macro F1'], ['fir', 'False interruptions'], ['mir', 'Missed interventions']] : [];
+     let html = `<div class="bench-meta-strip"><div class="bench-meta-items">
+       <span>Latest run ${link(first.url, '#' + n(first.number))} ${status(first)}</span>
+@@ -1098,5 +1109,6 @@
+       const tileItems = [
+         { label: unit, value: scoreRatio(latest.score), sub: `${pct(benchAcc(latest.score))} ${benchDeltaHtml(benchAcc(latest.score), benchAcc(prev?.score))}` },
+-        ...Object.entries(groups).slice(0, track === 'long_horizon' ? 3 : 2).map(([key, label]) => ({
++        ...rates.map(([key, label]) => ({ label, value: pct(100 * latest[key]), sub: 'Per turn' })),
++        ...Object.entries(groups).slice(0, track === 'groupmem' ? 4 : track === 'long_horizon' ? 3 : 2).map(([key, label]) => ({
+           label, value: scoreRatio(latest[key]), sub: pct(benchAcc(latest[key])),
+         })),
+@@ -1146,4 +1158,5 @@
+       { key: 'score', label: unit, num: true, render: (r) => r.score ? `<strong>${scoreRatio(r.score)}</strong> · ${pct(benchAcc(r.score))}` : '—', sort: (r) => benchAcc(r.score) },
+       ...Object.entries(groups).map(([key, label]) => ({ key, label, num: true, render: (r) => scoreRatio(r[key]), sort: (r) => benchAcc(r[key]) })),
++      ...rates.map(([key, label]) => ({ key, label, num: true, render: r => r[key] == null ? '—' : pct(100 * r[key]) })),
+       ...extraCols,
+       { key: 'calls', label: 'Calls', num: true, render: (r) => r.calls ?? '—' },
+@@ -1170,4 +1183,5 @@
      ['Research & reasoning', ['gaia', 'assistantbench']],
      ['Engineering & delivery', ['terminal', 'swebench', 'execution']],
--    ['Product regression checks', ['long_horizon', 'browser', 'synthetic']],
-+    ['Product regression checks', ['group_chat', 'long_horizon', 'browser', 'synthetic']],
++    ['Group chat', ['ambient', 'groupmem']],
+     ['Product regression checks', ['long_horizon', 'browser', 'synthetic']],
    ];
-   const cadence = (r, key) => r.mode || (key === 'gaia' && r.score ? (r.score.total === 165 ? 'weekly' : 'sample')
-     : key === 'longmemeval' && r.score ? (r.score.total === 500 ? 'weekly' : 'sample') : r.score ? 'weekly' : null);
+@@ -1233,5 +1247,7 @@
+     const manual = STATE.benchMode === 'manual';
+     const data = manual && sec.data ? (sec.data.manual || {}) : sec.data;
+-    const head = sectionHead('Nightly Bench', 'Fixed controls and rotating questions · Full eligible banks on Sundays');
++    const groupChat = ['ambient', 'groupmem'].includes(STATE.benchSuite);
++    const head = sectionHead('Nightly Bench', groupChat ? 'Rotating public subsets · Larger samples on Sundays'
++      : 'Fixed controls and rotating questions · Full eligible banks on Sundays');
+     let html = head + sectionState(sec, 'Bench');
+     if (!data) return html;
+@@ -1262,5 +1278,5 @@
+     const matching = key => suites[key][1].filter(r => manual || cadence(r, key) === selected);
+     html += '<div class="bench-switcher" role="group" aria-label="Schedule">'
+-      + [['sample', 'Daily sample'], ['weekly', 'Weekly full bank'], ['manual', 'Latest manual']].map(([key, name]) =>
++      + [['sample', 'Daily sample'], ['weekly', groupChat ? 'Weekly sample' : 'Weekly full bank'], ['manual', 'Latest manual']].map(([key, name]) =>
+         `<button type="button" data-bench-mode="${key}" aria-pressed="${selected === key}">${name}</button>`).join('') + '</div>';
+     html += '<div class="bench-families">' + families.map(([label, keys]) => {

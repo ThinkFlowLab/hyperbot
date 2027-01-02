@@ -1,44 +1,40 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { answer, nativeProduct } from "../../apps/chat/test/advanced-product-native-fixture.mjs";
-import { bank, benchmark, scoreDelivery } from "../support/group-chat.mjs";
+import { benchmark, scoreAmbient, verdict } from "../support/group-chat.mjs";
 
-test("group scoring checks both public replies, their runs and sequential order", () => {
-  const ids = ["a", "b"];
-  const runs = ids.map(botId => ({ botId, id: "run-" + botId }));
-  for (const task of bank) {
-    const replies = runs.map(({ botId, id }, i) => ({
-      authorKind: "bot", authorId: botId, runId: id, text: task.expected[i],
-    }));
-    const score = messages => scoreDelivery(task, ids, runs, messages);
-    assert(score(replies));
-    assert(scoreDelivery(task, ids, runs.toReversed(), replies));
-    assert.equal(score(replies.toReversed()), task.kind === "parallel");
-    assert(!score(replies.slice(1)));
-    assert(!score([...replies, replies[0]]));
-    for (const field of ["text", "runId", "authorId"]) {
-      assert(!score([{ ...replies[0], [field]: replies[1][field] }, replies[1]]));
-    }
-  }
-});
-
-test("group benchmark scores delivered SDK messages with a loopback model", { timeout: 120_000 }, async t => {
-  const { client } = await nativeProduct(t, body => {
-    const system = body.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
-    if (system.startsWith("Write a brief opening line")) return answer("");
-    const identity = system.match(/Your group identity: (\{[^\n]+\})/);
-    if (!identity) return answer("");
-    const [id, speaker] = JSON.parse(identity[1]).name.split("-");
-    const task = bank.find(row => row.id === id);
-    if (speaker === "second" && task.kind === "sequential") {
-      const visible = body.messages.some(m => m.role === "user" && m.content.includes(task.expected[0]));
-      if (!visible) return answer("missing");
-    }
-    return answer(task.expected[Number(speaker === "second")]);
+test("Ambient requires every turn and counts both error directions", () => {
+  const rows = [{ turns: ["RESPOND", "SILENT", "SILENT", "RESPOND"].map(expected_output => ({ expected_output })) }];
+  assert.deepEqual(scoreAmbient(rows, [[true, false, true, false]]), {
+    passed: 0, counts: { tp: 1, tn: 1, fp: 1, fn: 1 },
   });
-  const report = await benchmark(client, "fixture");
-  assert.equal(report.total, report.mode === "sample" ? 4 : 8);
-  assert.equal(report.passed, report.total, JSON.stringify(report.cases));
-  assert.equal(report.turns, report.total * 2);
-  assert(report.calls >= report.turns);
+  assert.equal(scoreAmbient(rows, [[true, false, false, true]]).passed, 1);
+  assert.throws(() => scoreAmbient(rows, [[]]));
 });
+
+test("GroupMemBench rejects missing verdicts", () => {
+  assert(verdict("Final: Correct"));
+  assert(!verdict("Final: Incorrect"));
+  assert.throws(() => verdict("uncertain"));
+});
+
+if (process.env.GROUP_DATA) {
+  test("replay a pinned public case through the SDK before live evaluation", { timeout: 120_000 }, async t => {
+    const [row] = JSON.parse(await readFile(process.env.GROUP_DATA, "utf8"));
+    const { client } = await nativeProduct(t, body => {
+      const system = body.messages[0].content;
+      if (system.startsWith("Choose the audience")) return answer(JSON.stringify({
+        intent: "archive", confidence: "high", participation: "silent", audience: "NONE", botIds: [],
+      }));
+      if (system.includes('"decision":"ignore|respond|intervene"')) {
+        return answer(JSON.stringify({ decision: "ignore", effort: "quick", reason: "fixture" }));
+      }
+      return answer(system.includes("semantic equivalence") ? "Final: Incorrect" : "unsupported");
+    });
+    const report = await benchmark(client, process.env.GROUP_TRACK, [row], "fixture", "sample");
+    assert.equal(report.turns, row.turns?.length ?? 2);
+    assert.equal(report.passed, 0);
+    if (row.turns) assert.equal(report.counts.fp, 0);
+  });
+}

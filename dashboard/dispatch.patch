@@ -1,0 +1,214 @@
+--- a/single-repo/gsb/project.py
++++ b/single-repo/gsb/project.py
+@@ -397,9 +397,15 @@
+
+
+-def collect_gaia_bench(gh, cfg, workflow, branch, known_runs):
++def _bench_runs(gh, cfg, workflow, branch, event):
++    base = f"/repos/{cfg.repo}/actions/workflows/{workflow}"
++    params = {"branch": branch, "event": event, "per_page": 1 if event == "workflow_dispatch" else 12}
++    runs = gh.get(f"{base}/runs", params).get("workflow_runs", [])
++    return [r for r in runs if r.get("event") == event and r.get("head_branch") == branch][:params["per_page"]]
++
++
++def collect_gaia_bench(gh, cfg, workflow, branch, known_runs, *, event="schedule"):
+     artifact_name = "gaia-validation-results"
+     workflow = quote(workflow, safe="")
+-    base = f"/repos/{cfg.repo}/actions/workflows/{workflow}"
+-    raw_runs = gh.get(f"{base}/runs", {"branch": branch, "per_page": 12}).get("workflow_runs", [])
++    raw_runs = _bench_runs(gh, cfg, workflow, branch, event)
+     inspected = {(r["id"], r["attempt"]): r for r in known_runs
+                  if r["status"] == "completed" and r["reports_status"] in {"available", "partial"}}
+@@ -708,10 +714,10 @@
+     rows = doc.get("cases")
+     if (not all(type(n) is int for n in (pool, total, fixed)) or not 0 <= fixed < total <= pool <= 5000
+-            or (doc["mode"] == "weekly") != (total == pool) or not isinstance(rows, list) or len(rows) > total):
++            or (doc["mode"] == "weekly" and total != pool) or not isinstance(rows, list) or len(rows) > total):
+         return None
+     seen = set()
+     outcomes = dict.fromkeys(("passed", "miss", "blocked", "runtime", "environment", "provider"), 0)
+     calls = tokens = progress = continued = controls = control_hits = 0
+-    first_updates, gaps = [], []
++    first_updates, gaps, visible_gaps, first_visible = [], [], [], []
+     continued_passes = 0
+     search_stats = None
+@@ -757,4 +763,13 @@
+                 return None
+             gaps.append(gap)
++        if "longestVisibleGapMs" in case or "firstVisibleMs" in case:
++            gap, first = case.get("longestVisibleGapMs"), case.get("firstVisibleMs")
++            if type(gap) is not int or not 0 <= gap <= 10**9:
++                return None
++            if first is not None:
++                if type(first) is not int or not 0 <= first <= gap:
++                    return None
++                first_visible.append(first)
++            visible_gaps.append(gap)
+         if index < fixed:
+             controls += 1
+@@ -774,4 +789,7 @@
+                 mean=round(points / graded, 4) if graded and not withheld else None, calls=calls, tokens=tokens,
+                 progress=progress, continued=continued, continued_passes=continued_passes,
++                visible_timed=len(visible_gaps), visible_updates=len(first_visible),
++                first_visible_ms=median(first_visible) if first_visible else None,
++                max_visible_gap_ms=max(visible_gaps, default=None),
+                 timed=len(gaps), timed_updates=len(first_updates),
+                 first_ms=median(first_updates) if first_updates else None, max_silence_ms=max(gaps, default=None),
+@@ -779,7 +797,7 @@
+
+
+-def collect_execution_bench(gh, cfg, workflow, branch):
+-    try:
+-        return _scheduled_bench(gh, cfg, workflow, branch, {
++def collect_execution_bench(gh, cfg, workflow, branch, *, event="schedule"):
++    try:
++        return _bench_history(gh, cfg, workflow, branch, {
+             "public-first-pass": (None, parse_public_zip),
+             "execution-first-pass": ("execution", lambda data: parse_execution_zip(data, "execution")),
+@@ -787,5 +805,5 @@
+             "repository-first-pass": ("repository", lambda data: parse_execution_zip(data, "repository")),
+             "long-horizon-first-pass": ("long_horizon", parse_long_horizon_zip),
+-        })
++        }, event=event)
+     except GitHubError:
+         return {"runs": [], "unavailable": True}
+@@ -816,15 +834,29 @@
+
+
+-def collect_longmemeval_bench(gh, cfg, workflow, branch):
+-    return _scheduled_bench(gh, cfg, workflow, branch, {
++def collect_longmemeval_bench(gh, cfg, workflow, branch, *, event="schedule"):
++    return _bench_history(gh, cfg, workflow, branch, {
+         LONGMEMEVAL_ARTIFACT: (None, parse_longmemeval_zip),
+         MEMORY_RESULTS_ARTIFACT: ("synthetic_memory", parse_memory_results_zip),
+-    }, scenarios_since=(datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat())
+-
+-
+-def _scheduled_bench(gh, cfg, workflow, branch, parsers, *, scenarios_since=None):
++    }, event=event, scenarios_since=(datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat())
++
++
++def collect_manual_bench(gh, cfg, branch, gaia, execution):
++    """Keep the latest dispatch of each workflow separate from scheduled histories."""
++    def latest(collect, workflow, *args):
++        try:
++            return collect(gh, cfg, workflow, branch, *args, event="workflow_dispatch")
++        except GitHubError:
++            return {"runs": [], "unavailable": True}
++
++    return {
++        **latest(collect_gaia_bench, gaia, []),
++        "execution": latest(collect_execution_bench, execution),
++        "longmemeval": latest(collect_longmemeval_bench, "deepseek.yml"),
++    }
++
++
++def _bench_history(gh, cfg, workflow, branch, parsers, *, event, scenarios_since=None):
+     workflow = quote(workflow, safe="")
+-    base = f"/repos/{cfg.repo}/actions/workflows/{workflow}"
+-    raw_runs = gh.get(f"{base}/runs", {"branch": branch, "event": "schedule", "per_page": 12}).get("workflow_runs", [])
++    raw_runs = _bench_runs(gh, cfg, workflow, branch, event)
+
+     def row(raw):
+@@ -1039,4 +1071,6 @@
+             if lme_workflow:
+                 data["longmemeval"] = collect_longmemeval_bench(gh, cfg, lme_workflow, meta["default_branch"])
++            if workflow and lme_workflow:
++                data["manual"] = collect_manual_bench(gh, cfg, meta["default_branch"], gaia_workflow, workflow)
+             return data
+         doc["sections"]["bench"] = envelope(_collect_bench)
+--- a/single-repo/static/app.js
++++ b/single-repo/static/app.js
+@@ -507,5 +507,7 @@
+   const TREND_RANGES = [[7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], ['all', 'All']];
+   // Range and hidden series live in memory per tab: a reload starts again at the last 30 days.
+-  STATE.benchSuite = new URLSearchParams(location.search).get('suite') || 'gaia';
++  const benchParams = new URLSearchParams(location.search);
++  STATE.benchSuite = benchParams.get('suite') || 'gaia';
++  STATE.benchMode = benchParams.get('mode') === 'manual' ? 'manual' : null;
+   STATE.benchRunId = { gaia: null, longmemeval: null };
+   STATE.trend = { issues: { range: 30, from: '', to: '', hidden: new Set() }, prs: { range: 30, from: '', to: '', hidden: new Set() } };
+@@ -1126,5 +1128,5 @@
+       }
+       html += tiles(tileItems);
+-    } else if (track === 'long_horizon' && !prev) {
++    } else if (track === 'long_horizon' && !prev && latest.event === 'schedule') {
+       html += `<div class="banner info" style="margin-top:12px">No scheduled long-horizon benchmark report collected yet. Scores for τ²-bench, AppWorld, and Terminal-Bench 2.0 will appear automatically after the next scheduled <code>execution-nightly.yml</code> run.</div>`;
+     }
+@@ -1149,5 +1151,5 @@
+     ];
+     html += `<div class="grid one" style="margin-top:12px">
+-      ${card(title + ' · Scheduled history', table('bench-' + track, columns, runs), { sub: 'First-pass reports from the latest attempt of each run. A dash indicates missing data.' })}
++      ${card(title + (latest.event === 'workflow_dispatch' ? ' · Manual run' : ' · Scheduled history'), table('bench-' + track, columns, runs), { sub: 'First-pass reports from the latest attempt of each run. A dash indicates missing data.' })}
+       ${card(title + ' · Pass rate', benchTrendSvg(runs, series), { sub: note })}
+     </div>`;
+@@ -1176,5 +1178,5 @@
+     const [title, detail, metric] = banks[key];
+     const latest = runs.find(r => r.planned);
+-    if (!latest) return card(title, empty('No report for the selected schedule yet'), { sub: detail });
++    if (!latest) return card(title, empty('No report for this selection yet'), { sub: detail });
+     const fractional = ['locomo', 'atlas', 'assistantbench'].includes(key);
+     const mean = key === 'locomo' ? 'Mean F1' : key === 'assistantbench' ? 'Mean accuracy' : 'Claim coverage';
+@@ -1202,4 +1204,8 @@
+       { label: 'Longest silence', value: seconds(latest.max_silence_ms), sub: n(latest.timed) + ' timed tasks, check-ins excluded' },
+       { label: 'Passed after continuation', value: n(latest.continued_passes) + ' / ' + n(latest.continued), sub: 'Full credit without human input · simulator approvals automatic' },
++    );
++    if (latest.visible_timed) items.push(
++      { label: 'First visible update', value: seconds(latest.first_visible_ms), sub: 'Median across ' + n(latest.visible_updates) + ' tasks, including check-ins' },
++      { label: 'Longest visible gap', value: seconds(latest.max_visible_gap_ms), sub: n(latest.visible_timed) + ' timed tasks, including check-ins' },
+     );
+     if (fractional) items[2] = { label: mean, value: pct(quality(latest)), sub: n(latest.graded) + ' graded answers' };
+@@ -1225,5 +1231,6 @@
+
+   function renderBench(sec) {
+-    const data = sec.data;
++    const manual = STATE.benchMode === 'manual';
++    const data = manual && sec.data ? (sec.data.manual || {}) : sec.data;
+     const head = sectionHead('Nightly Bench', 'Fixed controls and rotating questions · Full eligible banks on Sundays');
+     let html = head + sectionState(sec, 'Bench');
+@@ -1253,7 +1260,7 @@
+     const active = STATE.benchSuite;
+     const selected = STATE.benchMode || cadence(suites[active][1][0] || {}, active) || 'sample';
+-    const matching = key => suites[key][1].filter(r => cadence(r, key) === selected);
++    const matching = key => suites[key][1].filter(r => manual || cadence(r, key) === selected);
+     html += '<div class="bench-switcher" role="group" aria-label="Schedule">'
+-      + [['sample', 'Daily sample'], ['weekly', 'Weekly full bank']].map(([key, name]) =>
++      + [['sample', 'Daily sample'], ['weekly', 'Weekly full bank'], ['manual', 'Latest manual']].map(([key, name]) =>
+         `<button type="button" data-bench-mode="${key}" aria-pressed="${selected === key}">${name}</button>`).join('') + '</div>';
+     html += '<div class="bench-families">' + families.map(([label, keys]) => {
+@@ -1266,4 +1273,13 @@
+     }).join('') + '</div>';
+     const runs = matching(active);
++    if (manual) {
++      const source = active === 'gaia' ? data : ['longmemeval', 'browser', 'synthetic'].includes(active) ? data.longmemeval : data.execution;
++      const run = runs[0];
++      if (!run) return html + card(suites[active][0], empty(source?.unavailable ? 'Run history unavailable' : 'No manual run available'));
++      html += `<div class="banner info"><div>Latest manual run per workflow · Excluded from scheduled trends ·
++        ${link(run.url, '#' + n(run.id))} · ${shortDateTime(run.created_at)} · ${benchSha(run)}
++        ${conclusionBadge(run.conclusion || run.status)}</div></div>`;
++      if (active === 'browser' && !run.score) return html + card(suites[active][0], empty('Desktop checks run in the scheduled integration workflow.'));
++    }
+     if (banks[active]) return html + renderBank(runs, active);
+     if (['browser', 'synthetic'].includes(active)) {
+@@ -1358,5 +1374,5 @@
+       { label: 'Level 3', color: 'var(--s2)', dash: '4 3', get: (r) => (r.levels?.['3'] ? (100 * r.levels['3'].correct) / r.levels['3'].total : null) },
+     ], 50);
+-    html += `<div class="grid one" style="margin-top:12px">${card('GAIA Accuracy trend (last 12 scheduled/manual runs)', trendSvg, { sub: `Scored ${scoredRuns.length} / ${runs.length} runs; hover a point for details` })}</div>`;
++    html += `<div class="grid one" style="margin-top:12px">${card('GAIA accuracy trend', trendSvg, { sub: `Scored ${scoredRuns.length} / ${runs.length} runs; hover a point for details` })}</div>`;
+
+     // Run selector + 4 Deep-Dive Diagnostic Cards
+@@ -1606,5 +1622,5 @@
+       { label: 'Preference memory', color: 'var(--s4)', dash: '4 3', get: (r) => (r.categories?.['single-session-preference']?.total ? (100 * r.categories['single-session-preference'].correct) / r.categories['single-session-preference'].total : null) },
+     ], 50);
+-    html += `<div class="grid one" style="margin-top:12px">${card('LongMemEval_S Accuracy trend (last 12 scheduled runs)', trendSvg, { sub: `Scored ${scoredRuns.length} / ${runs.length} runs` })}</div>`;
++    html += `<div class="grid one" style="margin-top:12px">${card('LongMemEval_S accuracy trend', trendSvg, { sub: `Scored ${scoredRuns.length} / ${runs.length} runs` })}</div>`;
+
+     // Selector + Deep-Dive Cards
+--- a/single-repo/static/style.css
++++ b/single-repo/static/style.css
+@@ -1003,4 +1003,5 @@
+ .bench-switcher {
+   display: inline-flex;
++  flex-wrap: wrap;
+   gap: 6px;
+   padding: 4px;

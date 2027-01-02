@@ -24,10 +24,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        track: [execution, swebench, long-horizon, group-chat]
+        track: [execution, swebench, long-horizon, ambient, groupmem]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.track == 'swebench' && 330 || 155 }}
+    timeout-minutes: ${{ (matrix.track == 'swebench' || matrix.track == 'ambient') && 330 || 155 }}
     env:
       HYPERBOT_TEST_PYTHON: python
       BENCH_MODE: ${{ (github.event.schedule == '17 20 * * 6' || inputs.full) && 'weekly' || 'sample' }}
@@ -51,12 +51,31 @@ jobs:
       - run: python -m pip install pyarrow==21.0.0
       - run: docker build -t hyperbot-sandbox:python3.12 packages/sandbox/image
         if: matrix.track == 'execution' || matrix.track == 'swebench'
-      - name: Check group delivery and scoring with a local model fixture
-        if: matrix.track == 'group-chat'
-        run: node --test tests/st/group-chat-benchmark.test.mjs
-      - name: Measure parallel and sequential group replies
-        if: matrix.track == 'group-chat'
+      - name: Prepare pinned Social AI Ambient Bench
+        if: matrix.track == 'ambient'
+        run: |
+          curl -fsSL --retry 3 --max-time 90 -o "$RUNNER_TEMP/ambient.jsonl" \
+            https://huggingface.co/datasets/text-ai/social-ai-ambient-bench/resolve/5efda0b267d6bd5ecae74cbe1141a66f64495661/data/test.jsonl
+          python tests/support/group-chat-data.py ambient "$RUNNER_TEMP/ambient.jsonl" "$RUNNER_TEMP/group.json"
+      - name: Prepare GroupMemBench with the pinned BM25 baseline
+        if: matrix.track == 'groupmem'
+        run: |
+          python -m pip install rank-bm25==0.2.2
+          git init -q "$RUNNER_TEMP/groupmem"
+          git -C "$RUNNER_TEMP/groupmem" fetch --depth=1 https://github.com/UCSB-NLP-Chang/GroupMemBench.git 461f00c3e8a1a4a3a2ed5814b729014502c4702f
+          git -C "$RUNNER_TEMP/groupmem" checkout --detach FETCH_HEAD
+          python tests/support/group-chat-data.py groupmem "$RUNNER_TEMP/groupmem" "$RUNNER_TEMP/group.json"
+      - name: Replay a public case with a loopback model
+        if: matrix.track == 'ambient' || matrix.track == 'groupmem'
         env:
+          GROUP_DATA: ${{ runner.temp }}/group.json
+          GROUP_TRACK: ${{ matrix.track }}
+        run: node --test tests/st/group-chat-benchmark.test.mjs
+      - name: Evaluate public group chat sample
+        if: matrix.track == 'ambient' || matrix.track == 'groupmem'
+        env:
+          GROUP_DATA: ${{ runner.temp }}/group.json
+          GROUP_TRACK: ${{ matrix.track }}
           LLMBOTS_API_KEY: ${{ secrets.LLMBOTS_API_KEY }}
           DEEPSEEK_MODEL: deepseek-flash
         run: |

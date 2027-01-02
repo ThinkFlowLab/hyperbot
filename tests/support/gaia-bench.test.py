@@ -482,6 +482,76 @@ class PackageEvidenceTests(unittest.TestCase):
                 self.assertIsNone(metrics[key])
             report["cases"].pop()
 
+    def test_manual_runs_are_separate_and_use_latest_attempt_artifacts(self):
+        from gsb.github import GitHubError
+        from gsb.project import collect_manual_bench
+
+        class Dispatch(Actions):
+            def get(self, path, params):
+                if params["event"] == "schedule":
+                    return super().get(path, params)
+                assert params == {"branch": "main", "event": "workflow_dispatch", "per_page": 1}
+                file = path.split("/")[-2]
+                if file == "deepseek.yml":
+                    raise GitHubError("unavailable")
+                run = {"gaia-nightly.yml": 23, "execution-nightly.yml": 24}[file]
+                current = workflow_run(run, attempt=2 if run == 24 else 1) | {"event": "workflow_dispatch"}
+                return {"workflow_runs": [workflow_run(1), current | {"head_branch": "other"}, current]}
+
+            def paginate(self, path, key, **kwargs):
+                if path.endswith("/runs/24/artifacts"):
+                    return [dict(id=101, name="public-first-pass", created_at="2026-12-03T11:24:59Z"),
+                            dict(id=102, name="public-first-pass", created_at="2026-12-03T11:35:00Z")]
+                return super().paginate(path, key, **kwargs)
+
+            def download_artifact(self, repo, artifact_id, **kwargs):
+                if artifact_id == 102:
+                    return zip_json("atlas-results.json", dict(version=1, track="atlas", selected=20,
+                                    mode="sample", pool=20, fixed=1, cases=[dict(index=1, status="miss")]))
+                return super().download_artifact(repo, artifact_id, **kwargs)
+
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=8000)
+        actions = Dispatch()
+        manual = collect_manual_bench(actions, config, "main", "gaia-nightly.yml", "execution-nightly.yml")
+        self.assertEqual(len(manual["runs"]), 1)
+        self.assertEqual(manual["runs"][0]["event"], "workflow_dispatch")
+        self.assertEqual(manual["longmemeval"], {"unavailable": True, "runs": []})
+        run, = manual["execution"]["runs"]
+        self.assertEqual((run["attempt"], run["atlas"]["recorded"]), (2, 1))
+        self.assertEqual(actions.downloaded, [208])
+        history = collect_gaia_bench(actions, config, "gaia-nightly.yml", "main", [])
+        self.assertEqual({row["event"] for row in history["runs"]}, {"schedule"})
+
+    def test_checkins_and_milestones_use_distinct_clocks(self):
+        rows = [dict(index=0, status="passed", progress=True, firstProgressMs=72, longestSilenceMs=75,
+                     firstVisibleMs=20, longestVisibleGapMs=60),
+                dict(index=1, status="miss", longestSilenceMs=200, longestVisibleGapMs=150, firstVisibleMs=50),
+                dict(index=2, status="provider", longestSilenceMs=300, longestVisibleGapMs=300),
+                dict(index=3, status="passed")]
+        doc = dict(version=1, track="appworld", selected=4, pool=168, fixed=0, cases=rows)
+        doc["mode"] = "sample"
+        data = parse_public_zip(zip_json("appworld-results.json", doc))["appworld"]
+        self.assertEqual((data["timed_updates"], data["first_ms"], data["max_silence_ms"]), (1, 72, 300))
+        self.assertEqual((data["visible_timed"], data["visible_updates"], data["first_visible_ms"],
+                          data["max_visible_gap_ms"]), (3, 2, 35, 300))
+        for bad in (True, 61, -1, "10"):
+            rows[0]["firstVisibleMs"] = bad
+            self.assertIsNone(parse_public_zip(zip_json("appworld-results.json", doc)))
+
+    def test_small_daily_banks_can_cover_the_pool_without_changing_cadence(self):
+        for track in ("terminal", "atlas"):
+            rows = [dict(index=i, status="passed") for i in range(20)]
+            doc = dict(version=1, track=track, selected=20, pool=20, fixed=1, cases=rows)
+            for mode in ("sample", "weekly"):
+                with self.subTest(track=track, mode=mode):
+                    doc["mode"] = mode
+                    parsed = parse_public_zip(zip_json(track + "-results.json", doc))
+                    self.assertIsNotNone(parsed)
+                    self.assertEqual(parsed[track]["mode"], mode)
+                    self.assertEqual(parsed[track]["graded"], 20)
+            doc["pool"] = 21
+            self.assertIsNone(parse_public_zip(zip_json(track + "-results.json", doc)))
+
     def test_public_timing_excludes_missing_telemetry_and_counts_silent_tasks(self):
         rows = [dict(index=0, status="passed", rounds=1, progress=True, firstProgressMs=10, longestSilenceMs=20),
                 dict(index=1, status="miss", rounds=2, progress=True, firstProgressMs=40, longestSilenceMs=40),
@@ -595,10 +665,11 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertIsNone(parse_long_horizon_zip(b"not a zip"))
         self.assertIsNone(parse_long_horizon_zip(zip_json("long-horizon-results.json", {"version": 2, "overall": {"passed": 1, "total": 1}})))
 
-    def test_group_chat_first_pass(self):
-        report = dict(version=1, benchmark="group-chat", mode="sample", passed=3, total=4,
-                      parallel=dict(passed=2, total=2), sequential=dict(passed=1, total=2),
-                      cases=[{"text": "private"}], calls=8)
+    def test_group_chat_public_tracks(self):
+        ambient = dict(version=1, benchmark="ambient", mode="sample", passed=6, total=10, turns=100,
+                       counts=dict(tp=4, tn=90, fp=5, fn=1), private="hidden")
+        domains = {k: dict(passed=6, total=12) for k in ("Finance", "Technology", "Healthcare", "Manufacturing")}
+        memory = dict(version=1, benchmark="groupmem", mode="weekly", passed=24, total=48, domains=domains)
 
         class Actions:
             def get(self, path, params):
@@ -607,29 +678,38 @@ class PackageEvidenceTests(unittest.TestCase):
 
             def paginate(self, path, key, **_):
                 if key == "jobs":
-                    return [{"name": "L5 · group-chat", "conclusion": "failure"}]
+                    return [{"name": "L5 · ambient", "conclusion": "failure"},
+                            {"name": "L5 · groupmem", "conclusion": "success"}]
                 if path.endswith("/runs/9/artifacts"):
-                    return [{"name": "group-chat-first-pass", "id": 511, "created_at": "2026-12-03T11:32:00Z"}]
+                    return [{"name": name + "-first-pass", "id": i, "created_at": "2026-12-03T11:32:00Z"}
+                            for i, name in enumerate(("ambient", "groupmem"), 511)]
                 return []
 
             def download_artifact(self, _repo, artifact_id, **_):
-                return zip_json("group-chat-results.json", report)
+                doc = ambient if artifact_id == 511 else memory
+                return zip_json(doc["benchmark"] + "-results.json", doc)
 
         config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=16000)
         latest, prior = collect_execution_bench(Actions(), config, "execution-nightly.yml", "main")["runs"]
-        self.assertNotIn("group_chat", latest)
-        self.assertEqual(latest["track_status"]["group_chat"], "failure")
-        self.assertEqual(prior["group_chat"], dict(score=dict(correct=3, total=4), mode="sample", calls=8,
-                         parallel=dict(correct=2, total=2), sequential=dict(correct=1, total=2)))
+        self.assertNotIn("ambient", latest)
+        self.assertEqual(latest["track_status"], {"ambient": "failure", "groupmem": "success"})
+        self.assertNotIn("private", prior["ambient"])
+        self.assertAlmostEqual(prior["ambient"]["macro_f1"], 4/14 + 90/186)
+        self.assertAlmostEqual(prior["ambient"]["fir"], 5/95)
+        self.assertAlmostEqual(prior["ambient"]["mir"], 1/5)
+        self.assertEqual(prior["groupmem"]["Finance"], dict(correct=6, total=12))
 
-        def parse(**changes):
-            return parse_execution_zip(zip_json("group-chat-results.json", {**report, **changes}), "group-chat")
+        def parse(doc, **changes):
+            track = doc["benchmark"]
+            return parse_execution_zip(zip_json(track + "-results.json", {**doc, **changes}), track)
 
-        for changes in [dict(passed=4), dict(version=2), dict(mode="weekly"), dict(sequential=None)]:
-            self.assertIsNone(parse(**changes))
-        zero = dict(passed=0, total=4)
-        self.assertEqual(parse(mode="weekly", total=8, passed=0, parallel=zero, sequential=zero)["score"],
-                         dict(correct=0, total=8))
+        for changes in [dict(passed=10), dict(version=2), dict(mode="weekly"), dict(turns=99)]:
+            self.assertIsNone(parse(ambient, **changes))
+        self.assertIsNone(parse(memory, passed=25))
+        self.assertIsNone(parse(memory, domains={}))
+        zero = {k: dict(passed=0, total=6) for k in domains}
+        self.assertEqual(parse(memory, mode="sample", total=24, passed=0, domains=zero)["score"],
+                         dict(correct=0, total=24))
 
     def test_execution_bench_collects_long_horizon_and_handles_empty_runs(self):
         lh_payload = {
