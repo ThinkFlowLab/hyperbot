@@ -61,5 +61,10 @@ several queries or pages. Each arm uses the same provider, reader and 33 public
 development questions. Compare the first attempt by case index, including mean
 accuracy, full credit, exhausted budgets, calls, tokens and latency. Check for
 missing scores and service failures before interpreting differences.
+If an attempt times out, the runner requests cancellation and records the
+available search and page counters without assigning a score. A missing counter
+means the evidence was unavailable. Do not substitute zero. Include timeouts
+when reporting usage and coverage. Compare scores on indices graded in both
+arms and report how many were excluded.
 The two diagnostic artifacts expire after two days and do not enter Nightly
 history. Dispatching the study leaves the default profile unchanged.

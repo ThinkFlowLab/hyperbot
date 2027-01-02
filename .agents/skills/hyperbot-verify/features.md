@@ -280,4 +280,4 @@ Private steering — `node --test tests/st/private-bot-messages.test.mjs tests/s
 
 Private memory feedback — `node --test tests/st/memory-idle.test.mjs tests/unit/memory-history-search.test.mjs` covers the capture boundary, per-Bot pending work, revocation and history isolation.
 
-For the optional AssistantBench budget study, run `python tests/support/ci-workloads.test.py` and `node --test tests/st/web-search.test.mjs`. Verify the manual workflow is separate from Nightly and that each arm enforces its own query and page limits.
+For the optional AssistantBench budget study, run `python tests/support/ci-workloads.test.py` and `node --test tests/st/web-search.test.mjs`. Verify the manual workflow is separate from Nightly and that each arm enforces its own query and page limits. Run `node --test tests/st/gaia-run-evidence.test.mjs` to check that cancelled research attempts retain completed receipts without exporting raw page content or assigning a score.

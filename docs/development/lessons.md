@@ -783,6 +783,10 @@ the intended provider error. Check the initial tools and request the exact
 schema through Agent Core when needed. Run
 `node --test tests/st/web-search.test.mjs` to verify both paths.
 
+## Keep evidence when a research run times out
+
+Timeouts can be the most expensive attempts in a paired comparison. Capture completed search and page receipts after cancellation using the same scoped counters as a finished attempt. Keep the timeout ungraded. Compare quality only on paired grades and report resource use across all attempts, including timeouts.
+
 ## Build independently of shard order
 
 Run the headless package build in a clean checkout before testing shared UI libraries. The event tests import the local app library directly. A different shard can build Chat on demand, so a warm checkout or a particular shard assignment can hide a missing reference in the root build.

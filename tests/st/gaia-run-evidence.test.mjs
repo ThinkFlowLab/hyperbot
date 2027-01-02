@@ -633,3 +633,52 @@ test("AssistantBench distinguishes a web outage from empty results and successfu
   assert.equal(unavailable(failed, { ...failed, name: "fetch_webpage" }), true);
   assert.equal(unavailable(failed, { ...failed, content: "Sources:\n- [Example](https://example.org/)" }), false);
 });
+
+test("official timeouts keep completed web receipts after cancellation without a score or private content", async t => {
+  const { cancelIncompleteRun, recordWebEvidence } = await import("../support/official/attempt.mjs");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE tool_calls (run_id, name, status, content, parameters, id)");
+  const add = db.prepare("INSERT INTO tool_calls VALUES (?, ?, 'complete', ?, 'private parameters', NULL)");
+  add.run("other", "web_search", JSON.stringify({ status: "missing_credentials" }));
+  add.run("active", "web_search", JSON.stringify({ status: "empty" }));
+  add.run("active", "fetch_webpage", JSON.stringify({ status: "unavailable", reason: "timeout" }));
+  const entry = { status: "runtime", reason: "timeout" };
+  const client = {
+    async cancelRun(id) {
+      add.run(id, "web_search", JSON.stringify({ status: "retrieval_budget_exhausted" }));
+      add.run(id, "fetch_webpage", JSON.stringify({ status: "ok", text: "private page" }));
+    },
+    async runUsage() { return { totals: { calls: 7, inputTokens: 21, outputTokens: 17 } }; },
+  };
+  await cancelIncompleteRun(client, "active", entry, db);
+  assert.equal(entry.calls, 7);
+  assert.equal(entry.tokens, 38);
+  assert.equal(entry.status, "runtime");
+  assert.equal(entry.reason, "timeout");
+  assert.equal(entry.score, undefined);
+  assert.equal(entry.searchCalls, 2);
+  assert.equal(entry.searchBudgetExhausted, 1);
+  assert.equal(entry.failedSearches, 0);
+  assert.equal(entry.pagesRead, 1);
+  assert.equal(entry.pagesUnavailable, 1);
+  assert.equal(entry.searchUnavailable, undefined);
+  assert.ok(!JSON.stringify(entry).includes("private"));
+  const other = {};
+  recordWebEvidence(db, "other", other);
+  assert.equal(other.searchUnavailable, true);
+  assert.equal(other.failedSearches, 1);
+});
+
+test("incomplete runs preserve existing usage if cleanup fails and skip web metrics outside web tracks", async () => {
+  const { cancelIncompleteRun } = await import("../support/official/attempt.mjs");
+  const fail = async () => { throw Error("offline"); };
+  const client = { cancelRun: fail, runUsage: fail };
+  const entry = { status: "blocked", calls: 3 };
+  await cancelIncompleteRun(client, "r", entry, false);
+  assert.deepEqual(entry, { status: "blocked", calls: 3 });
+  await cancelIncompleteRun(client, "r", entry, { prepare() { throw Error("closed"); } });
+  assert.equal(entry.status, "environment");
+  assert.equal(entry.calls, 3);
+  assert.equal(entry.searchCalls, undefined);
+});

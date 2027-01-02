@@ -1,7 +1,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
-import { collectToolEvidence, searchUnavailable } from "../support/gaia-run-evidence.mjs";
+import { cancelIncompleteRun, recordWebEvidence } from "../support/official/attempt.mjs";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
@@ -151,20 +151,9 @@ async function lane(client, db) {
           throw Error("Session incomplete");
         }
         if (web) {
-          const { evidence } = collectToolEvidence(db, { runId: run.id });
-          const s = evidence.searchOutcomes;
-          entry.searchCalls = Object.values(s).reduce((n, count) => n + count, 0);
-          entry.withSources = s.distinct + s.repeated + s.partial;
-          entry.failedSearches = s.unavailable + s.missing_credentials;
-          entry.searchBudgetExhausted = s.budget_exhausted;
-          entry.pageFailures = evidence.pageFailures;
-          const reads = evidence.webReads.fetch_webpage;
-          entry.pageBudgetExhausted = reads?.retrieval_budget_exhausted ?? 0;
-          entry.pagesRead = reads?.ok ?? 0;
-          entry.pagesUnavailable = reads?.unavailable ?? 0;
-          if (searchUnavailable(evidence)) {
+          recordWebEvidence(db, run.id, entry);
+          if (entry.searchUnavailable) {
             entry.status = "provider";
-            entry.searchUnavailable = true;
             continue;
           }
         }
@@ -201,14 +190,7 @@ async function lane(client, db) {
       } catch (e) {
         if (failed) entry.status = "environment";
         console.log(track, index, "exception", e.name, e.status ?? "");
-        if (run && !done) {
-          await client.cancelRun(run.id).catch(() => {});
-          const usage = await client.runUsage(run.id).catch(() => null);
-          if (usage) {
-            entry.calls = usage.totals.calls;
-            entry.tokens = (usage.totals.inputTokens ?? 0) + (usage.totals.outputTokens ?? 0);
-          }
-        }
+        if (run && !done) await cancelIncompleteRun(client, run.id, entry, db);
         world?.close(); world = undefined;
       } finally {
         if (bot) active.delete(bot.id);
