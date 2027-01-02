@@ -50,7 +50,7 @@ export function showNavigationMenu(source: HTMLButtonElement, commands: RowComma
   const title = panel.getAttribute("aria-label")!;
   function show(commands: RowCommand[], parent?: number) {
     panel.replaceChildren();
-    panel.setAttribute("aria-label", parent === undefined ? title : "Move to");
+    panel.setAttribute("aria-label", parent === undefined ? title : composer ? root[parent].label : "Move to");
     const items = commands.map(({ label, run, danger, children, checked, separatorBefore }, index) => {
       const prev = commands[index - 1];
       if (separatorBefore || (danger && prev && !prev.danger)) {

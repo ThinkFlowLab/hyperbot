@@ -212,3 +212,32 @@ test("repository delivery records a bounded model failure after approval without
   assert.equal(row.deliveryMatch, undefined);
   assert(!JSON.stringify(row).includes("private provider text"));
 });
+
+test("Verified enables private milestones without expanding the repair tool set", { timeout: 90_000 }, async t => {
+  const menus = [];
+  const fake = await startFakeModel(t, (body, response) => {
+    const tools = (body.tools ?? []).map(t => t.function.name);
+    menus.push(tools);
+    const message = menus.length === 1 && tools.includes("report_progress")
+      ? { role: "assistant", content: null, tool_calls: [{ id: randomUUID(), type: "function",
+        function: { name: "report_progress", arguments: JSON.stringify({ kind: "result", summary: "Reproduced the reported failure." }) } }] }
+      : { role: "assistant", content: "No patch delivered." };
+    modelReply(response, body, message, { id: randomUUID(), model: "fixture" });
+  });
+  const stack = await executionClient(t, { name: "fixture", url: fake.url }, { repositories: true });
+  const item = { id: "fixture", category: "fixture", turns: [
+    { tool: "save_text_artifact", name: "fix.patch", files: [], prompt: "Investigate and send a progress update." },
+  ] };
+  const row = await attempt(stack, item, AbortSignal.timeout(30_000));
+  assert.ok(menus[0]?.includes("report_progress"), JSON.stringify(menus));
+  assert.ok(menus[0].includes("sandbox_bash"));
+  assert.ok(menus[0].includes("save_text_artifact"));
+  const allowed = ["search_session_history", "sandbox_bash", "sandbox_python", "read_artifact", "read_tool_result", "report_progress", "save_text_artifact"];
+  assert.deepEqual(menus.flat().filter(name => !allowed.includes(name)), []);
+  assert.equal(row.outcome, "missing_action");
+  assert.equal(row.updates, 1);
+  assert.equal(row.progress, true);
+  assert.ok(row.firstVisibleMs <= row.firstProgressMs);
+  assert.ok(row.longestVisibleGapMs <= row.longestSilenceMs);
+  assert.ok(!JSON.stringify(row).includes("Reproduced"));
+});

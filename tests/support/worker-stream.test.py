@@ -695,7 +695,11 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
     def test_split_markers_keep_visible_text(self):
         self.assertEqual(worker.visible_text("ok</DS"), "ok")
         for hidden in ("</DSML invoke>", "<｜DSML｜function_calls><｜DSML｜invoke name='x'>secret"
-                       "</｜DSML｜invoke></｜DSML｜function_calls>", "<tool_call>secret</tool_call>"):
+                       "</｜DSML｜invoke></｜DSML｜function_calls>", "<tool_call>secret</tool_call>",
+                       "<tool_call name='delegate'>secret</tool_call >", "<tool_call/>",
+                       "<function_calls >secret</function_calls>",
+                       "<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name='lookup'>secret"
+                       "</｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>", "<||dsml|| calls>secret</||dsml|| calls>"):
             text = "2 < 3" + hidden + "<div>ok</div>"
             for index in range(len(text) + 1):
                 output = worker.StepOutput()
@@ -703,6 +707,10 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 output.append(text[index:])
                 self.assertEqual("".join(piece for piece, _ in output.parts), "2 < 3<div>ok</div>")
             self.assertEqual(worker.visible_text(text), "2 < 3<div>ok</div>")
+            stream = worker.VisibleReply()
+            self.assertEqual("".join(stream.feed(c) for c in text), "2 < 3<div>ok</div>")
+        for text in ("x < y", "<tool_callout>OK</tool_callout>", "a < b > c", "<DSMLExample>", "use <div>"):
+            self.assertEqual(worker.visible_text(text), text)
 
     def test_memory_flash_disables_thinking_on_gateway_and_official_routes(self):
         from memory_extraction import preference_model_config
@@ -1417,7 +1425,8 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         from persistent_group import room_choice
         snapshot = dict(name="Studio", openFloor=dict(members=["One", "Two"], botIds=["a", "b"], collaborate=True, text="New request"),
                         source=dict(authorName="M", text="New request"),
-                        messages=[dict(authorName="One", text=str(i) * 700, hidden="private") for i in range(10)])
+                        messages=[dict(authorKind="user", authorId="human", authorName="One",
+                                       text=str(i) * 700, hidden="private") for i in range(10)])
         model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
         host = SimpleNamespace(auxiliary_models=SimpleNamespace(roomRouting="route-light"))
         with patch("model_budget.MeteredModel") as factory:
@@ -1425,22 +1434,24 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                 return SimpleNamespace(content=json.dumps(dict(intent="test", participation="collective", audience=audience, botIds=[], confidence=confidence)),
                                        tool_calls=tools)
             invoke = factory.return_value.invoke = AsyncMock(side_effect=[
-                result("ALL"), result("ONE"), result("ALL", "low"), SimpleNamespace(content="ALL because"),
+                result("ALL"), result("DEFAULT"), result("ONE"), result("ALL", "low"), SimpleNamespace(content="ALL because"),
                 result("ALL", tools=[{}]), TimeoutError(), RuntimeError("unavailable")])
-            self.assertEqual(await room_choice(snapshot, model, host, "One"), "ALL")
+            self.assertEqual(await room_choice(snapshot, model, host, "a"), "ALL")
             self.assertEqual(factory.call_args.args[1].model_name, "route-light")
             self.assertEqual(factory.call_args.kwargs["admission_options"], {"auxiliary": "room_routing"})
             self.assertIsNone(invoke.call_args.kwargs["tools"])
             data = json.loads(invoke.call_args.args[0][1]["content"])
+            self.assertNotIn("provisional", data)
             self.assertEqual(data["members"], ["One", "Two"])
             self.assertEqual(data["new_message"], {"from": "M", "text": "New request"})
             self.assertEqual(len(data["history"]), 8)
-            self.assertEqual(data["history"][0], {"from": "One", "text": "2" * 500})
-            for _ in range(6):
-                self.assertFalse(await room_choice(snapshot, model, host, "One"))
+            self.assertEqual(data["history"][0], {"from": "One", "kind": "user", "text": "2" * 500})
+            for _ in range(7):
+                self.assertFalse(await room_choice(snapshot, model, host, "a"))
             snapshot["openFloor"]["members"].append("Three")
             snapshot["openFloor"]["botIds"].append("c")
-            snapshot["messages"][-1]["authorKind"] = "bot"
+            snapshot["messages"][-2].update(authorKind="bot", authorId="former")
+            snapshot["messages"][-1].update(authorKind="bot", authorId="a")
             def selection(names):
                 return SimpleNamespace(content=json.dumps(dict(intent="change", audience="SELECT",
                                                                confidence="high", participation="collective", botIds=names)))
@@ -1450,31 +1461,31 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
                                                                           confidence="high", accepts_offer=True))),
                                   SimpleNamespace(content=json.dumps(dict(intent="courtesy", audience="ALL",
                                                                           participation="individual", confidence="high")))]
-            self.assertEqual(await room_choice(snapshot, model, host, "One"), ["c", "b"])
-            exchange = json.loads(invoke.call_args.args[0][1]["content"])["last_exchange"]
-            self.assertEqual(exchange, {"spoke_in_order": ["One"], "did_not_speak": ["Two", "Three"]})
-            for _ in range(4):
-                self.assertIsNone(await room_choice(snapshot, model, host, "One"))
-            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
-            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
+            self.assertEqual(await room_choice(snapshot, model, host, "a"), ["c", "b"])
+            data = json.loads(invoke.call_args.args[0][1]["content"])
+            self.assertEqual(data["last_exchange"], {"spoke_ids_in_order": ["a"], "did_not_speak_ids": ["b", "c"]})
+            self.assertNotIn("botId", data["history"][-2])
+            self.assertEqual(data["history"][-1]["botId"], "a")
+            for _ in range(6):
+                self.assertIsNone(await room_choice(snapshot, model, host, "a"))
             snapshot["openFloor"]["collaborate"] = False
-            invoke.side_effect = [result("ALL"), selection(["c", "b"]), selection(["c"])]
-            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
-            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
-            self.assertEqual(await room_choice(snapshot, model, host, "One"), ["c"])
+            invoke.side_effect = [result("ALL"), selection(["c", "b"]), selection(["a"]), selection(["c"])]
+            for _ in range(3):
+                self.assertIsNone(await room_choice(snapshot, model, host, "a"))
+            self.assertEqual(await room_choice(snapshot, model, host, "a"), ["c"])
             def silent(**changes):
                 decision = dict(intent="log", confidence="high", audience="NONE", participation="silent", botIds=[])
                 return SimpleNamespace(content=json.dumps({**decision, **changes}))
             invoke.side_effect = [silent(), silent(confidence="low"), silent(botIds=["b"]),
                                   silent(participation="individual"), silent()]
-            self.assertEqual(await room_choice(snapshot, model, host, "One"), "NONE")
+            self.assertEqual(await room_choice(snapshot, model, host, "a"), "NONE")
             for _ in range(3):
-                self.assertIsNone(await room_choice(snapshot, model, host, "One"))
+                self.assertIsNone(await room_choice(snapshot, model, host, "a"))
             snapshot["openFloor"]["collaborate"] = True
-            self.assertIsNone(await room_choice(snapshot, model, host, "One"))
+            self.assertIsNone(await room_choice(snapshot, model, host, "a"))
             snapshot["openFloor"]["text"] = "x" * 8001
-            self.assertFalse(await room_choice(snapshot, model, host, "One"))
-            self.assertEqual(invoke.await_count, 22)
+            self.assertFalse(await room_choice(snapshot, model, host, "a"))
+            self.assertEqual(invoke.await_count, 24)
 
     def test_verified_deliveries_only_include_scoped_visible_teammates(self):
         import json
@@ -1651,7 +1662,7 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         with patch("model_budget.MeteredModel") as factory:
             invoke = factory.return_value.invoke = AsyncMock(return_value=SimpleNamespace(content=json.dumps(dict(
                 intent="resume", confidence="high", audience="ONE", names=[], accepts_offer=True))))
-            self.assertIsNone(await room_choice(snapshot, model, object(), "One"))
+            self.assertIsNone(await room_choice(snapshot, model, object(), "a"))
             system, query = invoke.call_args.args[0]
             self.assertNotIn("accepts_offer", system["content"])
             self.assertIn("use the appropriate tool", system["content"])

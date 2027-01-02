@@ -775,6 +775,23 @@ offsets. Check that changing the page size preserves every authorized hit.
 Import each session in one transaction so a bad transcript cannot leave
 half its turns in the full-text index.
 
+## Verify the tool menu when measuring proactive reports
+
+The Verified profile requested updates but disabled both features that register
+the private progress tool. Replays of Django 11265 and 12273 showed automatic
+check-ins without a milestone. The [repair system test](../../tests/st/execution-benchmark.test.mjs)
+checks the model-visible tools, records an actual milestone and requires a
+separate patch submission. Run `node --test tests/st/execution-benchmark.test.mjs`.
+
+## Align the simulator bridge and host deadlines
+
+A 27.5-second simulator write outlasted the host default of 25 seconds.
+The host correctly stopped with an unknown outcome before the bridge could
+deliver the reply. Give only the simulator action time for the configured
+reply window plus transport overhead. Preserve the command and task budgets
+and never replay a write to hide an unknown outcome. Check the scoped timeout
+with `node --test tests/st/long-horizon-benchmark.test.mjs`.
+
 ## Check the grader before adding an issue to a bank
 
 A runnable source tree can still skip upstream test IDs or fail to build
@@ -790,3 +807,39 @@ archives. Validate weekly coverage separately from the reported mode. Run
 `PYTHONPATH=dashboard-upstream/single-repo python tests/support/gaia-bench.test.py`
 after applying the patches in [Dashboard CI](../../.github/workflows/dashboard.yml).
 The [collector tests](../../tests/support/gaia-bench.test.py) cover both banks.
+
+## Keep the fallback speaker out of the audience decision
+
+In two independent runs with the intended speaker second in the roster,
+the first Bot answered a request that named one teammate and excluded
+another. In one case it even announced that it would leave the reply to
+that teammate. Ask the selector for the intended member's ID and let the
+host handle an uncertain or unassigned turn. Check the selection input
+and the visible reply in the [Worker](../../tests/st/group-identity.test.mjs)
+and [local CLI](../../tests/st/local-harness-room.test.mjs) with
+`node --test tests/st/group-identity.test.mjs tests/st/local-harness-room.test.mjs`.
+
+The same initial speaker also answered both a request for another member
+and a request for silence when the sender disabled tools. The native host
+had skipped freezing the eligible roster. The text-only test in the same
+Worker suite checks both outcomes and the absence of tools after selection.
+
+## Check protocol delimiters at every stream split
+
+Two text-only replies contained a tool envelope with doubled full-width
+bars around DSML. One followed ordinary prose and the other had no usable
+answer. Check the [chunk filter](../../tests/support/worker-stream.test.py)
+with `.venv/bin/python tests/support/worker-stream.test.py -k split_markers`.
+Verify the recorded preview, final answer and host rejection of unfiltered
+envelopes with `node --test tests/st/streaming.test.mjs tests/unit/room-turns.test.mjs`.
+
+## Use the roster ID to distinguish speakers
+
+In two rooms with identical display names and opposite first speakers, the
+selector saw an empty list of silent members both times. Once it chose the
+correct Bot, that Bot could still attribute the previous message to itself.
+Check the routing history and the selected Bot's view separately. The
+[Worker test](../../tests/st/group-identity.test.mjs) swaps processes before
+the follow-up. The [local CLI tests](../../tests/st/local-harness-room.test.mjs)
+rotate the first speaker and cover the 500-code-point boundary with emoji.
+Run `node --test tests/st/{group-identity,local-harness-room}.test.mjs`.

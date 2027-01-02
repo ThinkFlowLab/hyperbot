@@ -447,6 +447,14 @@ class PackageEvidenceTests(unittest.TestCase):
             return parse_execution_zip(zip_json("swebench-results.json", report), "swebench")
         self.assertEqual(parse()["score"], {"correct": 8, "total": 20})
         self.assertEqual(parse()["graded"], 20)
+        self.assertNotIn("timed", parse())
+        rows[0].update(progress=False, longestSilenceMs=220, longestVisibleGapMs=90)
+        rows[1].update(progress=True, longestSilenceMs=70, longestVisibleGapMs=60)
+        data = parse()
+        self.assertEqual((data["timed"], data["progress"]), (2, 1))
+        self.assertEqual((data["max_silence_ms"], data["max_visible_gap_ms"]), (220, 90))
+        rows[1]["longestVisibleGapMs"] = "private"
+        self.assertNotIn("max_visible_gap_ms", parse())
         self.assertNotIn("cases", parse())
         report["mode"] = "weekly"
         self.assertIsNone(parse())
@@ -521,6 +529,33 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertEqual(actions.downloaded, [208])
         history = collect_gaia_bench(actions, config, "gaia-nightly.yml", "main", [])
         self.assertEqual({row["event"] for row in history["runs"]}, {"schedule"})
+
+    def test_manual_completed_job_is_visible_while_other_shards_queue(self):
+        class Queue:
+            attempt = 1
+
+            def get(self, path, params):
+                run = workflow_run(7, status="queued", conclusion=None, attempt=self.attempt)
+                return {"workflow_runs": [run | {"event": params["event"]}]}
+
+            def paginate(self, path, key, **kwargs):
+                if key == "jobs":
+                    return [{"name": "L5 · execution", "conclusion": "success"}]
+                return [{"id": 123, "name": "execution-first-pass"}]
+
+            def download_artifact(self, repo, artifact_id, **kwargs):
+                return zip_json("execution-results.json", dict(version=1, mode="sample", passed=3, total=4))
+
+        actions = Queue()
+        config = SimpleNamespace(repo="Test/hyperbot", artifact_max_bytes=8000)
+
+        def result(event):
+            return collect_execution_bench(actions, config, "execution-nightly.yml", "main", event=event)["runs"][0]
+
+        self.assertNotIn("execution", result("schedule"))
+        self.assertEqual(result("workflow_dispatch")["execution"]["score"], {"correct": 3, "total": 4})
+        actions.attempt = 2
+        self.assertNotIn("execution", result("workflow_dispatch"))
 
     def test_checkins_and_milestones_use_distinct_clocks(self):
         rows = [dict(index=0, status="passed", progress=True, firstProgressMs=72, longestSilenceMs=75,
@@ -666,7 +701,7 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertIsNone(parse_long_horizon_zip(zip_json("long-horizon-results.json", {"version": 2, "overall": {"passed": 1, "total": 1}})))
 
     def test_group_chat_public_tracks(self):
-        ambient = dict(version=1, benchmark="ambient", mode="sample", passed=16, total=20, turns=100,
+        ambient = dict(version=1, benchmark="ambient", mode="sample", passed=26, total=30, turns=100,
                        counts=dict(tp=4, tn=90, fp=5, fn=1), private="hidden")
         totals = {"Finance": 214, "Technology": 213, "Healthcare": 130, "Manufacturing": 158}
         domains = {k: dict(passed=6, total=v) for k, v in totals.items()}
@@ -704,7 +739,7 @@ class PackageEvidenceTests(unittest.TestCase):
             track = doc["benchmark"]
             return parse_execution_zip(zip_json(track + "-results.json", {**doc, **changes}), track)
 
-        for changes in [dict(passed=20), dict(version=2), dict(mode="weekly"), dict(turns=99)]:
+        for changes in [dict(passed=30), dict(version=2), dict(mode="weekly"), dict(turns=99)]:
             self.assertIsNone(parse(ambient, **changes))
         full = dict(tp=429, tn=15793, fp=0, fn=0)
         self.assertEqual(parse(ambient, mode="weekly", total=1212, passed=1212, turns=16222,
@@ -712,9 +747,11 @@ class PackageEvidenceTests(unittest.TestCase):
         self.assertIsNone(parse(memory, total=48))
         self.assertIsNone(parse(memory, passed=25))
         self.assertIsNone(parse(memory, domains={}))
-        zero = {k: dict(passed=0, total=6) for k in domains}
-        self.assertEqual(parse(memory, mode="sample", total=24, passed=0, domains=zero)["score"],
-                         dict(correct=0, total=24))
+        zero = {k: dict(passed=0, total=7 + i % 2) for i, k in enumerate(domains)}
+        self.assertEqual(parse(memory, mode="sample", total=30, passed=0, domains=zero)["score"],
+                         dict(correct=0, total=30))
+        zero["Finance"]["total"] = 8
+        self.assertIsNone(parse(memory, mode="sample", total=30, passed=0, domains=zero))
 
     def test_execution_bench_collects_long_horizon_and_handles_empty_runs(self):
         lh_payload = {

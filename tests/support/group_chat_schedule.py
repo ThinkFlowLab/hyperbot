@@ -8,6 +8,17 @@ DOMAINS = {"Finance": 214, "Healthcare": 130, "Manufacturing": 158, "Technology"
 SHARDS = {"ambient": 24, "groupmem": 4}
 
 
+DAILY = 30
+
+
+def memory_window(day, domain, kind):
+    # One per cell plus a second question in one rotating domain per type.
+    # Advance past all previous selections, including the extra every fourth day.
+    phase = (domain - kind) % len(DOMAINS)
+    extras = (day + len(DOMAINS) - 1 - phase) // len(DOMAINS)
+    return day + extras, 1 + (day % len(DOMAINS) == phase)
+
+
 def plan(mode):
     jobs = []
     for track, count in SHARDS.items():
@@ -18,7 +29,7 @@ def plan(mode):
 
 def merge(track, mode, root):
     weekly = mode == "weekly"
-    total = {"ambient": 1212 if weekly else 20, "groupmem": 715 if weekly else 24}[track]
+    total = {"ambient": 1212, "groupmem": 715}[track] if weekly else DAILY
     report = dict(version=1, benchmark=track, model="deepseek-flash", mode=mode, total=total,
                   passed=0, turns=0, calls=0, usageGaps=0)
     seen = set()
@@ -55,9 +66,12 @@ def merge(track, mode, root):
         raise ValueError("Incomplete group benchmark")
     if track == "ambient" and weekly and report["turns"] != 16222:
         raise ValueError("Incomplete Ambient turns")
-    if track == "groupmem" and {k: v["total"] for k, v in report["domains"].items()} != {
-            k: n if weekly else 6 for k, n in DOMAINS.items()}:
-        raise ValueError("Incomplete domain")
+    if track == "groupmem":
+        sizes = {k: v["total"] for k, v in report["domains"].items()}
+        if weekly and sizes != DOMAINS:
+            raise ValueError("Incomplete domain")
+        if not weekly and (sizes.keys() != DOMAINS.keys() or sorted(sizes.values()) != [7, 7, 8, 8]):
+            raise ValueError("Unbalanced daily domains")
     return report
 
 

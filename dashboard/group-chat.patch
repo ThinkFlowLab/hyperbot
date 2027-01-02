@@ -1,12 +1,12 @@
 diff --git a/single-repo/gsb/project.py b/single-repo/gsb/project.py
-index 9c73298..300a821 100644
+index e0ef7f1..22bceda 100644
 --- a/single-repo/gsb/project.py
 +++ b/single-repo/gsb/project.py
-@@ -589,4 +589,37 @@ def parse_execution_zip(data: bytes, track: str):
-             return None
-         out.update(pool=pool, graded=graded)
+@@ -596,4 +596,37 @@ def parse_execution_zip(data: bytes, track: str):
+                 if all(type(gap) is int and 0 <= gap <= 10**9 for gap in gaps):
+                     out[key] = max(gaps)
 +    elif track in ("ambient", "groupmem"):
-+        sizes = {"ambient": (20, 1212), "groupmem": (24, 715)}
++        sizes = {"ambient": (30, 1212), "groupmem": (30, 715)}
 +        if (doc.get("benchmark") != track or "mode" not in out
 +                or overall["total"] != sizes[track][out["mode"] == "weekly"]):
 +            return None
@@ -32,29 +32,29 @@ index 9c73298..300a821 100644
 +            totals = {"Finance": 214, "Technology": 213, "Healthcare": 130, "Manufacturing": 158}
 +            for key, count in totals.items():
 +                group = score(domains.get(key))
-+                if not group or group["total"] != (count if out["mode"] == "weekly" else 6):
++                if not group or group["total"] not in ((count,) if out["mode"] == "weekly" else (7, 8)):
 +                    return None
 +                out[key] = group
 +                passed += group["correct"]
-+            if passed != overall["correct"]:
++            if passed != overall["correct"] or sum(out[k]["total"] for k in totals) != overall["total"]:
 +                return None
      elif track == "execution":
          for key in ("published", "regression", "coding", "challenges", "base", "stretch"):
-@@ -802,4 +835,6 @@ def collect_execution_bench(gh, cfg, workflow, branch, *, event="schedule"):
+@@ -809,4 +842,6 @@ def collect_execution_bench(gh, cfg, workflow, branch, *, event="schedule"):
              "public-first-pass": (None, parse_public_zip),
              "execution-first-pass": ("execution", lambda data: parse_execution_zip(data, "execution")),
 +            "ambient-first-pass": ("ambient", lambda data: parse_execution_zip(data, "ambient")),
 +            "groupmem-first-pass": ("groupmem", lambda data: parse_execution_zip(data, "groupmem")),
              "swebench-first-pass": ("swebench", lambda data: parse_execution_zip(data, "swebench")),
              "repository-first-pass": ("repository", lambda data: parse_execution_zip(data, "repository")),
-@@ -877,4 +912,5 @@ def _bench_history(gh, cfg, workflow, branch, parsers, *, event, scenarios_since
+@@ -884,4 +919,5 @@ def _bench_history(gh, cfg, workflow, branch, parsers, *, event, scenarios_since
                  jobs = []
              tracks = {"L5 · execution": "execution", "L5 · repository": "repository",
 +                      "L5 · ambient": "ambient", "L5 · groupmem": "groupmem",
                        "L5 · swebench": "swebench",
                        "L5 · long-horizon": "long_horizon"}
 diff --git a/single-repo/static/app.js b/single-repo/static/app.js
-index f009b9e..94e785b 100644
+index 934a527..e6543ef 100644
 --- a/single-repo/static/app.js
 +++ b/single-repo/static/app.js
 @@ -1026,4 +1026,13 @@
@@ -62,12 +62,12 @@ index f009b9e..94e785b 100644
      },
 +    ambient: {
 +      title: 'Social AI Ambient Bench · adapted', unit: 'Scenarios passed', groups: {},
-+      note: '20 daily or all 1,212 scenarios weekly. Every turn must match. Any Bot reply counts as speaking. Lower interruption and miss rates are better.',
++      note: '30 daily or all 1,212 scenarios weekly. Every turn must match. Any Bot reply counts as speaking. Lower interruption and miss rates are better.',
 +    },
 +    groupmem: {
 +      title: 'GroupMemBench · adapted', unit: 'Questions passed',
 +      groups: { Finance: 'Finance', Technology: 'Technology', Healthcare: 'Healthcare', Manufacturing: 'Manufacturing' },
-+      note: '24 daily or all 715 questions weekly. BM25 top 10 with a separate same-model judge. Model calls include grading.',
++      note: '30 daily or all 715 questions weekly. BM25 top 10 with a separate same-model judge. Model calls include grading.',
 +    },
      long_horizon: {
        title: 'Adapted long-horizon fixtures', unit: 'Tasks passed',
@@ -98,13 +98,13 @@ index f009b9e..94e785b 100644
 +        ...Object.entries(groups).slice(0, track === 'groupmem' ? 4 : track === 'long_horizon' ? 3 : 2).map(([key, label]) => ({
            label, value: scoreRatio(latest[key]), sub: pct(benchAcc(latest[key])),
          })),
-@@ -1146,4 +1158,5 @@
+@@ -1154,4 +1166,5 @@
        { key: 'score', label: unit, num: true, render: (r) => r.score ? `<strong>${scoreRatio(r.score)}</strong> · ${pct(benchAcc(r.score))}` : '—', sort: (r) => benchAcc(r.score) },
        ...Object.entries(groups).map(([key, label]) => ({ key, label, num: true, render: (r) => scoreRatio(r[key]), sort: (r) => benchAcc(r[key]) })),
 +      ...rates.map(([key, label]) => ({ key, label, num: true, render: r => r[key] == null ? '—' : pct(100 * r[key]) })),
        ...extraCols,
        { key: 'calls', label: 'Calls', num: true, render: (r) => r.calls ?? '—' },
-@@ -1170,4 +1183,5 @@
+@@ -1178,4 +1191,5 @@
      ['Research & reasoning', ['gaia', 'assistantbench']],
      ['Engineering & delivery', ['terminal', 'swebench', 'execution']],
 +    ['Group chat', ['ambient', 'groupmem']],

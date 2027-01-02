@@ -294,7 +294,7 @@ test("long-horizon expanded catalog ST verifies new tau2 fault recovery, appworl
 
 test("official simulator keeps late evidence reachable without repeating an action", async t => {
   const { once } = await import("node:events");
-  const { simulatorServer } = await import("../support/official/adapter.mjs");
+  const { simulatorDeadlineMs, simulatorServer } = await import("../support/official/adapter.mjs");
   const { toolServices } = await import("../../packages/core/dist/index.js");
   const { toolReply, ToolResultPages } = await import("../../packages/execution/dist/tool-results.js");
   let executions = 0, provider;
@@ -309,6 +309,8 @@ test("official simulator keeps late evidence reachable without repeating an acti
   profile.plugins.find(p => p.id === "official-bridge").activate({
     contribute(key, service) { if (key === toolServices.scoped) provider = service; },
   });
+  assert.ok(simulatorDeadlineMs > 42_000, "Terminal commands can run for 40 seconds plus the kill grace period");
+  assert.ok(provider.timeoutMs("benchmark_action", {}, "run") > simulatorDeadlineMs);
   const context = { botId: "bot", runId: "run", signal: t.signal };
   const result = await provider.execute(null, { command: "once" }, context);
   assert.ok(result.content.endsWith("late evidence"));

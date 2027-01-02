@@ -4271,7 +4271,7 @@ export class Store implements MemoryStore {
     if (run.parentRunId && update.run(state, output, error, run.parentRunId, 0).changes) this.addEvent(run.parentRunId, state, false, stage);
   }
 
-  historyBefore(run: Run): ContextSource[] {
+  historyBefore(run: Run, routingCandidates?: readonly string[]): ContextSource[] {
     const specialist = !run.conversationId && this.specialist(run.id);
     if (specialist) return specialist.mode === "fork" ? this.privateHistoryBefore(this.getRun(specialist.rootId)!, { completedOnly: true }) : [];
     const hosted = this.hostExecutionRequest(run.id);
@@ -4287,8 +4287,9 @@ export class Store implements MemoryStore {
         JOIN runs prior ON prior.bot_id = runs.bot_id AND prior.group_id = runs.group_id
         WHERE runs.id = ? AND prior.state = 'running' AND ${parkedHomeQuestion}`, run.id).map(row => row.origin));
       const history = this.groups.turnHistory(run.groupId, record.originMessageId).filter(m => !parked.has(m.id));
-      return history.map(agentGroupMessage).map(({ id, authorKind, authorName, text }) => ({
-        kind: "group_message", id, value: { authorKind, authorName, text },
+      return history.map(agentGroupMessage).map(({ id, authorKind, authorId, authorName, text }) => ({
+        kind: "group_message", id, value: { authorKind, authorName, text,
+          ...(authorKind === "bot" && routingCandidates?.includes(authorId) && { botId: authorId }) },
       }));
     }
     if (run.conversationId && this.privateBotSender(run.id)) return projectHistory(this.db, run.id);
@@ -5004,9 +5005,9 @@ export class Store implements MemoryStore {
         VALUES (?, ?, ?, ?, ?, ?, ?)`)
         .run(run.id, run.attempt ?? 0, packSnapshot(JSON.stringify(snapshot.request)), run.leaseId, sessionId, JSON.stringify(snapshot.toolBindings),
           snapshot.memoryIds ? JSON.stringify(snapshot.memoryIds) : null);
-      // Routing authority is independent of permission to call delegate. Freeze
-      // candidates before the model runs, even on a single-speaker turn.
-      if (record?.groupId && record.originMessageId && !this.canOmitGroupTools(run.id)) {
+      // Selecting a speaker or staying silent requires a frozen roster even
+      // when the human has disabled tools for the reply.
+      if (record?.groupId && record.originMessageId) {
         const source = this.groups.message(record.groupId, record.originMessageId);
         const members = this.groups.members(record.groupId).filter(m => m.kind === "bot");
         if (source && this.roomAudience(record, source, members)) {

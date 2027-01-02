@@ -465,7 +465,8 @@ test("an application group answers without a mention and hands off to a teammate
   await client.addGroupMember(groupId, "bot", second.id);
   await page.locator("#message-text").pressSequentially("@Atlas");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
-  await page.locator("#group-audience").selectOption("collaborate");
+  await page.getByRole("button", { name: "Message actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Allow collaboration" }).click();
   await message(page, "请让 Quill 说句话");
   await publishedText.filter({ hasText: /^Hi, this is Quill\.$/ }).waitFor();
   const handedOff = await client.groupChat(groupId);
@@ -501,7 +502,8 @@ test("an application group answers without a mention and hands off to a teammate
 
   await page.locator("#mention-bot").click();
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
-  await page.locator("#group-audience").selectOption("collaborate");
+  await page.getByRole("button", { name: "Message actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Allow collaboration" }).click();
   await message(page, "＠Atlas invite a comment");
   try {
     const invitation = publishedText.filter({ hasText: "Autumn sunset." });
@@ -578,7 +580,8 @@ test("an application group answers without a mention and hands off to a teammate
   }
 
   // Neither the human nor the first public response names a teammate.
-  await page.locator("#group-audience").selectOption("collaborate");
+  await page.getByRole("button", { name: "Message actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Allow collaboration" }).click();
   await message(page, "Cast your votes.");
   await publishedText.filter({ hasText: /^I vote for gold\.$/ }).waitFor();
   const votes = await client.groupChat(groupId);
@@ -1767,7 +1770,9 @@ test("reference chat uses the base SDK for private chat, replay, approval, group
   await field.focus();
   await field.pressSequentially("@atl");
   await field.press("Tab");
-  await page.locator("#composer").getByLabel("Handoff Bot").selectOption({ label: "Quill" });
+  await page.getByRole("button", { name: "Message actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Hand off to" }).click();
+  await page.getByRole("menu", { name: "Hand off to" }).getByRole("menuitem", { name: "Quill" }).click();
   await message(page, "Start a group handoff");
   const pendingReply = page.locator("[data-pending-reply]").getByText("Quill I took over and finished publishing.", { exact: true });
   await pendingReply.waitFor();
