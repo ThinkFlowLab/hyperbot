@@ -1205,3 +1205,27 @@ A later read of a draft with an unconfirmed change retains `next: "report_unconf
 With the personal profile, set `HYPERBOT_PRIVATE_SPECIALISTS=1` to allow a directly addressed personal Bot to consult an owned Bot without a group. The default is off. Disabling bot-handoff blocks messaging and disabling bot-creation blocks new roles. A human chat may request one consultation per turn using `send_bot_message`. Select an existing recipient or supply `bot_id="new"` and a task-defined role. Matching managed roles are reused across projects, with at most 32 active managed peers per coordinator. Creation grants no tool permissions or memory capture. Child runs cannot recursively dispatch. Sender chat, recipient and project isolate context. The sender waits for the receipt and reply before answering. A visible private child run links to its visible personal parent via `parentRunId`.
 
 In the private specialist profile, the owner can ask the assistant about automatic memory review. The read-only `memory_capture_status` tool distinguishes review after a successful turn, a turn excluded from review, and disabled capture. It also indicates whether earlier review work for that Bot is outstanding. Review does not guarantee storage. Use current saved notes to verify the resulting value. This status exposes no messages and is unavailable to peer executions.
+
+### Private About updates
+
+Set `HYPERBOT_AUTO_ABOUT=1` on an application server with the standard
+memory runner and metered Agent Core Worker. This selects the five-minute
+idle capture runner. A custom retention runner takes precedence. Minimal
+installations do not run this helper. Existing Bots keep their settings.
+New Bots with blank instructions and personal capture enabled start with
+chat updates enabled. The helper processes eligible turns incrementally
+and does not backfill old conversations.
+
+The owner can inspect `learnedAbout` separately from manual `instructions`.
+Only eligible owner text goes to the helper, along with the Bot name, base
+instructions and previous supplement. The supplement follows the trust
+section in private model requests. Sharing or group membership prevents
+synthesis and use. Manual edits replace the base and clear the supplement.
+Private profile revisions persist independently of individual memory notes.
+
+Use `client.aboutHistory(botId)` or `GET /v1/bots/:id/about-history` for the
+latest 50 revisions. Pass `autoAbout` or `restoreAboutVersion` together with
+`expectedVersion` to `client.updateBot` or `PATCH /v1/bots/:id`. Restoring
+creates a new version without reverting the model or name. On HTTP 409
+reload the Bot before editing again. Pausing chat updates keeps the saved
+supplement for inspection and excludes it from new prompts.

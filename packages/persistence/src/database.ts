@@ -728,3 +728,13 @@ export function migrateReplyOptions(db: Sqlite): void {
     db.exec("PRAGMA user_version = 103");
   });
 }
+
+export function migrateAbout(db: Sqlite): void {
+  db.transaction(() => {
+    if (!db.get("SELECT 1 FROM pragma_table_info('bots') WHERE name = 'auto_about'"))
+      db.exec("ALTER TABLE bots ADD COLUMN auto_about INTEGER NOT NULL DEFAULT 0 CHECK(auto_about IN (0, 1))");
+    if (!db.get("SELECT 1 FROM pragma_table_info('bot_profile_revisions') WHERE name = 'learned_about'"))
+      db.exec("ALTER TABLE bot_profile_revisions ADD COLUMN learned_about TEXT");
+    db.exec("PRAGMA user_version = 104");
+  });
+}

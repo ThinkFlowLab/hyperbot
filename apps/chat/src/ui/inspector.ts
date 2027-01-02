@@ -96,7 +96,13 @@ async function load() {
       <button type="button" class="icon-button" data-cmd="bot-settings" aria-label="Bot settings" title="Bot settings">⚙</button>
       <button type="button" class="icon-button" data-inspector-close aria-label="Close Bot details">×</button></header>
     <section class="inspector-section"><h3>About</h3><p class="inspector-about" data-about>${h(bot.instructions) || '<span class="muted">No description yet.</span>'}</p>
-      <button type="button" data-about-edit aria-label="Edit about">Edit</button></section>
+      <button type="button" data-about-edit aria-label="Edit about">Edit</button>
+      ${bot.autoAbout === undefined ? "" : `
+        ${bot.learnedAbout ? `<details open><summary>From private chats${bot.autoAbout ? "" : " (paused)"}</summary>
+          <p class="inspector-about">${h(bot.learnedAbout)}</p></details>` : ""}
+        <button type="button" data-about-toggle>${bot.autoAbout ? "Pause" : "Enable"} chat updates</button>
+        <button type="button" data-about-history>About history</button>
+        <div data-about-revisions></div><p role="alert" data-about-error hidden></p>`}</section>
     <section class="inspector-section" data-suggested></section>
     ${!bot.harnessId && host.features.includes("bot-computer") ? '<section class="inspector-section" data-computer><h3>Computer</h3><p class="muted">Checking status…</p></section>' : ""}
     <div class="inspector-tabs" role="tablist"><button type="button" role="tab" data-tab="activity">Activity</button>
@@ -235,6 +241,24 @@ async function onClick(event: Event) {
     return void loadTab(panel, bot, ++version);
   }
   if (target.hasAttribute("data-about-edit")) return editAbout(panel, bot);
+  if (target.hasAttribute("data-about-history") || target.hasAttribute("data-about-toggle") || target.dataset.aboutRestore) {
+    const path = `/api/bots/${segment(bot.id)}`;
+    const error = $("[data-about-error]", panel);
+    try {
+      if (target.hasAttribute("data-about-history")) {
+        const list = $("[data-about-revisions]", panel);
+        const entries = await api<{ version: number; instructions: string; learnedAbout: string | null }[]>(path + "/about-history");
+        list.innerHTML = entries.slice(1).map(r => `<details><summary>Version ${r.version}</summary>
+          <p>${h(r.instructions)}</p><p>${h(r.learnedAbout ?? "")}</p>
+          <button type="button" data-about-restore="${r.version}">Restore About</button></details>`).join("") || "No earlier versions.";
+        return;
+      }
+      const edit = target.dataset.aboutRestore ? { restoreAboutVersion: Number(target.dataset.aboutRestore) } : { autoAbout: !bot.autoAbout };
+      const saved = await api<Bot>(path, { ...edit, expectedVersion: bot.profileVersion }, "PATCH");
+      if (host.bot()?.id === bot.id) { host.saved(saved); void load(); }
+    } catch (failure) { error.hidden = false; error.textContent = errorMessage(failure); }
+    return;
+  }
   const hide = target.dataset.suggestHide;
   if (hide) {
     const name = `${key}.hidden.${bot.id}`;

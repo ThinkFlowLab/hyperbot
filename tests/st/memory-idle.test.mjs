@@ -471,3 +471,54 @@ test("a private chat correction that resolves ask_user preserves the full owner 
     assert.equal(store.memoryCaptureSource(corrected.id),undefined);
   } finally { store.close(); }
 });
+
+test("private About respects idle leases, manual edits, profile history and audience changes", async t => {
+  const { defaultBotInstructions } = await import("../../packages/contracts/dist/index.js");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  store.configureMemoryCapture({ id: "test-about", version: "1" });
+  store.enableAbout();
+  const owner = localAdmin.userId;
+  const bot = store.createBot("Guide", defaultBotInstructions, owner, null, [], true);
+  const chat = store.createConversation(bot.id, owner);
+  function send(message) {
+    const { run } = store.enqueue(bot.id, chat.id, message, randomUUID(), localAdmin);
+    const claim = store.claim();
+    store.finish(run.id, "succeeded", "Exclude assistant data.", null);
+    store.releaseRunLease(claim);
+    assert.equal(store.claimMemoryCapture(300000), undefined);
+    t.mock.timers.tick(300001);
+    return store.claimMemoryCapture(300000);
+  }
+  const job = send("Always track the hyperbot repository.");
+  const first = store.aboutSource(job);
+  assert.equal(first.message, "Always track the hyperbot repository.");
+  assert.equal(first.current, "");
+  assert.equal(store.applyAbout(job, first, "Track hyperbot."), true);
+  assert.equal(store.applyAbout(job, first, "Overwritten"), false);
+  assert.equal(store.visibleBot(bot.id, localAdmin).learnedAbout, "Track hyperbot.");
+  assert.equal(store.runBot(job.runId).learnedAbout, undefined);
+  store.finishMemoryCapture(job);
+  const later = send("Use English for every report.");
+  const next = store.aboutSource(later);
+  assert.equal(next.current, "Track hyperbot.");
+  assert.equal(store.runBot(later.runId).learnedAbout, next.current);
+  assert.equal(store.applyAbout(later, next, next.current), false);
+  assert.equal(store.applyAbout(later, next, "API key: sample"), false);
+  assert.equal(store.getBot(bot.id).profileVersion, 2);
+  store.updateBot(bot.id, owner, { instructions: "Manual", expectedVersion: 2 });
+  assert.equal(store.applyAbout(later, next, "Late response"), false);
+  assert.equal(store.aboutHistory(bot.id, "another-owner"), undefined);
+  assert.equal(store.aboutHistory(bot.id, owner)[0].learnedAbout, null);
+  const restored = store.updateBot(bot.id, owner, { restoreAboutVersion: 2, expectedVersion: 3 });
+  assert.equal(restored.learnedAbout, next.current);
+  store.finishMemoryCapture(later);
+  const pending = send("Always include a short summary.");
+  const pendingSource = store.aboutSource(pending);
+  const group = store.groups.create("Review", owner);
+  store.groups.addMember(group.id, "bot", bot.id);
+  assert.equal(store.applyAbout(pending, pendingSource, "Summarize."), false);
+  assert.equal(store.aboutHistory(bot.id, owner), undefined);
+  assert.equal(store.runBot(pending.runId).learnedAbout, undefined);
+});

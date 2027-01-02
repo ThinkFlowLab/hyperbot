@@ -67,6 +67,7 @@ class MemoryCaptureQueue implements BackgroundRunner {
       || !Number.isSafeInteger(retentionMs) || retentionMs < 1 || retentionMs > 36500 * 86_400_000)) {
       throw new Error("Capture retention requires a valid interval and an expiry-aware memory adapter");
     }
+    if (idleMs && capture.synthesizeAbout && options.openBudget) store.enableAbout();
     store.configureMemoryCapture(capture, !!capture.extractGroup && !!memories.reconcileCapturedMemories);
   }
 
@@ -196,6 +197,16 @@ class MemoryCaptureQueue implements BackgroundRunner {
             } else if (!groupId) {
               signal.throwIfAborted();
               this.memories.captureMemories!(source.botId, exact, provenance);
+            }
+          }
+          if (!groupId && budget && this.capture.synthesizeAbout && !signal.aborted) {
+            const input = this.store.aboutSource(job);
+            if (input) {
+              const { name, base, current, message } = input;
+              try {
+                const text = await withDeadline(this.capture.synthesizeAbout({ name, base, current, message }, signal, model, budget.grant), signal);
+                if (text && !signal.aborted) this.store.applyAbout(job, input, text);
+              } catch { this.options.report(job.runId); }
             }
           }
         } finally {

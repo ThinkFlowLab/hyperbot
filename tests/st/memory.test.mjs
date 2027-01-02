@@ -1008,3 +1008,45 @@ test("memory checks distinguish a slow model from a request for user input", asy
     message: "Memory recall timed out after 10 ms (state=running)",
   });
 });
+
+test("opted-in private About uses a metered Worker and follows trust rules in the next session", { timeout: 90000 }, async t => {
+  const { launchStack } = await import("../support/process.mjs");
+  const { DatabaseSync } = await import("node:sqlite");
+  const database = join(await testDirectory(t, "about-"), "about.sqlite");
+  const supplement = "Monitor the Hyperbot repository in English.";
+  const inputs = [], systems = [];
+  const model = await startFakeModel(t, (body, response) => {
+    const system = body.messages[0].content;
+    const user = body.messages.findLast(m => m.role === "user").content;
+    let content = "Assistant data excluded.";
+    if (system.includes("Maintain a private Bot role")) {
+      inputs.push(JSON.parse(user));
+      content = JSON.stringify({ changed: true, text: supplement });
+    } else if (system.includes("long-term personal memory")) content = '{"labels":["SKIP"]}';
+    else if (user.includes("[HX-1]")) content = '{"user_profile":[]}';
+    else systems.push(system);
+    modelReply(response, body, { role: "assistant", content }, { id: randomUUID(), model: "fixture" });
+  });
+  const { client } = await launchStack(t, { database, profile: "application", model: { ...model, name: "fixture" },
+    env: { server: { HYPERBOT_AUTO_ABOUT: "1" } } });
+  const bot = await client.createBot("Guide", "", { personalCapture: true });
+  assert.equal((await client.getBot(bot.id)).autoAbout, true);
+  async function ask(text) {
+    const chat = await client.createConversation(bot.id);
+    const run = await client.sendMessage(chat.id, text, randomUUID());
+    assert.equal((await client.waitForRun(run.id, undefined, t.signal)).state, "succeeded");
+  }
+  await ask("Always monitor Hyperbot in English.");
+  assert.equal(inputs.length, 0);
+  const db = new DatabaseSync(database);
+  try { db.exec("UPDATE messages SET at='2020-01-01T00:00:00.000Z'"); } finally { db.close(); }
+  for (let i = 0; i < 80 && !(await client.getBot(bot.id)).learnedAbout; i++) await sleep(200);
+  assert.equal((await client.getBot(bot.id)).learnedAbout, supplement);
+  assert.deepEqual(inputs, [{ name: bot.name, base: bot.instructions, current: "", message: "Always monitor Hyperbot in English." }]);
+  await ask("What do you do?");
+  assert.ok(systems.some(s => s.includes("## Trust & Permissions") && s.indexOf(supplement) > s.indexOf("## Trust & Permissions")));
+  assert.equal((await client.aboutHistory(bot.id)).length, 2);
+  const reverted = await client.updateBot(bot.id, { autoAbout: false, restoreAboutVersion: 1, expectedVersion: 2 });
+  assert.equal(reverted.learnedAbout, undefined);
+  assert.equal(reverted.autoAbout, false);
+});

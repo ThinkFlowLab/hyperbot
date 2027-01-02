@@ -76,6 +76,7 @@ test("Bot Inspector drawer toggles, edits About, and the header shares the Bot",
   const owner = new HyperbotClient(baseUrl, token);
   const app = await owner.createApplication("Inspector app", ["bots", "groups", "workspace"]);
   const member = await owner.createUser("Taylor");
+  store.enableAbout();
   const bot = store.createBot("Writer", "Write clearly.");
   const conversation = store.createConversation(bot.id, "local-owner");
   const run = store.enqueue(bot.id, conversation.id, "Save a report.", randomUUID()).run;
@@ -126,6 +127,14 @@ test("Bot Inspector drawer toggles, edits About, and the header shares the Bot",
   await panel.getByRole("button", { name: "Save", exact: true }).click();
   await panel.locator("[data-about]").getByText("Write warmly.").waitFor();
   assert.equal((await owner.getBot(bot.id)).instructions, "Write warmly.");
+  await panel.getByRole("button", { name: "About history" }).click();
+  await panel.getByText("Version 1", { exact: true }).click();
+  await panel.getByRole("button", { name: "Restore About" }).click();
+  await panel.locator("[data-about]").getByText("Write clearly.").waitFor();
+  await panel.getByRole("button", { name: "Enable chat updates" }).click();
+  await panel.getByRole("button", { name: "Pause chat updates" }).click();
+  await panel.getByRole("button", { name: "Enable chat updates" }).waitFor();
+  assert.equal((await owner.getBot(bot.id)).autoAbout, false);
 
   assert.equal(await panel.getByRole("button", { name: "Hide Create a routine" }).count(), 1);
   await panel.locator("[data-suggest-open='routine']").click();

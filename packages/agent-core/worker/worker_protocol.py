@@ -12,6 +12,7 @@ class ProtocolModel(BaseModel):
 
 
 class Bot(ProtocolModel):
+    learnedAbout: str | None = Field(default=None, min_length=1, max_length=1500)
     id: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=100)
     instructions: str = Field(min_length=1, max_length=4000)
@@ -151,6 +152,20 @@ class CompactContextRequest(RunRequest):
 class CompactContextReply(RunRequest):
     processor: Literal["FullCompactProcessor"]
     output: str = Field(min_length=1, max_length=16_000)
+
+
+class AboutRequest(RunRequest):
+    model: ModelSelection | None = None
+    usageHost: ModelBudgetGrant
+    name: str = Field(min_length=1, max_length=100)
+    base: str = Field(min_length=1, max_length=4000)
+    current: str = Field(max_length=1500)
+    message: str = Field(min_length=1, max_length=2000)
+
+
+class AboutReply(RunRequest):
+    changed: bool
+    text: str = Field(max_length=1500)
 
 
 class MemoryExtractionRequest(RunRequest):
@@ -788,7 +803,7 @@ HOST_REPLIES = {
 
 WIRE_MODELS = {model.__name__: model for model in (
     RunRequest, ExecutionRequest, ToolCatalogEntry, Continuation, ResumeRequest, HealthReply, ModelCatalogReply, HistoryCostReply, CompactContextRequest, CompactContextReply,
-    MemoryExtractionRequest, MemoryExtractionReply, MemoryReviewRequest, MemoryReviewReply, MemoryRecallRequest, MemoryRecallReply,
+    AboutRequest, AboutReply, MemoryExtractionRequest, MemoryExtractionReply, MemoryReviewRequest, MemoryReviewReply, MemoryRecallRequest, MemoryRecallReply,
     SkillDiscoveryRequest, SkillDiscoveryReply, SkillLoadRequest, SkillLoadReply, AttachmentReadRequest, AttachmentReadReply, WebpageReadRequest, WebpageReadReply,
     McpDiscoverRequest, McpDiscoverReply, McpCallRequest, McpCallReply, McpResourceDiscoverRequest,
     McpResourceDiscoverReply, McpResourceReadRequest, WorkerAnswer,

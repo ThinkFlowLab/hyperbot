@@ -17,6 +17,8 @@ export interface Bot {
   name: string;
   instructions: string;
   profileVersion?: number;
+  autoAbout?: boolean;
+  learnedAbout?: string;
   hasAvatar?: boolean;
   shared?: true;
   modelId?: string;
@@ -36,6 +38,8 @@ export interface BotCreateOptions {
   idempotencyKey?: string;
 }
 export interface BotEdit {
+  autoAbout?: boolean;
+  restoreAboutVersion?: number;
   name?: string;
   instructions?: string;
   avatar?: string | null;
@@ -891,7 +895,7 @@ export interface ExecutionRequest extends ContextModelInput {
   runHooks?: RunHooks;
   protocol: 1;
   runId: string;
-  bot: Pick<Bot, "id" | "name" | "instructions">;
+  bot: Pick<Bot, "id" | "name" | "instructions" | "learnedAbout">;
   botProfileVersion?: number;
   model?: BotModel;
   input: string;
