@@ -45,8 +45,22 @@ class ScheduleTest(unittest.TestCase):
                 covered.update(ids)
             self.assertEqual(covered, set(range(size)))
 
+    def test_portable_bank_sizes_match_the_actual_adapters(self):
+        import subprocess
+        import sys
+
+        for track in ("terminal", "atlas"):
+            script = Path(__file__).with_name(track + ".py")
+            ids = json.loads(subprocess.check_output([sys.executable, "-P", script, "list"],
+                                                     env={"OFFICIAL_ROOT": "."}))
+            self.assertEqual(len(ids), len(set(ids)))
+            self.assertEqual(len(ids), BANKS[track][0])
+        for size, nightly, _, _ in BANKS.values():
+            self.assertGreaterEqual(nightly, 20)
+            self.assertLessEqual(nightly, size)
+
     def test_expanded_panel(self):
-        for full, total in [(False, 323), (True, 2238)]:
+        for full, total in [(False, 303), (True, 2267)]:
             jobs = plan(full, 0)["include"]
             self.assertEqual(sum(j["count"] for j in jobs), total)
             self.assertEqual(len({(j["track"], j["offset"]) for j in jobs}), len(jobs))

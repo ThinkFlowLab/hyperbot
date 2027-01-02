@@ -652,7 +652,7 @@ Check the proposed bytes on a fresh public snapshot before approval and compare 
 download with the approved content before grading. Run the
 [approval tests](../../tests/st/execution-benchmark.test.mjs) with
 `node --test tests/st/execution-benchmark.test.mjs` and the
-[repository controls](../benchmarks/execution.md#run-the-repository-job)
+[Verified controls](../benchmarks/execution.md#run-swe-bench-verified)
 with `node --test tests/live/repository-controls.mjs` after preparing the fixtures.
 
 ## Trace Bot proposal decisions before checking the card
@@ -774,3 +774,10 @@ one conversation. Mix the ranked and cross-session lists before applying
 offsets. Check that changing the page size preserves every authorized hit.
 Import each session in one transaction so a bad transcript cannot leave
 half its turns in the full-text index.
+
+## Check the grader before adding an issue to a bank
+
+A runnable source tree can still skip upstream test IDs or fail to build
+a submitted program. Exercise the official negative and positive controls
+in the actual runtime. Keep missing grades visible. For compiled tasks,
+run a small executable in the task directory before trusting compiler tests.

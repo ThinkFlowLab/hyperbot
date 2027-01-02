@@ -79,17 +79,17 @@ test("investigation rejects early writes and unsupported claims before the repai
 
 test("repository preflight uses only public inputs and distinguishes Git failures from sandbox errors", async t => {
   const directory = await testDirectory(t, "repository-inputs-");
-  const keys = ["django-13344", "django-13449", "django-14631", "django-15629", "django-16560",
-    "xarray-6992", "sphinx-7590", "sympy-13878"];
+  const keys = ["django-12965", "django-13012"];
   await writeFile(join(directory, "repositories.json"), JSON.stringify(keys.map(key => ({ key, issue: "Example" }))));
   for (const key of keys) {
     await writeFile(join(directory, key + ".zip"), "snapshot");
     await writeFile(join(directory, key + ".tests"), "private");
+    await writeFile(join(directory, key + ".expected"), "labels");
   }
   let result, grading = false;
   const runner = { async run({ code, inputs }) {
-    assert.deepEqual(inputs.map(i => Buffer.from(i.data, "base64").toString()),
-      grading ? ["snapshot", "private", "patch"] : ["snapshot", "patch"]);
+    assert.deepEqual(inputs.slice(0, 4).map(i => Buffer.from(i.data, "base64").toString()),
+      grading ? ["snapshot", "private", "patch", "labels"] : ["snapshot", "patch"]);
     assert.equal(code.includes("tests.diff"), grading);
     assert.match(code, /--exclude='\*\/tests\/\*' --exclude='\*\/conftest.py' --include='django\/\*.py'/);
     return result;
@@ -101,19 +101,12 @@ test("repository preflight uses only public inputs and distinguishes Git failure
       assert.match(turn.prompt, /workspace_zip.*PYTHONPATH="\$PWD"/);
       assert.doesNotMatch(turn.prompt, /private tests|Each call starts fresh|PYTHONPATH=\/work/);
     }
-    assert.match(turns[1].prompt, /intermediate_filename[\s\S]*source_artifact_id/);
+    assert.equal(turns.length, 1);
+    assert(turns[0].prompt.includes("Example"));
+    const draft = turns[0].prompt.indexOf("intermediate_filename");
+    assert(draft >= 0 && turns[0].prompt.indexOf("source_artifact_id") > draft);
   }
-  const commands = [];
-  const controls = await repositoryCases({ async run({ code }) {
-    commands.push(code);
-    return commands.length === 1 ? { exitCode: 43 } : { exitCode: 0, stdout: "59 passed" };
-  } }, directory);
-  const sympy = controls.find(c => c.id === "sympy-13878").turns[1];
-  assert.equal(await sympy.judgePatch(Buffer.alloc(0), undefined, true), "regression_failed");
-  assert.match(commands[0], /-k test_laplace/);
-  assert.equal(await sympy.judgePatch(Buffer.from("patch")), "pass");
-  assert.doesNotMatch(commands[1], / -k /);
-  const { preflight, judgePatch } = cases[0].turns[1];
+  const { preflight, judgePatch } = cases[0].turns[0];
   assert.deepEqual(await preflight(Buffer.alloc(0)), { status: "empty" });
   const patch = Buffer.from("patch");
   for (const [exitCode, stdout, expected] of [[0, "2\n", "clean"], [0, "0", "no_source_changes"],
@@ -126,7 +119,9 @@ test("repository preflight uses only public inputs and distinguishes Git failure
   grading = true;
   result = { exitCode: 0, stdout: "OK" };
   assert.equal(await judgePatch(patch), "incomplete_suite");
-  result.stdout = "Ran 13 tests in 1s\nOK";
+  result = { exitCode: 43 };
+  assert.equal(await judgePatch(patch), "regression_failed");
+  result = { status: "completed", exitCode: 0, stdout: "verified\n" };
   assert.equal(await judgePatch(patch), "pass");
 });
 
