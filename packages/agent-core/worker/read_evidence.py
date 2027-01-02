@@ -3,6 +3,7 @@
 from hashlib import sha256
 import json
 import re
+from time import time
 
 from openjiuwen.core.foundation.llm import OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA, ToolMessage, UserMessage
 
@@ -189,7 +190,7 @@ def action_message(run_id, call_id, text, *, tool=None, arguments=None):
     # Keep successful action results separate from read evidence and stall detection.
     # A new dispatch ID alone does not make the same operation and result
     # a new milestone. Do not retain arguments in progress metadata.
-    metadata = {"hyperbot_action_run": run_id}
+    metadata = {"hyperbot_action_run": run_id, "hyperbot_observed_at": time()}
     if tool and arguments is not None:
         key = json.dumps([tool, arguments, text], sort_keys=True, ensure_ascii=True)
         metadata["hyperbot_action_fingerprint"] = sha256(key.encode()).hexdigest()
@@ -204,6 +205,7 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
     recent = []
     web_reads = 0
     milestones = set()
+    action_times = []
     history = []
     since_update = False
     threshold = 3
@@ -226,7 +228,11 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
             since_update = True
         if isinstance(message, ToolMessage):
             if prompt_milestone and not since_update and message.metadata.get("hyperbot_action_run") == run_id:
-                milestones.add(("action", message.metadata.get("hyperbot_action_fingerprint", message.tool_call_id)))
+                action = ("action", message.metadata.get("hyperbot_action_fingerprint", message.tool_call_id))
+                observed = message.metadata.get("hyperbot_observed_at")
+                if action not in milestones and type(observed) in (float, int):
+                    action_times.append(observed)
+                milestones.add(action)
             receipt = message.metadata.get(RECEIPT_KEY)
             if receipt and receipt["run"] == run_id:
                 if receipt["tool"] == "report_progress":
@@ -254,7 +260,10 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
             milestones.add(("read", receipt["fingerprint"]))
             known.update(receipt["turns"])
     latest = messages[-1].metadata.get(RECEIPT_KEY)
-    if (len(milestones) >= threshold
+    # A slow pair of distinct actions can span a minute before the normal
+    # count threshold. Use receipt times that survive Agent Core pauses.
+    slow_actions = len(action_times) >= 2 and action_times[0] - action_times[-1] >= 60
+    if ((len(milestones) >= threshold or slow_actions)
             and (messages[-1].metadata.get("hyperbot_action_run") == run_id
                  or (latest and latest["run"] == run_id and latest["status"] == "returned_content"))):
         follow_up = (
@@ -262,6 +271,13 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
             "If already verified, finish now. Otherwise report the concrete finding or obstacle before "
             "more work. Change approach if stuck. "
         ) if threshold == 4 else ""
+        if any(kind == "action" for kind, _ in milestones):
+            follow_up += (
+                "Compare actual state to each requested outcome. A successful call can still leave a task "
+                "unfinished. Check affected items, totals and outstanding steps using existing receipts or "
+                "a read-only check. Resolve confirmed gaps within the original authorization. "
+                "Do not repeat uncertain writes or claim success without confirmation. "
+            )
         return UserMessage(
             content=follow_up + "If there is more work, call report_progress before the next step. "
                     "In the user's language summarize a new verified finding (kind=result) or obstacle "
@@ -308,8 +324,11 @@ def read_progress_notice(messages, run_id, *, prompt_milestone=False):
                 and latest["status"] == "returned_content"):
             return UserMessage(
                 content="Check each fact against its speaker and date. For unresolved references, inspect "
-                        "nearby turns in the same conversation. Distinguish when something happened from "
-                        "when it was mentioned. Use the requested format and level of detail. If only a "
+                        "nearby turns in the same conversation. For linked facts, use the name or event found "
+                        "in one turn to locate the other, then verify both refer to the same subject. "
+                        "Resolve relative dates from the speaking turn's date, not today's date. Distinguish "
+                        "when something happened from when it was mentioned. Use the requested format and "
+                        "level of detail. If only a "
                         "value was requested, omit supporting explanations.",
                 metadata={OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA: PROGRESS_SOURCE})
         if web_reads >= 12:

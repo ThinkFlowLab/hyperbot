@@ -1,5 +1,5 @@
 import { historyCandidateLimit, historyPage, parseAsOf } from "./history-page.js";
-import type { AgentCoreRuntime } from "@hyperbot/core";
+import { memoryIndexTerms, type AgentCoreRuntime } from "@hyperbot/core";
 import type { RuntimeStore } from "@hyperbot/persistence/ports";
 
 /** Return positions in the authorized previews. The host resolves all content again after ranking. */
@@ -85,11 +85,23 @@ export async function search(searchTurns: Search, runtime: AgentCoreRuntime | un
     return historyPage(turns, phrase, offset, !!baseFilter.session || !!baseFilter.current, limit, { alternates, asOf });
   }
   if (!expanded && offset) return { turns: [] };
-  if (turns.length || !runtime?.rankMemory || !phrase || phrase.length > 256 || baseFilter.tool) return { turns: turns.slice(0, limit) };
-  const words = [...new Set(phrase.toLowerCase().match(/[\p{L}\p{N}]+/gu))]
-    .filter(w => !common.test(w) && (w.length >= 3 || /^\p{Script=Han}{2}$/u.test(w))).slice(0, 6);
-  if (!words.length || !/\s/u.test(phrase)) return { turns };
-  // Use the same bounded preview window as literal reranking.
+  if (turns.length || !runtime?.rankMemory || baseFilter.tool || (!phrase && !hasAlternates) || (phrase?.length ?? 0) > 256) {
+    return { turns: turns.slice(0, limit) };
+  }
+  // Share the same six lookups across all missed phrases. A long first
+  // phrase must not crowd out a second entity or a translated anchor.
+  const variants = phrase ? [phrase, ...alternates] : alternates;
+  const lists = variants.map(memoryIndexTerms).filter(terms => terms.length > 1)
+    .map(terms => terms.filter(word => word.length >= 2 && !common.test(word)));
+  const anchors = new Set<string>();
+  for (let i = 0; anchors.size < 6 && lists.some(list => i < list.length); i++) {
+    for (const list of lists) {
+      if (list[i]) anchors.add(list[i]);
+      if (anchors.size === 6) break;
+    }
+  }
+  const words = [...anchors];
+  if (!words.length) return { turns };
   const candidates = collect(words, 100);
   if (!candidates.length) return { turns };
   const docs = candidates.map(t => [t.input, t.output].join("\n").toWellFormed());
