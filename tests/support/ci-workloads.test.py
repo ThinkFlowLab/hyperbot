@@ -20,6 +20,19 @@ import verify_private_shell
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_research_budget_study_is_separate_from_nightly(self):
+        spec = yaml.safe_load(Path(".github/workflows/research-budget.yml").read_text())
+        self.assertEqual(spec[True], "workflow_dispatch")
+        job = spec["jobs"]["compare"]
+        self.assertEqual(job["if"], "github.ref == 'refs/heads/main'")
+        self.assertEqual(job["strategy"]["matrix"]["arm"], ["control", "expanded"])
+        self.assertEqual(job["env"]["RESEARCH_BUDGET_ARM"], "${{ matrix.arm }}")
+        self.assertEqual(job["env"]["COUNT"], job["env"]["POOL"])
+        self.assertEqual(job["env"]["TRACK"], "assistantbench")
+        upload = job["steps"][-1]["with"]
+        self.assertEqual(upload["name"], "research-${{ matrix.arm }}-${{ github.run_attempt }}")
+        self.assertEqual(upload["path"], "${{ env.REPORT }}")
+
     def test_manual_nightly_memory_is_opt_in_and_keeps_schedule(self):
         def workflow(name):
             return yaml.safe_load(Path(f".github/workflows/{name}.yml").read_text())
