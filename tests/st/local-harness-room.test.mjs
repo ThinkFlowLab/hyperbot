@@ -192,6 +192,28 @@ test("local group role labels follow eligible IDs and the active speaker", async
   assert.equal((await turns()).at(-1).turn.room.responsibility, null);
 });
 
+const resume = { ...all, decision: "respond", audience: "RESUME", participation: "individual", historyIndex: 1 };
+
+test("a follow-up returns to earlier work across another Bot's reply", async t => {
+  const { ask, bots } = await room(t);
+  assert.deepEqual(await ask("Draft the agenda", null, replies, [bots[0].id]), ["One"]);
+  assert.deepEqual(await ask("Check the budget", null, replies, [bots[1].id]), ["Two"]);
+  assert.deepEqual(await ask("Add lunch to the agenda", resume, replies), ["One"]);
+});
+
+test("resume only accepts a visible reply by a currently eligible Bot", () => {
+  const audience = { botIds: ["a", "b"], collaborate: false };
+  const bot = { authorKind: "bot", botId: "a", authorName: "Robin", text: "Draft" };
+  const user = { ...bot, authorKind: "user" };
+  const history = [user, user, bot, { ...bot, botId: "former" }, ...Array(5).fill(user)];
+  const route = changes => roomChoice(JSON.stringify({ ...resume, ...changes }), audience, history);
+  assert.deepEqual(route({}), ["a"]);
+  for (const historyIndex of [0, 2, 8, -1, 1.5, "1", null, true]) assert.equal(route({ historyIndex }), undefined);
+  for (const invalid of [{ decision: "intervene" }, { participation: "collective" }, { botIds: ["b"] },
+    { confidence: "low" }]) assert.equal(route(invalid), undefined);
+  assert.equal(roomChoice(JSON.stringify(resume), audience), undefined);
+});
+
 test("participation decisions cannot contradict the selected audience", () => {
   const route = (decision, fields, collaborate = false) => roomChoice(
     JSON.stringify({ ...all, decision, ...fields }), { botIds: ["a", "b"], collaborate });

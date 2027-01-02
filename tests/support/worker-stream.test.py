@@ -1418,6 +1418,37 @@ class WorkerStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["evidence_refs"], ("m",))
         self.assertNotIn("model_call_id", payload)
 
+    async def test_resume_uses_the_rendered_window_and_current_roster(self):
+        import json
+        from types import SimpleNamespace
+        from persistent_group import room_choice
+
+        user = dict(authorKind="user", authorId="a", authorName="Robin", text="Update")
+        bot = dict(user, authorKind="bot", text="Draft")
+        snapshot = dict(name="Studio", openFloor=dict(members=["Robin", "Robin"], botIds=["a", "b"],
+                                                       collaborate=False, text="Revise the draft"),
+                        source=dict(authorName="M"), messages=[user, user, bot, dict(bot, authorId="former"),
+                                                               dict(bot, authorId="b"), *([user] * 4)])
+        model = SimpleNamespace(model_client_config=None, model_request_config=SimpleNamespace(model_name="test"))
+        with patch("model_budget.MeteredModel") as factory:
+            from unittest.mock import AsyncMock
+            invoke = factory.return_value.invoke = AsyncMock()
+
+            async def route(**changes):
+                choice = dict(intent="revise", decision="respond", confidence="high", audience="RESUME",
+                              participation="individual", historyIndex=1, botIds=[])
+                invoke.return_value = SimpleNamespace(content=json.dumps({**choice, **changes}))
+                return await room_choice(snapshot, model, object(), "b")
+
+            self.assertEqual(await route(), ["a"])
+            rendered = json.loads(invoke.call_args.args[0][1]["content"])
+            self.assertEqual(rendered["history"][1]["botId"], "a")
+            for index in (0, 2, 3, 8, -1, 1.5, "1", None, True):
+                self.assertIsNone(await route(historyIndex=index))
+            for invalid in (dict(decision="intervene"), dict(participation="collective"),
+                            dict(botIds=["b"]), dict(confidence="low")):
+                self.assertIsNone(await route(**invalid))
+
     async def test_open_room_choice_limits_and_failure_fallback(self):
         import json
         from types import SimpleNamespace

@@ -287,6 +287,14 @@ async def room_choice(snapshot, model, host, current_bot_id):
     selected = choice.get("botIds")
     if not isinstance(selected, list):
         return None
+    if choice.get("audience") == "RESUME":
+        index = choice.get("historyIndex")
+        if (choice.get("decision") != "respond" or choice.get("participation") != "individual"
+                or selected or type(index) is not int or not 0 <= index < len(history)):
+            return None
+        # History only carries IDs of currently eligible Bot authors.
+        author = history[index].get("botId")
+        return [author] if author and author != current_bot_id else None
     if (choice.get("audience") == "NONE" and choice.get("participation") == "silent"
             and not selected and not message.get("collaborate")):
         return "NONE"

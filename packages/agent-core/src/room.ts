@@ -27,11 +27,14 @@ export interface RoomAudience {
   new_message: { from: string; text: string };
 }
 
-export function roomChoicePrompt(audience: RoomAudience, messages: (GroupHistoryMessage & { botId?: string })[]) {
+type RoomHistory = readonly (GroupHistoryMessage & { botId?: string })[];
+const routingWindow = (messages: RoomHistory) => messages.slice(-8);
+
+export function roomChoicePrompt(audience: RoomAudience, messages: RoomHistory) {
   // Only current candidates can be identified in the routing prompt. A
   // historical name may now be shared by two Bots or belong to someone else.
   const { room, members, botIds, roles, collaborate, new_message } = audience;
-  const recent = messages.slice(-8);
+  const recent = routingWindow(messages);
   const lastBot = recent.findLastIndex(item => item.authorKind === "bot");
   const spoke: string[] = [];
   for (const item of recent.toReversed()) {
@@ -55,7 +58,7 @@ export function roomChoicePrompt(audience: RoomAudience, messages: (GroupHistory
   });
 }
 
-export function roomChoice(answer: string, audience: RoomAudience): "ALL" | "NONE" | string[] | undefined {
+export function roomChoice(answer: string, audience: RoomAudience, messages: RoomHistory = []): "ALL" | "NONE" | string[] | undefined {
   let choice;
   try { choice = JSON.parse(answer); } catch { return; }
   if (choice?.confidence !== "high" || typeof choice.intent !== "string" || !choice.intent.trim()) return;
@@ -67,6 +70,14 @@ export function roomChoice(answer: string, audience: RoomAudience): "ALL" | "NON
   }
   const ids = choice.botIds;
   if (!Array.isArray(ids)) return;
+  if (choice.audience === "RESUME") {
+    const index = choice.historyIndex;
+    if (choice.decision !== "respond" || choice.participation !== "individual" || ids.length
+        || !Number.isInteger(index) || index < 0) return;
+    const entry = routingWindow(messages)[index];
+    if (entry?.authorKind !== "bot" || !entry.botId || !audience.botIds.includes(entry.botId)) return;
+    return [entry.botId];
+  }
   if (choice.audience === "NONE" && choice.participation === "silent" && !ids.length && !audience.collaborate) return "NONE";
   if (choice.audience === "ALL" && !ids.length && audience.collaborate && choice.participation === "collective") return "ALL";
   if (choice.audience !== "SELECT" || !ids.length

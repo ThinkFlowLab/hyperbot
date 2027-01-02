@@ -224,6 +224,40 @@ test("an open request identifies its addressee from the roster without suggestin
   assert.equal(messages[0].replyTo.messageId, initial.message.id);
 });
 
+test("resuming a visible draft selects its author across an unrelated same-name reply", { timeout: 45000 }, async t => {
+  const choices = [];
+  const { client } = await nativeProduct(t, body => {
+    const system = body.messages[0].content;
+    if (system.startsWith("Write a brief opening line")) return answer("");
+    if (!system.startsWith("Choose the audience")) return answer("Done");
+    const state = JSON.parse(body.messages.at(-1).content);
+    choices.push(state);
+    return answer(JSON.stringify({ decision: "respond", intent: "revise the agenda", confidence: "high",
+      audience: "RESUME", participation: "individual", historyIndex: 1, botIds: [] }));
+  });
+  const author = await client.createBot("Robin", "Prepare agendas.");
+  const reviewer = await client.createBot("Robin", "Check budgets.");
+  const { id } = await client.createGroup("Planning");
+  for (const bot of [author, reviewer]) await client.addGroupMember(id, "bot", bot.id);
+  for (const [bot, input] of [[author, "Draft the agenda"], [reviewer, "Check the budget"]]) {
+    const { runs } = await client.postGroupMessage(id, { input, mentionedBotIds: [bot.id] }, randomUUID());
+    assert.equal((await client.waitForRun(runs[0].id, undefined, t.signal)).state, "succeeded");
+  }
+  const key = randomUUID();
+  const post = () => client.postGroupMessage(id, { input: "Add lunch to the earlier agenda" }, key);
+  const { message, runs } = await post();
+  assert.equal(runs[0].botId, reviewer.id);
+  await client.waitForRun(runs[0].id, undefined, t.signal);
+  const selected = (await client.groupChat(id)).runs.find(r => r.sourceMessageId === message.id && r.run.botId === author.id);
+  assert(selected);
+  assert.equal((await client.waitForRun(selected.run.id, undefined, t.signal)).state, "succeeded");
+  assert.equal((await post()).message.id, message.id);
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].history[1].botId, author.id);
+  const replies = (await client.listGroupMessages(id)).filter(m => m.replyTo?.messageId === message.id);
+  assert.deepEqual(replies.map(m => m.authorId), [author.id]);
+});
+
 test("a same-name follow-up identifies the silent Bot by its roster ID across restart", { timeout: 45000 }, async t => {
   const choices = [];
   const answers = [];
