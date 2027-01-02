@@ -80,9 +80,9 @@ function trimBareUrl(url: string): string {
 
 const maxMathLength = 4096;
 
-function mathAt(text: string, start: number) {
+function mathAt(text: string, start: number, block = false) {
   const pair = text.slice(start, start + 2);
-  const close = pair === "\\(" ? "\\)" : pair === "\\[" ? "\\]" : pair === "$$" ? "$$"
+  const close = pair === "\\(" ? "\\)" : block && pair === "\\[" ? "\\]" : pair === "$$" ? "$$"
     : text[start] === "$" && text[start - 1] !== "$" ? "$" : undefined;
   if (!close) return;
   const from = start + close.length;
@@ -324,8 +324,8 @@ function renderBlocks(lines: string[]): string {
         from = source.length + 1;
         source += "\n" + lines[++j]!.trim();
       }
-      const match = mathAt(source, 0);
-      if (match) {
+      const match = mathAt(source, 0, true);
+      if (match && (close === "$$" || match.end === source.length)) {
         out.push(formula(match.expression, true, source.slice(0, match.end)) + renderInline(source.slice(match.end)));
         i = j + 1;
         continue;
