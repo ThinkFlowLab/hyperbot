@@ -617,7 +617,7 @@ class HostReport(ProtocolModel):
 
 class HostSelectSpeakers(ProtocolModel):
     operation: Literal["selectSpeakers"]
-    names: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=7)
+    botIds: list[HostIdentifier] = Field(min_length=1, max_length=8)
 
 
 class HostGroup(ProtocolModel):
@@ -733,7 +733,8 @@ class HostGroupMessage(ProtocolModel):
 
 
 class HostOpenFloor(ProtocolModel):
-    directed: bool = False
+    collaborate: bool = False
+    botIds: list[HostIdentifier] = Field(min_length=2, max_length=8)
     members: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=2, max_length=8)
     text: str = Field(min_length=1, max_length=8000)
 

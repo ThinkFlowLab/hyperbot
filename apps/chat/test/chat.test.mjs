@@ -58,8 +58,8 @@ function fixtureModel(t, beforeReply, beforeBriefingTool) {
     if (messages[0]?.content?.startsWith("Choose the audience")) {
       assert(!body.tools?.length);
       const scope = JSON.parse(messages[1].content);
-      const choice = scope.new_message.text === "Cast your votes." ? { audience: "ALL", participation: "collective" }
-        : scope.new_message.text === "Give the other speaker the floor." ? { audience: "SELECT", names: ["Quill"] }
+      const choice = scope.new_message.text === "Cast your votes." ? { audience: "ALL", participation: "collective", botIds: [] }
+        : scope.new_message.text === "Give the other speaker the floor." ? { audience: "SELECT", botIds: [scope.roster.find(m => m.name === "Quill").id], participation: "individual" }
         : { audience: "ONE" };
       const content = JSON.stringify({ intent: "fixture", confidence: "high", ...choice });
       modelReply(response, body, { role: "assistant", content }, { id: "room-routing", model: body.model });
@@ -465,6 +465,7 @@ test("an application group answers without a mention and hands off to a teammate
   await client.addGroupMember(groupId, "bot", second.id);
   await page.locator("#message-text").pressSequentially("@Atlas");
   await page.getByRole("option", { name: "Atlas", exact: true }).click();
+  await page.locator("#group-audience").selectOption("collaborate");
   await message(page, "请让 Quill 说句话");
   await publishedText.filter({ hasText: /^Hi, this is Quill\.$/ }).waitFor();
   const handedOff = await client.groupChat(groupId);
@@ -479,7 +480,7 @@ test("an application group answers without a mention and hands off to a teammate
   const call = await client.postGroupMessage(groupId,
     { input: "Both bots please respond.", mentionedBotIds: [first.id, second.id] }, randomUUID());
   await Promise.all(call.runs.map(({ id }) => client.waitForRun(id, undefined, AbortSignal.timeout(10_000))));
-  const poem = await client.postGroupMessage(groupId, { input: "先写一句诗，然后请 Quill 点评", mentionedBotIds: [first.id] }, randomUUID());
+  const poem = await client.postGroupMessage(groupId, { input: "先写一句诗，然后请 Quill 点评", audience: "collaborate", mentionedBotIds: [first.id] }, randomUUID());
   const opening = "我先看意象和节奏，再给出一条修改建议。";
   try {
     await page.locator("[data-stream-output]").filter({ hasText: opening }).waitFor();
@@ -498,6 +499,9 @@ test("an application group answers without a mention and hands off to a teammate
   assert(model.requests.some(history => history.some(({ role, content }) => role === "user"
     && typeof content === "string" && content.includes('"published_draft": "Moonlight crosses the quiet river."'))));
 
+  await page.locator("#mention-bot").click();
+  await page.getByRole("option", { name: "Atlas", exact: true }).click();
+  await page.locator("#group-audience").selectOption("collaborate");
   await message(page, "＠Atlas invite a comment");
   try {
     const invitation = publishedText.filter({ hasText: "Autumn sunset." });
@@ -522,7 +526,7 @@ test("an application group answers without a mention and hands off to a teammate
       assert(position.sameTurn && position.top >= position.bottom && position.right <= width, JSON.stringify(position));
       assert.equal(await invitation.locator(".mentioned").count(), 0);
       assert.match(await page.locator(".relay-receipt").first().innerText(), /Quill/);
-      assert.equal(await publishedText.filter({ hasText: "invite a comment" }).locator(".mentioned").count(), 0);
+      assert.equal(await publishedText.filter({ hasText: "invite a comment" }).locator(".mentioned").innerText(), "@Atlas");
     }
   } finally { allowComment.resolve(); }
   const comment = publishedText.filter({ hasText: "The autumn light works." });
@@ -574,6 +578,7 @@ test("an application group answers without a mention and hands off to a teammate
   }
 
   // Neither the human nor the first public response names a teammate.
+  await page.locator("#group-audience").selectOption("collaborate");
   await message(page, "Cast your votes.");
   await publishedText.filter({ hasText: /^I vote for gold\.$/ }).waitFor();
   const votes = await client.groupChat(groupId);

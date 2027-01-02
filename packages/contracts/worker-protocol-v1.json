@@ -1924,10 +1924,20 @@
     "HostOpenFloor": {
       "additionalProperties": false,
       "properties": {
-        "directed": {
+        "collaborate": {
           "default": false,
-          "title": "Directed",
+          "title": "Collaborate",
           "type": "boolean"
+        },
+        "botIds": {
+          "items": {
+            "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Botids",
+          "type": "array"
         },
         "members": {
           "items": {
@@ -1948,6 +1958,7 @@
         }
       },
       "required": [
+        "botIds",
         "members",
         "text"
       ],
@@ -2638,21 +2649,20 @@
           "title": "Operation",
           "type": "string"
         },
-        "names": {
+        "botIds": {
           "items": {
-            "maxLength": 100,
-            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:\\-]{1,128}$",
             "type": "string"
           },
-          "maxItems": 7,
+          "maxItems": 8,
           "minItems": 1,
-          "title": "Names",
+          "title": "Botids",
           "type": "array"
         }
       },
       "required": [
         "operation",
-        "names"
+        "botIds"
       ],
       "title": "HostSelectSpeakers",
       "type": "object"

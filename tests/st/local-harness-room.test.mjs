@@ -41,10 +41,10 @@ async function room(t, model) {
     await c.addGroupMember(group.id, "bot", bot.id);
   }
   const turns = async () => (await readFile(join(dir, "turns"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-  async function ask(input, choice, replies, mentionedBotIds = []) {
+  async function ask(input, choice, replies, mentionedBotIds = [], audience, replyMode) {
     await writeFile(join(dir, "plan"), JSON.stringify({ choice, replies }));
     const key = randomUUID();
-    const post = () => c.postGroupMessage(group.id, { input, mentionedBotIds }, key);
+    const post = () => c.postGroupMessage(group.id, { input, mentionedBotIds, audience, replyMode }, key);
     const { runs, message } = await post();
     await c.waitForRun(runs[0].id, undefined, AbortSignal.timeout(12000));
     for (let i = 0; i < 240; i++) {
@@ -61,12 +61,12 @@ async function room(t, model) {
   return { ask, turns, bots };
 }
 
-const all = { intent: "participate", confidence: "high", participation: "collective", audience: "ALL", names: [] };
+const all = { intent: "participate", confidence: "high", participation: "collective", audience: "ALL", botIds: [] };
 const replies = { Codex: "One", codex: "Two", Reviewer: "Three" };
 
 test("local group speakers follow the collective schedule and use isolated public routing", async t => {
-  const { ask, turns } = await room(t);
-  assert.deepEqual(await ask("你们都回我一下", all, replies), ["One", "Two", "Three"]);
+  const { ask, turns, bots } = await room(t);
+  assert.deepEqual(await ask("你们都回我一下", all, replies, [], "collaborate"), ["One", "Two", "Three"]);
   const [route, ...answers] = await turns();
   assert.doesNotMatch(JSON.stringify(route), /private-role|memories|files/);
   assert.equal(route.turn.new_message.text, "你们都回我一下");
@@ -85,7 +85,7 @@ test("local public replies cannot turn an exact address into an invitation", asy
 
 test("local ordered selection preserves the addressed speaker, explicit scope and safe fallback", async t => {
   const { ask, turns, bots } = await room(t);
-  assert.deepEqual(await ask("@Reviewer 起草，再请 Codex 审核", { ...all, audience: "SELECT", names: ["Reviewer", "Codex"] }, replies), ["Three", "One"]);
+  assert.deepEqual(await ask("@Reviewer 起草，再请 Codex 审核", { ...all, audience: "SELECT", botIds: [bots[2].id, bots[0].id] }, replies, [], "collaborate"), ["Three", "One"]);
   assert.deepEqual(await ask("Just you", all, replies, [bots[1].id]), ["Two"]);
   assert.deepEqual(await ask("Thanks", { ...all, confidence: "low" }, replies), ["Two"]);
   assert.equal((await turns()).filter(t => t.turn.new_message).length, 2);
@@ -107,25 +107,27 @@ test("mixed groups deliver tool invitations to a local CLI and leave plaintext m
   });
   const { ask, turns, bots } = await room(t, { name: "room-fixture", url: model.url });
   recipient = bots[1].id;
-  assert.deepEqual(await ask("Invite a teammate", all, replies, [bots[2].id]), [toLocal, "Two"]);
+  assert.deepEqual(await ask("Invite a teammate", all, replies, [bots[2].id], "collaborate"), [toLocal, "Two"]);
   assert.deepEqual((await turns())[0].turn.room.invitation, { from: "Reviewer", text: toLocal });
   reply = "Checked.";
   assert.deepEqual(await ask("Request review", all, { ...replies, Codex: toWorker }, [bots[0].id]), [toWorker]);
 });
 
 test("local scheduling cannot expand a directed request or duplicate an explicit broadcast", async t => {
-  const { ask, turns } = await room(t);
-  const wrong = { ...all, audience: "SELECT", names: ["Reviewer", "codex"] };
-  assert.deepEqual(await ask("@Reviewer Draft, then Codex reviews", wrong, replies), ["Three"]);
-  assert.deepEqual(await ask("@Reviewer Draft, then Codex reviews", all, replies), ["Three"]);
-  assert.deepEqual(await ask("@everyone check in", all, replies), ["One", "Two", "Three"]);
+  const { ask, turns, bots } = await room(t);
+  const wrong = { ...all, audience: "SELECT", botIds: [bots[2].id, bots[1].id] };
+  assert.deepEqual(await ask("@Reviewer Draft, then Codex reviews", wrong, replies), ["One"]);
+  assert.deepEqual(await ask("@Reviewer Draft, then Codex reviews", all, replies), ["One"]);
+  const parallel = await ask("@everyone check in", all, replies, [], "all");
+  assert.deepEqual(parallel.toSorted(), ["One", "Three", "Two"]);
+  assert.deepEqual(await ask("In order", all, replies, [], "all", "sequential"), ["One", "Two", "Three"]);
   assert.equal((await turns()).filter(t => t.turn.new_message).length, 2);
 });
 
 test("a stalled local judgment falls back to one speaker and preserves the next exchange", async t => {
-  const { ask, turns } = await room(t);
+  const { ask, turns, bots } = await room(t);
   assert.deepEqual(await ask("Hi", "stall", replies), ["One"]);
-  assert.deepEqual(await ask("Someone else?", { ...all, audience: "SELECT", names: ["codex"] }, replies), ["Two"]);
+  assert.deepEqual(await ask("Someone else?", { ...all, audience: "SELECT", botIds: [bots[1].id] }, replies), ["Two"]);
   const routes = (await turns()).filter(t => t.turn.new_message);
   assert.deepEqual(routes[1].turn.last_exchange, { spoke_in_order: ["Codex"], did_not_speak: ["codex", "Reviewer"] });
 });

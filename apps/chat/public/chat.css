@@ -544,7 +544,7 @@ details[data-sources] summary { cursor: pointer; color: var(--muted); }
 #reply-plan select, #reply-plan button { font: inherit; max-width: 100%; min-width: 0; padding: 5px 8px; }
 #reply-plan select { max-width: min(48%, 210px); }
 .group-progress { display: block; overflow-wrap: anywhere; }
-#reply-plan .plan-names { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
 #group-responsibility { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
 #group-responsibility select { min-width: 0; width: 100%; }
 .bot-role { display: block; color: var(--muted); }

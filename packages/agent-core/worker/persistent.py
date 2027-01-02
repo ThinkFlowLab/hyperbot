@@ -1060,7 +1060,7 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                 coordinator = not request.triggerSource and not request.handoff and automatic_coordinator(request)
                 snapshot = await group.snapshot(deliveries=coordinator)
                 source = native_message(snapshot["source"])
-                context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor") or snapshot["openFloor"].get("directed", False)
+                context.extras[ASSIGNED_ROOM_TURN] = not snapshot.get("openFloor")
                 if request.handoff and snapshot.get("publicDraft"):
                     # Keep published work separate from the sender's private summary.
                     query = json.dumps({**json.loads(query), "published_draft": snapshot["publicDraft"]}, ensure_ascii=False)
@@ -1086,19 +1086,16 @@ async def run_persistent(request, spec, query, grant, progress, accepts_images, 
                             else None
                         )
                         query = with_team_deliveries(request, snapshot, query, actions)
-                    elif (snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource
-                            and any(t.name == "delegate" and "enum" in t.parameters.get("properties", {}).get("bot_id", {})
-                                    for t in request.tools)):
+                    elif snapshot.get("openFloor") and len(source.mention_ids) == 1 and not request.triggerSource:
                         choice = await room_choice(snapshot, spec.model, host, request.bot.name)
-                        if isinstance(choice, list) and await host.call("selectSpeakers", names=choice):
+                        if isinstance(choice, list) and await host.call("selectSpeakers", botIds=choice):
                             return {"routed": True}
                         joint = choice == "ALL"
                         if joint:
                             await window.set(room_key, "all")
                             if not request.inputArtifacts:
                                 context.extras[HOST_GATE] += ("all",)
-                        if not snapshot["openFloor"].get("directed"):
-                            context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
+                        context.system_prompt_addendum += " " + (JOINT_TURN if joint else OPEN_TURN)
                     scheduled = len(source.mention_ids) > 1 and request.bot.id in source.mention_ids
                     if not request.triggerSource:
                         group.assignment = (source.sender_kind, source.message_id)

@@ -84,7 +84,7 @@ test("retrying a failed reviewer after restart publishes the draft and review ex
   const room = await first.client.createGroup("Incident");
   for (const bot of [writer, reviewer]) await first.client.addGroupMember(room.id, "bot", bot.id);
   const { runs: [run] } = await first.client.postGroupMessage(room.id, {
-    input: "Draft an update and have Reviewer check it.", mentionedBotIds: [writer.id],
+    input: "Draft an update and have Reviewer check it.", audience: "collaborate", mentionedBotIds: [writer.id],
   }, randomUUID());
   const failed = await first.client.waitForRun(run.id, undefined, t.signal);
   assert.equal(failed.state, "failed");
